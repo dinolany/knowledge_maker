@@ -225,7 +225,10 @@ def candidates(doc, reg, kinyerok, hibak=None):
 
 
 def validate_doc(doc):
-    """Dokumentumszintű ellenőrzés (a típusonkénti ellenőrzés a kinyerőkben van)."""
+    """Dokumentumszintű ellenőrzés (a típusonkénti ellenőrzés a kinyerőkben van). Csak a szabályzatra és a
+    folyamatleírásra van szabály; a többi típusra (pl. one pager, BIC-ábra) még nincs, azokra nem jelez."""
+    if doc.tipus not in ("szabalyzat", "folyamatleiras"):
+        return []
     if doc.tipus == "folyamatleiras":
         if doc.datum_forras != "fejléc":
             return [f"nincs módosítás dátum a fejlécben; a fájl metaadatát használjuk ({doc.datum or 'az sincs'})"]
