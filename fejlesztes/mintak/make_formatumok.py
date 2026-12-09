@@ -1,0 +1,376 @@
+"""Tesztdokumentumok az eszköztár formátumaihoz (fejlesztes/mintak/formatumok/): PDF, szkennelt PDF, PPTX, kép, DOCX
+oldaltöréssel / élőfejjel / listával / borítólappal. A forrásmappába nem kerülnek, csak a tesztek használják.
+
+  py fejlesztes/mintak/make_formatumok.py
+"""
+import zipfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+OUT = Path(__file__).parent / "formatumok"
+FONTOK = Path("C:/Windows/Fonts")
+
+
+# ---------- PDF (szöveges), kézzel: Helvetica, WinAnsi kódolás ----------
+
+def _pdf_szoveg(s):
+    out = []
+    for b in s.encode("cp1252"):
+        ch = chr(b)
+        if ch in "()\\":
+            out.append("\\" + ch)
+        elif b > 126:
+            out.append("\\%03o" % b)
+        else:
+            out.append(ch)
+    return "(" + "".join(out) + ")"
+
+
+def _t(x, y, s, meret=10, felkover=False):
+    return f"BT /{'F2' if felkover else 'F1'} {meret} Tf {x} {y} Td {_pdf_szoveg(s)} Tj ET"
+
+
+def _vonal(x1, y1, x2, y2):
+    return f"0.5 w {x1} {y1} m {x2} {y2} l S"
+
+
+def pdf_szabalyzat(path):
+    fej = _t(72, 815, "Teszt Kft. – Minta", 8)
+    oldal1 = [fej,
+              _t(72, 740, "Iratkezelési szabályzat", 20, True),
+              _t(72, 712, "Azonosító: SZ-TESZT-01"),
+              _t(72, 698, "Hatályba lépés: 2025. március 1."),
+              _t(72, 684, "Verzió: 2.0"),
+              _t(72, 650, "1. Hatály", 14, True),
+              _t(72, 630, "A szabályzat hatálya kiterjed a társaság valamennyi munkavállalójára"),
+              _t(72, 616, "és a megbízottakra."),
+              _t(72, 585, "2. Iktatás", 14, True),
+              _t(72, 565, "Az iratot 5 munkanapon belül iktatni kell."),
+              _t(72, 545, "• Papír alapú irat: 5 munkanap"),
+              _t(72, 531, "• Elektronikus irat: 2 munkanap"),
+              _t(280, 30, "1/2. oldal", 8)]
+    tabla = [_vonal(72, y, 520, y) for y in (740, 720, 700, 680)] + [_vonal(x, 680, x, 740) for x in (72, 300, 520)]
+    oldal2 = [fej, _t(72, 770, "3. Szerepkörök", 14, True), *tabla,
+              _t(78, 726, "Folyamat", 10, True), _t(306, 726, "Végrehajtó", 10, True),
+              _t(78, 706, "Iratkezelés"), _t(306, 706, "Titkárság (Kovács Anna)"),
+              _t(78, 686, "Archiválás"), _t(306, 686, "Irattáros"),
+              _t(72, 650, "A táblázat a szerepköröket tartalmazza."),
+              _t(280, 30, "2/2. oldal", 8)]
+    objs = {1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [5 0 R 7 0 R] /Count 2 >>",
+            3: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            4: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"}
+    for page_id, tartalom in ((5, oldal1), (7, oldal2)):
+        stream = "\n".join(tartalom).encode("latin-1")
+        objs[page_id] = ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                         f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {page_id + 1} 0 R >>")
+        objs[page_id + 1] = stream
+    out, offs = bytearray(b"%PDF-1.4\n"), {}
+    for i in sorted(objs):
+        offs[i] = len(out)
+        o = objs[i]
+        if isinstance(o, bytes):
+            out += f"{i} 0 obj\n<< /Length {len(o)} >>\nstream\n".encode() + o + b"\nendstream\nendobj\n"
+        else:
+            out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offs[i]:010d} 00000 n \n".encode() for i in sorted(objs))
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R /Info << /ModDate (D:20250215120000) >> >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(bytes(out))
+
+
+# ---------- kép és szkennelt PDF (Pillow, valódi betűkészlettel) ----------
+
+def _kep(sorok, meret=(1240, 1754)):
+    img = Image.new("RGB", meret, "white")
+    d = ImageDraw.Draw(img)
+    y = 120
+    for szoveg, px, felkover, kihagyas in sorok:
+        f = ImageFont.truetype(str(FONTOK / ("arialbd.ttf" if felkover else "arial.ttf")), px)
+        d.text((120, y), szoveg, font=f, fill="black")
+        y += int(px * 1.5) + kihagyas
+    return img
+
+
+def kep_feljegyzes(path):
+    _kep([("Feljegyzés", 64, True, 30),
+          ("Tárgy: Selejtezési határidő", 30, False, 0),
+          ("Kelt: 2025. október 7.", 30, False, 40),
+          ("A lejárt iratokat évente egyszer, december 31-ig kell selejtezni.", 30, False, 0),
+          ("A selejtezésről jegyzőkönyv készül.", 30, False, 0)], (1600, 900)).save(path)
+
+
+def pdf_szkennelt(path):
+    _kep([("Iratkezelési szabályzat", 60, True, 30),
+          ("Azonosító: SZ-TESZT-03", 30, False, 0),
+          ("Hatályba lépés: 2025.06.01.", 30, False, 40),
+          ("1. Hatály", 44, True, 10),
+          ("A szabályzat minden munkavállalóra vonatkozik.", 30, False, 0)]).save(path, "PDF", resolution=150)
+
+
+# ---------- PPTX (minimális, kézzel) ----------
+
+_A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+_P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+_R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+
+def _sp(ph, bekezdesek):
+    ph_xml = f'<p:ph type="{ph}"/>' if ph else ""
+    ps = "".join(f'<a:p><a:pPr lvl="{lvl}"/><a:r><a:rPr lang="hu-HU" sz="{sz}"/><a:t>{t}</a:t></a:r></a:p>'
+                 for t, lvl, sz in bekezdesek)
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="2" name="x"/><p:cNvSpPr/><p:nvPr>{ph_xml}</p:nvPr></p:nvSpPr>'
+            f'<p:spPr/><p:txBody><a:bodyPr/>{ps}</p:txBody></p:sp>')
+
+
+def _tbl(sorok):
+    trs = "".join("<a:tr>" + "".join(f"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>{c}</a:t></a:r></a:p></a:txBody></a:tc>"
+                                      for c in r) + "</a:tr>" for r in sorok)
+    return ('<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name="t"/><p:cNvGraphicFramePr/><p:nvPr/>'
+            f'</p:nvGraphicFramePr><p:xfrm/><a:graphic><a:graphicData><a:tbl>{trs}</a:tbl></a:graphicData></a:graphic>'
+            '</p:graphicFrame>')
+
+
+def _dia(alakzatok):
+    return (f'<?xml version="1.0" encoding="UTF-8"?><p:sld {_A} {_P} {_R}><p:cSld><p:spTree>'
+            f'<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+            f'{"".join(alakzatok)}</p:spTree></p:cSld></p:sld>')
+
+
+def pptx_kepzes(path):
+    diak = [_dia([_sp("ctrTitle", [("Adatvédelmi képzés", 0, 4400)]), _sp("subTitle", [("2025. tavasz", 0, 2000)])]),
+            _dia([_sp("title", [("Hatály", 0, 3200)]),
+                  _sp("body", [("A szabályzat hatálya: minden munkavállaló", 0, 2000),
+                               ("Kivétel: külső alvállalkozók", 1, 1800)]),
+                  _tbl([["Szerepkör", "Személy"], ["Adatvédelmi tisztviselő", "Dr. Balogh Réka"]])]),
+            _dia([_sp("title", [("Határidők", 0, 3200)]), _sp("body", [("Incidens bejelentése: 72 óra", 0, 2000)])])]
+    jegyzet = (f'<?xml version="1.0" encoding="UTF-8"?><p:notes {_A} {_P} {_R}><p:cSld><p:spTree>'
+               f'<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+               f'{_sp("sldImg", [])}{_sp("body", [("Előadói jegyzet: a 72 óra naptári nap szerint értendő.", 0, 1200)])}'
+               '</p:spTree></p:cSld></p:notes>')
+    rels = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr("ppt/presentation.xml", f'<?xml version="1.0" encoding="UTF-8"?><p:presentation {_P} {_R}><p:sldIdLst>'
+                   + "".join(f'<p:sldId id="{256 + i}" r:id="rId{i}"/>' for i in range(1, 4)) + "</p:sldIdLst></p:presentation>")
+        z.writestr("ppt/_rels/presentation.xml.rels", rels + "".join(
+            f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+            f'Target="slides/slide{i}.xml"/>' for i in range(1, 4)) + "</Relationships>")
+        for i, d in enumerate(diak, start=1):
+            z.writestr(f"ppt/slides/slide{i}.xml", d)
+        z.writestr("ppt/slides/_rels/slide3.xml.rels", rels + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
+                   'officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide3.xml"/></Relationships>')
+        z.writestr("ppt/notesSlides/notesSlide3.xml", jegyzet)
+
+
+# ---------- DOCX: oldaltörés, élőfej/élőláb, lista, borítólap (tartalomvezérlő), saját címsorstílus ----------
+
+_W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' + _R
+
+
+def _wp(t, style=None, num=None, br=False, bold=False):
+    ppr = (f'<w:pStyle w:val="{style}"/>' if style else "") + (
+        f'<w:numPr><w:ilvl w:val="{num}"/><w:numId w:val="1"/></w:numPr>' if num is not None else "")
+    rpr = "<w:rPr><w:b/></w:rPr>" if bold else ""
+    return (f"<w:p><w:pPr>{ppr}</w:pPr>" + ('<w:r><w:br w:type="page"/></w:r>' if br else "")
+            + f"<w:r>{rpr}<w:t xml:space=\"preserve\">{t}</w:t></w:r></w:p>")
+
+
+def docx_oldaltores(path):
+    body = (
+        "<w:sdt><w:sdtPr/><w:sdtContent>" + _wp("Adatkezelési tájékoztató", "Title")
+        + _wp("Azonosító: SZ-TESZT-02") + "</w:sdtContent></w:sdt>"
+        + _wp("1. Hatály", "Heading1") + _wp("A tájékoztató az ügyfelekre vonatkozik.")
+        + "<w:tbl>" + "".join(f"<w:tr><w:tc>{_wp(a)}</w:tc><w:tc>{_wp(b)}</w:tc></w:tr>"
+                              for a, b in (("Hatályba lépés", "2025.01.15."), ("Felelős", "Adatvédelmi tisztviselő")))
+        + "</w:tbl>"
+        + _wp("2. Kezelt adatok", "SajatFejezet", br=True)
+        + _wp("Név", num=0) + _wp("E-mail cím", num=0) + _wp("Céges e-mail cím", num=1)
+        + _wp("Megőrzési idő: 5 év", bold=True))
+    styles = (f'<?xml version="1.0" encoding="UTF-8"?><w:styles {_W}>'
+              '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>'
+              '<w:style w:type="paragraph" w:styleId="SajatFejezet"><w:name w:val="Saját fejezet"/><w:basedOn w:val="Heading1"/></w:style>'
+              "</w:styles>")
+    rels = ('<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>'
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+            "</Relationships>")
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr("word/document.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:document {_W}><w:body>{body}</w:body></w:document>')
+        z.writestr("word/styles.xml", styles)
+        z.writestr("word/_rels/document.xml.rels", rels)
+        z.writestr("word/header1.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:hdr {_W}>{_wp("Bizalmas – belső használatra")}</w:hdr>')
+        z.writestr("word/footer1.xml", f'<?xml version="1.0" encoding="UTF-8"?><w:ftr {_W}>{_wp("Teszt Kft.")}</w:ftr>')
+
+
+# ---------- Visio (VSDX): folyamatábra sávokkal (keresztfunkciós) ----------
+
+_V = 'xmlns="http://schemas.microsoft.com/office/visio/2012/main" ' + _R
+
+
+def _vshape(sid, master, szoveg="", pin=None, meret=None):
+    cellak = ""
+    if pin:
+        cellak += f'<Cell N="PinX" V="{pin[0]}"/><Cell N="PinY" V="{pin[1]}"/>'
+    if meret:
+        cellak += f'<Cell N="Width" V="{meret[0]}"/><Cell N="Height" V="{meret[1]}"/>'
+    return f'<Shape ID="{sid}" Type="Shape" Master="{master}">{cellak}' + (f"<Text>{szoveg}</Text>" if szoveg else "") + "</Shape>"
+
+
+def vsdx_folyamat(path):
+    masters = [("1", "Process", "Folyamat"), ("2", "Decision", "Döntés"), ("3", "Start/End", "Kezdet/vég"),
+               ("4", "Dynamic connector", "Dinamikus összekötő"), ("5", "Swimlane", "Sáv")]
+    alakzatok = [_vshape(20, 5, "Pénzügyi csoport", (4.25, 7), (8.5, 2)), _vshape(21, 5, "Gazdasági igazgató", (4.25, 4.5), (8.5, 3)),
+                 _vshape(1, 3, "Számla beérkezik", (1, 7)), _vshape(2, 1, "Számla iktatása", (3, 7)),
+                 _vshape(3, 2, "Egyezik a megrendeléssel?", (5, 7)), _vshape(4, 1, "Utalás jóváhagyása", (5, 4.5)),
+                 _vshape(5, 1, "Visszaküldés a szállítónak", (7, 7)),
+                 _vshape(10, 4), _vshape(11, 4), _vshape(12, 4, "igen"), _vshape(13, 4, "nem")]
+    kapcs = [(10, 1, 2), (11, 2, 3), (12, 3, 4), (13, 3, 5)]
+    connects = "".join(f'<Connect FromSheet="{k}" FromCell="BeginX" ToSheet="{a}"/><Connect FromSheet="{k}" FromCell="EndX" ToSheet="{b}"/>'
+                       for k, a, b in kapcs)
+    lap1 = f'<?xml version="1.0" encoding="UTF-8"?><PageContents {_V}><Shapes>{"".join(alakzatok)}</Shapes><Connects>{connects}</Connects></PageContents>'
+    lap2 = f'<?xml version="1.0" encoding="UTF-8"?><PageContents {_V}><Shapes>{_vshape(1, 1, "Háttér logó")}</Shapes></PageContents>'
+    rels = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr("visio/masters/masters.xml", f'<?xml version="1.0" encoding="UTF-8"?><Masters {_V}>'
+                   + "".join(f'<Master ID="{i}" NameU="{u}" Name="{n}"/>' for i, u, n in masters) + "</Masters>")
+        z.writestr("visio/pages/pages.xml", f'<?xml version="1.0" encoding="UTF-8"?><Pages {_V}>'
+                   '<Page ID="0" NameU="Szamlabefogadas" Name="Számlabefogadás"><Rel r:id="rId1"/></Page>'
+                   '<Page ID="1" NameU="Hatter" Name="Háttér" Background="1"><Rel r:id="rId2"/></Page></Pages>')
+        z.writestr("visio/pages/_rels/pages.xml.rels", rels
+                   + '<Relationship Id="rId1" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page1.xml"/>'
+                   + '<Relationship Id="rId2" Type="http://schemas.microsoft.com/visio/2010/relationships/page" Target="page2.xml"/>'
+                   + "</Relationships>")
+        z.writestr("visio/pages/page1.xml", lap1)
+        z.writestr("visio/pages/page2.xml", lap2)
+
+
+# ---------- HTML: folyamatmodellező-export jellegű oldal (Windows-1250 kódolással) ----------
+
+def html_export(path):
+    html = """<!DOCTYPE html><html><head><meta charset="windows-1250"><title>Számlabefogadás – folyamatleírás</title>
+<style>body { font-family: Arial }</style><script>var menu = "Kezdőlap";</script></head><body>
+<nav><ul><li>Kezdőlap</li><li>Folyamatok</li></ul></nav>
+<header>Folyamatmodell-export</header>
+<h1>Számlabefogadás</h1>
+<table class="attr"><tr><th>Folyamatgazda</th><td>Pénzügyi csoportvezető (Tóth Gábor)</td></tr>
+<tr><th>Utolsó módosítás</th><td>2025.04.02.</td></tr></table>
+<h2>Folyamatábra</h2><img src="abra.png" usemap="#m" alt=""><map name="m">
+<area href="#f1" title="Számla iktatása"><area href="#f2" title="Utalás jóváhagyása"></map>
+<h2>Lépések</h2><ol><li>A számlát a <b>pénzügyi csoport</b> iktatja.</li>
+<li>Egyeztetés<ul><li>a megrendeléssel</li><li>az átvételi jegyzőkönyvvel</li></ul></li><li>Utalás.</li></ol>
+<h2>Szereplők</h2><table><tr><th>Szereplő</th><th>Szerep</th></tr><tr><td>Pénzügyi csoport</td><td>Végrehajtó</td></tr></table>
+<p><strong>Megjegyzés:</strong> az export automatikus.</p>
+<footer>Exportálva: 2025.04.02.</footer></body></html>"""
+    path.write_bytes(html.encode("cp1250"))
+
+
+# ---------- XLSX: BIC-szerű mátrix-export (objektumtípus / entitás fejléc, tevékenység sorok) ----------
+
+_X = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' + _R
+
+
+def _xlap(cellak, egyesitesek=()):
+    """cellak: {"A1": "szöveg" | ("dátum", sorszám)}; a szövegek inline sztringek."""
+    sorok = {}
+    for ref, v in cellak.items():
+        sorok.setdefault(int("".join(ch for ch in ref if ch.isdigit())), []).append((ref, v))
+    xml = ""
+    for r in sorted(sorok):
+        cs = ""
+        for ref, v in sorok[r]:
+            if isinstance(v, tuple):
+                cs += f'<c r="{ref}" s="1"><v>{v[1]}</v></c>'
+            else:
+                cs += f'<c r="{ref}" t="inlineStr"><is><t>{v}</t></is></c>'
+        xml += f'<row r="{r}">{cs}</row>'
+    m = "".join(f'<mergeCell ref="{e}"/>' for e in egyesitesek)
+    return (f'<?xml version="1.0" encoding="UTF-8"?><worksheet {_X}><sheetData>{xml}</sheetData>'
+            + (f"<mergeCells>{m}</mergeCells>" if m else "") + "</worksheet>")
+
+
+def xlsx_bic_matrix(path):
+    matrix = _xlap({
+        "A1": "Számlabefogadás – folyamatmátrix",
+        "A3": "Exportálva:", "B3": ("dátum", 45748),
+        "A5": "Objektumtípus", "B5": "Tevékenység", "C5": "Szervezeti egység", "E5": "Dokumentum",
+        "C6": "Pénzügyi csoport", "D6": "Gazdasági igazgató", "E6": "Számla",
+        "A7": "Tevékenység", "B7": "Számla iktatása", "C7": "végrehajtja", "E7": "létrehozza",
+        "B8": "Utalás jóváhagyása", "D8": "jóváhagyja", "E8": "felhasználja",
+    }, egyesitesek=("A5:A6", "B5:B6", "C5:D5", "A7:A8"))
+    objektumok = _xlap({"A1": "Entitás", "B1": "Objektumtípus",
+                        "A2": "Pénzügyi csoport", "B2": "Szervezeti egység",
+                        "A3": "Számla", "B3": "Dokumentum"})
+    rejtett = _xlap({"A1": "belső segédadat"})
+    _xlsx(path, [("Mátrix", matrix, None), ("Objektumok", objektumok, None), ("Segéd", rejtett, "hidden")])
+
+
+def _xlsx(path, lapok, kimutatasok=()):
+    """lapok: [(név, munkalap-XML, állapot)]; kimutatasok: [(munkalap sorszáma 1-től, forrás-munkalap neve)]."""
+    rels = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    t = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr("xl/workbook.xml", f'<?xml version="1.0" encoding="UTF-8"?><workbook {_X}><sheets>'
+                   + "".join(f'<sheet name="{n}" sheetId="{i}" r:id="rId{i}"' + (f' state="{s}"' if s else "") + "/>"
+                             for i, (n, _, s) in enumerate(lapok, start=1)) + "</sheets></workbook>")
+        z.writestr("xl/_rels/workbook.xml.rels", rels + "".join(
+            f'<Relationship Id="rId{i}" Type="{t}worksheet" Target="worksheets/sheet{i}.xml"/>'
+            for i in range(1, len(lapok) + 1)) + "</Relationships>")
+        z.writestr("xl/styles.xml", f'<?xml version="1.0" encoding="UTF-8"?><styleSheet {_X}><cellXfs count="2">'
+                   '<xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>')
+        for i, (_, lap, _) in enumerate(lapok, start=1):
+            z.writestr(f"xl/worksheets/sheet{i}.xml", lap)
+        for k, (lap_i, forras) in enumerate(kimutatasok, start=1):
+            z.writestr(f"xl/worksheets/_rels/sheet{lap_i}.xml.rels", rels
+                       + f'<Relationship Id="rId1" Type="{t}pivotTable" Target="../pivotTables/pivotTable{k}.xml"/></Relationships>')
+            z.writestr(f"xl/pivotTables/pivotTable{k}.xml", f'<?xml version="1.0" encoding="UTF-8"?><pivotTableDefinition {_X} name="P{k}"/>')
+            z.writestr(f"xl/pivotTables/_rels/pivotTable{k}.xml.rels", rels
+                       + f'<Relationship Id="rId1" Type="{t}pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition{k}.xml"/></Relationships>')
+            z.writestr(f"xl/pivotCache/pivotCacheDefinition{k}.xml", f'<?xml version="1.0" encoding="UTF-8"?><pivotCacheDefinition {_X}>'
+                       f'<cacheSource type="worksheet"><worksheetSource ref="A1:J4" sheet="{forras}"/></cacheSource></pivotCacheDefinition>')
+
+
+def xlsx_bic_process_matrix(path):
+    """A BIC Process Matrix / Matrix Report felépítése a gyártói leírás szerint: kiértékelő munkalapok (kimutatás),
+    'Data' (lapos táblázat: diagram, tevékenység, hozzá kapcsolt objektum, Entity ID, Occurrence ID), 'Matrix'
+    (kimutatás). Az oszlopnevek feltételezettek (a leírás nem sorolja fel őket); valódi exporttal pontosítandó."""
+    fej = ["Diagram", "Diagram ID", "Activity", "Activity Entity ID", "Object type", "Symbol type", "Object",
+           "Entity ID", "Occurrence ID", "Relationship"]
+    adat = [["Számlabefogadás", "D-001", "Számla iktatása", "E-101", "Role", "Szerepkör", "Pénzügyi csoport",
+             "E-201", "O-301", "carries out"],
+            ["Számlabefogadás", "D-001", "Számla iktatása", "E-101", "Application", "Alkalmazás", "SAP FI",
+             "E-202", "O-302", "supports"],
+            ["Számlabefogadás", "D-001", "Utalás jóváhagyása", "E-102", "Role", "Szerepkör", "Gazdasági igazgató",
+             "E-203", "O-303", "approves"]]
+    cellak = {}
+    for ri, sor in enumerate([fej] + adat, start=1):
+        for ci, v in enumerate(sor):
+            cellak[f"{chr(65 + ci)}{ri}"] = v
+    ures = _xlap({})
+    lapok = [(n, ures, None) for n in ("Application usage", "Document usage", "RACI mapping", "Risk occurrences",
+                                       "Diagram metrics")]
+    lapok += [("Data", _xlap(cellak), None), ("Matrix", ures, None)]
+    _xlsx(path, lapok, kimutatasok=[(i, "Data") for i in (1, 2, 3, 4, 5, 7)])
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    xlsx_bic_matrix(OUT / "BIC_matrix_export.xlsx")
+    xlsx_bic_process_matrix(OUT / "BIC_Process_Matrix_minta.xlsx")
+    vsdx_folyamat(OUT / "folyamatabra.vsdx")
+    html_export(OUT / "FL-HTML_Szamlabefogadas_export.html")
+    pdf_szabalyzat(OUT / "SZ-TESZT-01_Iratkezelesi_szabalyzat.pdf")
+    pdf_szkennelt(OUT / "SZ-TESZT-03_szkennelt.pdf")
+    kep_feljegyzes(OUT / "feljegyzes.png")
+    pptx_kepzes(OUT / "kepzes.pptx")
+    docx_oldaltores(OUT / "SZ-TESZT-02_Adatkezelesi_tajekoztato.docx")
+    print(f"{OUT}: " + ", ".join(sorted(f.name for f in OUT.iterdir())))
+
+
+if __name__ == "__main__":
+    main()

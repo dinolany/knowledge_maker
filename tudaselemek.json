@@ -1,0 +1,210 @@
+{
+  "_leiras": "Tudáselem-típusok leírása. ALFA: három típus egy folyamatról: folyamatfelelős, folyamatlépések, folyamatszereplők. A feloldást a tudas.py végzi minden frissítés után.",
+  "forrasok": {
+    "szabalyzat_matrix": {
+      "megnevezes": "Szabályzat – felelősségi mátrix",
+      "dokumentum_tipus": "szabalyzat",
+      "targyat_letrehoz": true,
+      "_targyat_letrehoz": "A szabályzat mátrixának minden sora egy tudáselem (akkor is, ha a cella üres). A többi forrás csak már létező tárgyhoz adhat jelöltet.",
+      "megbizhatosag": 1.0,
+      "datum_mezo": "hatalyba_lepes",
+      "datum_megnevezes": "hatályba lépés"
+    },
+    "folyamatleiras": {
+      "megnevezes": "Folyamatleírás",
+      "dokumentum_tipus": "folyamatleiras",
+      "megbizhatosag": 0.7,
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    }
+  },
+  "tipusok": {
+    "folyamatfelelos": {
+      "megnevezes": "Folyamatfelelős",
+      "birtokos": "folyamatfelelőse",
+      "leiras": "Aki a folyamat végrehajtásáért felel.",
+      "egyediseg": "Egy tudáselem = típus + tárgy. A tárgy mezőit és a kulcsot a 'targy' rész írja le; itt a kulcs: folyamatfelelos | szabályzat azonosítója | folyamat neve (kisbetű, ékezet nélkül). Ugyanarra a kulcsra több forrás is adhat jelöltet; a tudáselem értéke a legmagasabb rendű forrás jelöltje.",
+      "_targy": "Miről szól a tudáselem. mezok: a tárgy mezői (a kinyerő ezeket adja meg a Jelolt.targy-ban); kulcs: ezekből áll a tudáselem kulcsa (a tárgyat létrehozó forrásnak mindet meg kell adnia); egyeztetes: 'pontos' = a mező értéke változatlanul kerül a kulcsba, 'normalizalt' = kisbetű, ékezet és írásjel nélkül; parositas: a többi forrás jelöltjei ezen mezők (normalizált) egyezése alapján kapcsolódnak a tudáselemhez; megnevezes: emberi olvasásra.",
+      "targy": {
+        "leiras": "A szabályzat egy folyamata.",
+        "mezok": {
+          "szabalyzat": {
+            "leiras": "a szabályzat azonosítója",
+            "egyeztetes": "pontos"
+          },
+          "szabalyzat_cim": {
+            "leiras": "a szabályzat címe (csak megjelenítéshez, nem része a kulcsnak)"
+          },
+          "folyamat": {
+            "leiras": "a folyamat neve",
+            "egyeztetes": "normalizalt"
+          }
+        },
+        "kulcs": [
+          "szabalyzat",
+          "folyamat"
+        ],
+        "parositas": [
+          "folyamat"
+        ],
+        "megnevezes": "„{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat})"
+      },
+      "forma": "szemelyek: egy vagy több {szerepkor, nev}; a cella eredeti szövege is megmarad",
+      "mezo": "felelos",
+      "forrasok": [
+        "szabalyzat_matrix",
+        "folyamatleiras"
+      ],
+      "_hibak": "A jelöltek és a tudáselem összehasonlításakor ezeket az eseteket listázzuk a tudáselem hibalistájába (tudaselem_hiba tábla). Csak az itt felsorolt eset kerül a listába: egy eset törlésével kikapcsolható. A lista csak tényeket rögzít; mi legyen vele (értesítés, feladat), azt az LLM / Power Automate dönti el. A szövegekben használható: a tárgy mezői ({folyamat}, {szabalyzat}, ...), {targy} = a tárgy megnevezése, {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok}; potolt: {forras}, {datum_megnevezes}, {datum}, {ertek}; elter: {forras}, {forras_fajl}, {ertek}, {elteresek}.",
+      "hibak": {
+        "hianyzik": {
+          "leiras": "Egyik forrás sem adja meg az értéket (NaN).",
+          "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} egyik forrásban sincs megadva ({forrasok}). Szabályzat: {szabalyzat_cim} ({szabalyzat})."
+        },
+        "potolt": {
+          "leiras": "Az elsődleges forrás nem adja meg, az értéket alacsonyabb megbízhatóságú forrásból vettük.",
+          "szoveg": "A(z) {szabalyzat_cim} ({szabalyzat}) nem nevezi meg, ki a(z) „{folyamat}” folyamat {tipus_birtokos}; a(z) {forras} ({fajl}, {datum_megnevezes}: {datum}) szerint: {ertek}."
+        },
+        "elter": {
+          "leiras": "Van a tudáselem értékétől eltérő jelölt. A tudáselem értéke a magasabb rendű forrásé.",
+          "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelmű: a tudáselem értéke ({forras}, {forras_fajl}): {ertek}; ettől eltér: {elteresek}."
+        },
+        "nem_parositott": {
+          "leiras": "A jelölt egyetlen tudáselemhez sem kapcsolható: a folyamat neve egyik szabályzat mátrixában sem szerepel.",
+          "szoveg": "A(z) „{folyamat}” folyamatra ({fajl}) van jelölt, de egyik szabályzat felelősségi mátrixában sem szerepel. Vagy hiányzik a szabályzatból, vagy eltér a megnevezés."
+        }
+      },
+      "_ellenorzesek": "Függőségek más tudáselemekkel. Kulcs = a hibaeset neve a hibalistán. vizsgalt: 'tudaselem' (a tudáselem értéke) vagy 'jeloltek' (minden jelölt külön, pl. minden folyamatleírás); osszevetve: a másik tudáselem típusa, ugyanarra a tárgyra; szabaly: a kinyerő metódusa, amely a hibákat megtalálja; szoveg: ami a hibalistára kerül. Ha a másik tudáselem hiányzik (NaN), az ellenőrzés kimarad (azt a másik típus 'hianyzik' hibája jelzi).",
+      "ellenorzesek": {
+        "felelos_nem_szereplo": {
+          "leiras": "A folyamatfelelős nem egyezik a folyamatszereplők között felelős szerepben megadottal.",
+          "vizsgalt": "tudaselem",
+          "osszevetve": "folyamatszereplok",
+          "szabaly": "felelos_a_szereplok_kozott",
+          "_helyorzok": "{problema}: mi a gond (nincs felelős szerepű szereplő / más a felelős)",
+          "szoveg": "A(z) „{folyamat}” folyamat folyamatfelelőse ({fajl}: {ertek}): {problema}."
+        }
+      }
+    },
+    "folyamatlepesek": {
+      "megnevezes": "Folyamatlépések",
+      "birtokos": "lépései",
+      "leiras": "A folyamat lépéseinek leírása egyben (nem lépésenként külön tudáselem). A végső, kifejtett választ az agent LLM-je írja meg ebből.",
+      "egyediseg": "Egy tudáselem = típus + tárgy. A tárgy ugyanaz, mint a folyamatfelelősnél (szabályzat + folyamat), így a két tudáselem ugyanarra a folyamatra összekapcsolható. Kulcs: folyamatlepesek | szabályzat azonosítója | folyamat neve.",
+      "targy": {
+        "leiras": "A szabályzat egy folyamata.",
+        "mezok": {
+          "szabalyzat": {
+            "leiras": "a szabályzat azonosítója",
+            "egyeztetes": "pontos"
+          },
+          "szabalyzat_cim": {
+            "leiras": "a szabályzat címe (csak megjelenítéshez, nem része a kulcsnak)"
+          },
+          "folyamat": {
+            "leiras": "a folyamat neve",
+            "egyeztetes": "normalizalt"
+          }
+        },
+        "kulcs": [
+          "szabalyzat",
+          "folyamat"
+        ],
+        "parositas": [
+          "folyamat"
+        ],
+        "megnevezes": "„{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat})"
+      },
+      "forma": "{lepesek: [szöveg, ...]} a fejezet sorrendjében; a forrás eredeti szövege soronként is megmarad",
+      "mezo": "lepesek",
+      "forrasok": [
+        "szabalyzat_matrix",
+        "folyamatleiras"
+      ],
+      "_forras_beallitas": "A közös forrásleírás felülírása ennél a típusnál. csak_targy: a forrás csak a tárgyat hozza létre (a folyamat létezik), értéket nem ad. megbizhatosag: ennél a típusnál ennyire bízunk a forrásban.",
+      "forras_beallitas": {
+        "szabalyzat_matrix": {
+          "csak_targy": true
+        },
+        "folyamatleiras": {
+          "megbizhatosag": 1.0
+        }
+      },
+      "_hibak": "Esetek ennél a típusnál. A 'potolt' nem fordulhat elő (egyetlen értékforrás van). A 'nem_parositott' folyamatleírást a folyamatfelelős típus már jelzi, ezért itt nincs felsorolva.",
+      "hibak": {
+        "hianyzik": {
+          "leiras": "A szabályzatban szereplő folyamathoz nincs folyamatleírás, vagy nincs benne „Lépések” fejezet.",
+          "szoveg": "A(z) „{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat}) {tipus_birtokos} nincsenek leírva: nincs hozzá folyamatleírás „Lépések” fejezettel."
+        },
+        "elter": {
+          "leiras": "Több folyamatleírás is leírja a folyamat lépéseit, és eltérnek. A tudáselem a frissebbé.",
+          "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelműek: a tudáselem a(z) {forras_fajl} leírása; ettől eltér: {elteresek}."
+        }
+      },
+      "_ellenorzesek": "Függőségek más tudáselemekkel. Kulcs = a hibaeset neve a hibalistán. vizsgalt: 'tudaselem' (a tudáselem értéke) vagy 'jeloltek' (minden jelölt külön, pl. minden folyamatleírás); osszevetve: a másik tudáselem típusa, ugyanarra a tárgyra; szabaly: a kinyerő metódusa, amely a hibákat megtalálja; szoveg: ami a hibalistára kerül. Ha a másik tudáselem hiányzik (NaN), az ellenőrzés kimarad (azt a másik típus 'hianyzik' hibája jelzi).",
+      "ellenorzesek": {
+        "lepes_szereplo_nem_szereplo": {
+          "leiras": "A lépésekben említett szereplő nem szerepel a folyamat szereplői között.",
+          "vizsgalt": "jeloltek",
+          "osszevetve": "folyamatszereplok",
+          "szabaly": "szereplok_a_lepesekben",
+          "_helyorzok": "{szereplo}: a lépésekben említett szereplő; {lepesek}: a lépések sorszáma; {szereplok}: a folyamat szereplői",
+          "szoveg": "A(z) „{folyamat}” folyamat lépéseiben ({fajl}, {lepesek}. lépés) szerepel: „{szereplo}”, de nincs a folyamat szereplői között ({szereplok})."
+        }
+      }
+    },
+    "folyamatszereplok": {
+      "megnevezes": "Folyamatszereplők",
+      "birtokos": "szereplői",
+      "leiras": "A folyamat összes szereplője (résztvevője), mindegyik a folyamatban betöltött szerepével: felelős, jóváhagyó, közreműködő.",
+      "egyediseg": "Egy tudáselem = típus + tárgy. A tárgy ugyanaz, mint a folyamatfelelősnél és a folyamatlépéseknél (szabályzat + folyamat). Kulcs: folyamatszereplok | szabályzat azonosítója | folyamat neve.",
+      "targy": {
+        "leiras": "A szabályzat egy folyamata.",
+        "mezok": {
+          "szabalyzat": {
+            "leiras": "a szabályzat azonosítója",
+            "egyeztetes": "pontos"
+          },
+          "szabalyzat_cim": {
+            "leiras": "a szabályzat címe (csak megjelenítéshez, nem része a kulcsnak)"
+          },
+          "folyamat": {
+            "leiras": "a folyamat neve",
+            "egyeztetes": "normalizalt"
+          }
+        },
+        "kulcs": [
+          "szabalyzat",
+          "folyamat"
+        ],
+        "parositas": [
+          "folyamat"
+        ],
+        "megnevezes": "„{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat})"
+      },
+      "forma": "szereplők listája: [{szerep, szerepkor, nev}]; szerep: felelős | jóváhagyó | közreműködő | a forrás saját szava. Az eredeti szöveg soronként 'Szerep: szereplő(k)'.",
+      "mezo": "szereplok",
+      "forrasok": [
+        "szabalyzat_matrix",
+        "folyamatleiras"
+      ],
+      "_forras_beallitas": "Itt nincs felülírás: a szabályzat mátrixa 100%, a folyamatleírás 70% (a közös leírás szerint).",
+      "forras_beallitas": {},
+      "_hibak": "Esetek ennél a típusnál. A 'nem_parositott' folyamatleírást a folyamatfelelős típus már jelzi, ezért itt nincs felsorolva. A szövegekben használható: a tárgy mezői, {targy}, {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok}; potolt: {forras}, {datum_megnevezes}, {datum}, {ertek}; elter: {forras}, {forras_fajl}, {ertek}, {elteresek}.",
+      "hibak": {
+        "hianyzik": {
+          "leiras": "A folyamatnak egyik forrás sem adja meg a szereplőit.",
+          "szoveg": "A(z) „{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat}) {tipus_birtokos} egyik forrásban sincsenek megadva ({forrasok})."
+        },
+        "potolt": {
+          "leiras": "A szabályzat mátrixa nem adja meg a szereplőket, a folyamatleírásból vettük.",
+          "szoveg": "A(z) {szabalyzat_cim} ({szabalyzat}) nem adja meg a(z) „{folyamat}” folyamat szereplőit; a(z) {forras} ({fajl}, {datum_megnevezes}: {datum}) szerint: {ertek}."
+        },
+        "elter": {
+          "leiras": "A források más szereplőket vagy más szerepeket adnak meg. A tudáselem a szabályzat szerinti.",
+          "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelműek: a(z) {forras} ({forras_fajl}) szerint: {ertek}; ettől eltér: {elteresek}."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,652 @@
+"""Forrásdokumentumok (DOCX, PDF, PPTX, kép) -> tudáselemek (SQLite), inkrementális frissítéssel.
+
+ALAPELV: a tudásbázisba csak definiált tudáselem kerül (tudaselemek.json). Amiről nincs tudáselem-típus,
+az nem kerül az adatbázisba. A tudásbázist forrásként kapja a Copilot (kimenet.py); hogy mikor
+válaszol az LLM, azt a Copilotban állítjuk be, nem itt.
+
+Használat:
+  py extract.py <mappa>                 szinkron: csak az új / módosult fájlokat dolgozza fel,
+                                        a mappából eltűnt fájlok jelöltjeit törli
+  py extract.py <mappa> --full          minden fájl újrafeldolgozása
+  py extract.py --file <fájl> ...       egy fájl felvétele / frissítése   (Power Automate: fájl létrejött / módosult)
+  py extract.py --remove <fájl> ...     egy fájl törlése                  (Power Automate: fájl törölve)
+  közös kapcsolók: [--db szabalyzat.db] [--kimenet kimenet] [--json]
+  minden frissítés után elkészül: kimenet/tudasbazis.html (embernek), kimenet/tudasgraf.html,
+  kimenet/dataverse/*.csv|json (Copilot-forrás: Dataverse tábla)
+
+Eszközök új tudáselem-típus / kinyerő írásához (az adatbázishoz nem nyúlnak):
+  py extract.py --szerkezet <fájl>                     mit lát a program a dokumentumban: elemek, és melyik eszközzel érhetők el
+  py extract.py --proba <fájl | mappa> [--tipus T]     a kinyerők próbafuttatása: milyen jelölteket találnak, hol,
+                                                       milyen kulccsal, és mi a hiba (pl. hiányzó tárgymező)
+
+Felépítés:
+  extract.py              közös eszközök: Dokumentum (kereső metódusok), Jelolt, Kinyero alaposztály,
+                          a kinyerők betöltése, adatbázis, inkrementális frissítés
+  kinyerok/<típus>.py     tudáselem-típusonként a személyre szabott kinyerés (forrásonként egy metódus)
+  tudaselemek.json        a típusok leírása: tárgy és kulcs, források, sorrend, megbízhatóság, hibaesetek
+  tudas.py                a jelöltekből a tudáselemek feloldása + hibalista
+
+Táblák:
+  TUDÁSBÁZIS (ebből készül a Copilot-forrás)
+    tudaselem          kulcsonként egy sor: a választott érték, forrás, dátum, megbízhatóság, állapot
+    tudaselem_jelolt   a bizonyítékok: minden forrásdokumentum minden talált értéke (vagy üres cellája)
+    tudaselem_hiba     a tudáselemek hibalistája: hiány / pótlás / eltérés a jelöltek között (csak tények,
+                       címzett és küldés nincs; ebből dolgozik az LLM és a Power Automate)
+  TECHNIKAI (nem kerül a kimenetbe)
+    forrasdokumentum   melyik fájlt dolgoztuk fel, milyen ujjlenyomattal (az inkrementális frissítéshez)
+    valtozas           napló: mikor melyik fájl miatt mi változott
+    meta               séma- és konfigurációverzió
+
+Hogyan dönti el, mit kell újrafeldolgozni:
+  1. fájl-ujjlenyomat változatlan                     -> kihagyja, meg sem nyitja
+  2. a fájl változott, de a tudáselemekhez szükséges
+     adat ugyanaz (pl. csak egy bekezdés szövege más) -> nincs változás a tudásbázisban
+  3. a jelöltek változtak                             -> a fájl jelöltjeit lecseréli, majd újra feloldja a tudáselemeket
+  Sérült fájlnál a korábbi jelöltek megmaradnak, a riport jelzi a hibát.
+  Egy futás egyetlen tranzakció.
+"""
+import argparse
+import datetime
+import hashlib
+import importlib
+import json
+import re
+import sqlite3
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from common import norm
+from eszkoztar import Dokumentum, forras_fajlok
+from eszkoztar.formatumok import allapot as formatum_allapot
+from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
+import tudas
+
+HERE = Path(__file__).parent
+
+# Növeld, ha a séma változik (a régi adatbázis ilyenkor újraépül),
+# illetve ha a kinyerő logika változik (ilyenkor minden fájl újrafeldolgozódik).
+SCHEMA_VERSION = "8"
+EXTRACTOR_VERSION = "6"
+EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
+                    "dokumentum_tipusok", "ocr", "pdf", "formatumok", "vsdx")
+
+SCHEMA = """
+CREATE TABLE meta (kulcs TEXT PRIMARY KEY, ertek TEXT);
+CREATE TABLE forrasdokumentum (
+  id INTEGER PRIMARY KEY, fajl TEXT UNIQUE, dokumentum_tipus TEXT, azonosito TEXT, cim TEXT, verzio TEXT,
+  datum TEXT, datum_forras TEXT, gazda TEXT, fajl_hash TEXT, tartalom_hash TEXT, feldolgozva TEXT,
+  figyelmeztetes TEXT);
+CREATE TABLE tudaselem_jelolt (
+  id INTEGER PRIMARY KEY, dokumentum_id INTEGER REFERENCES forrasdokumentum(id), tipus TEXT, forras TEXT,
+  targy TEXT, targy_megnevezes TEXT, targy_kulcs TEXT, parositas TEXT,
+  ertek_szoveg TEXT, ertek TEXT, datum TEXT, megbizhatosag REAL, hely TEXT);
+CREATE INDEX ix_jelolt_dok ON tudaselem_jelolt(dokumentum_id);
+CREATE TABLE tudaselem (
+  id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tipus TEXT, targy TEXT, targy_megnevezes TEXT,
+  ertek TEXT, ertek_szoveg TEXT, forras TEXT, forras_fajl TEXT, forras_hely TEXT, forras_datum TEXT,
+  megbizhatosag REAL, allapot TEXT, jeloltek INTEGER);
+CREATE TABLE valtozas (
+  id INTEGER PRIMARY KEY, idopont TEXT, fajl TEXT, muvelet TEXT, reszletek TEXT);
+CREATE TABLE tudaselem_hiba (
+  id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tudaselem_kulcs TEXT, tipus TEXT, eset TEXT,
+  targy TEXT, targy_megnevezes TEXT, dokumentum TEXT, szoveg TEXT, jeloltek TEXT, eszlelve TEXT);
+"""
+
+
+# ==================================================================================================
+# KÖZÖS ESZKÖZÖK A KINYERÉSHEZ
+#   Dokumentum  – egy beolvasott forrásdokumentum (DOCX, PDF, PPTX, kép), kereső metódusokkal: eszkoztar/
+#   Jelolt      – egy kinyert állítás: tárgy + érték szövege + hely a dokumentumban
+#   Kinyero     – absztrakt alaposztály; típusonként a kinyerok/<tipus_kod>.py szabja személyre
+# ==================================================================================================
+
+@dataclass
+class Jelolt:
+    """Egy kinyert állítás.
+    targy: amire vonatkozik, a típus definíciójának tárgymezőivel, pl. {"szabalyzat": "SZ-PU-001",
+           "szabalyzat_cim": "Beszerzési szabályzat", "folyamat": "Számlabefogadás"}
+    ertek_szoveg: a forrás szövege változtatás nélkül (üres = a forrás említi a tárgyat, de értéket nem ad)
+    hely: hol találtuk (pl. "1. táblázat, 5. sor" vagy "fejléc")"""
+    targy: dict
+    ertek_szoveg: str
+    hely: str = ""
+
+
+class Kinyero:
+    """Egy tudáselem-típus kinyerője. Alosztály: kinyerok/<tipus_kod>.py.
+
+    Kötelező: tipus = a tudaselemek.json típuskódja, és minden forráshoz (tipusok.<kod>.forrasok)
+    egy azonos nevű metódus: def <forras>(self, doc) -> list[Jelolt].
+    Felülírható: ertelmez (szöveg -> strukturált érték), azonos (két érték ugyanaz-e),
+    ellenoriz (figyelmeztetések a riportba)."""
+    tipus = None
+
+    def __init__(self, definicio, reg):
+        self.definicio, self.reg = definicio, reg
+
+    def kinyer(self, doc, forras):
+        method = getattr(self, forras, None)
+        if not callable(method):
+            raise NotImplementedError(f"{type(self).__name__}: hiányzik a '{forras}' forrás metódusa")
+        return list(method(doc))
+
+    def ertelmez(self, szoveg):
+        return szoveg
+
+    def azonos(self, a, b):
+        return a == b
+
+    def ellenoriz(self, doc, forras, jeloltek):
+        return []
+
+
+KINYEROK_DIR = HERE / "kinyerok"
+
+
+def load_kinyerok(reg):
+    """{típuskód: Kinyero példány} a tudaselemek.json típusaihoz (kinyerok/<kód>.py, vagy a típus 'kinyero' mezője)."""
+    out = {}
+    for kod, t in reg["tipusok"].items():
+        modname = t.get("kinyero", kod)
+        try:
+            mod = importlib.import_module(f"kinyerok.{modname}")
+        except ModuleNotFoundError as e:
+            raise RuntimeError(f"A(z) '{kod}' tudáselem-típushoz nincs kinyerő: kinyerok/{modname}.py ({e})") from e
+        cls = next((c for c in vars(mod).values()
+                    if isinstance(c, type) and issubclass(c, Kinyero) and c.tipus == kod), None)
+        if cls is None:
+            raise RuntimeError(f"kinyerok/{modname}.py: nincs Kinyero alosztály tipus = '{kod}' értékkel")
+        k = cls(t, reg)
+        missing = [f for f in t["forrasok"] if not callable(getattr(k, f, None))]
+        if missing:
+            raise RuntimeError(f"kinyerok/{modname}.py: hiányzó forrás metódus(ok): {', '.join(missing)}")
+        for eset, ell in t.get("ellenorzesek", {}).items():
+            if ell.get("osszevetve") not in reg["tipusok"]:
+                raise RuntimeError(f"tudaselemek.json, {kod}.ellenorzesek.{eset}: ismeretlen 'osszevetve' típus: "
+                                   f"{ell.get('osszevetve')}")
+            if ell.get("vizsgalt") not in ("tudaselem", "jeloltek"):
+                raise RuntimeError(f"tudaselemek.json, {kod}.ellenorzesek.{eset}: a 'vizsgalt' értéke "
+                                   f"'tudaselem' vagy 'jeloltek' lehet, nem {ell.get('vizsgalt')!r}")
+            if not callable(getattr(k, ell.get("szabaly", ""), None)):
+                raise RuntimeError(f"kinyerok/{modname}.py: hiányzik az ellenőrzés metódusa: {ell.get('szabaly')} "
+                                   f"(tudaselemek.json, {kod}.ellenorzesek.{eset})")
+        out[kod] = k
+    return out
+
+
+def kinyerok_hash():
+    """A kinyerők (és a tárgykezelés, tudas.py) forráskódjának ujjlenyomata: ha átírod, a következő szinkron
+    mindent újraolvas."""
+    h = hashlib.sha256()
+    for f in sorted(KINYEROK_DIR.glob("*.py")) + sorted((HERE / "eszkoztar").glob("*.py")) + [HERE / "tudas.py"]:
+        h.update(f.name.encode() + f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def candidates(doc, reg, kinyerok, hibak=None):
+    """A dokumentumból minden tudáselem-típus jelöltjei + a kinyerők figyelmeztetései.
+    Egy forrás akkor fut, ha a dokumentum típusa egyezik a forrás dokumentum_tipus-ával.
+    A tárgyat létrehozó forrás üres értéke is jelölt (ertek = NULL): a tárgy létezik, csak nincs értéke.
+    Ha egy jelölt tárgya nem felel meg a definíciónak, az a kinyerő hibája: alapból leáll (semmi sem módosul);
+    ha 'hibak' lista van megadva (próbafuttatás), oda gyűjti és megy tovább."""
+    out, warns = [], []
+    for tipus_kod, t in reg["tipusok"].items():
+        k = kinyerok[tipus_kod]
+        for forras in t["forrasok"]:
+            f = tudas.forras_def(reg, t, forras)
+            if f["dokumentum_tipus"] != doc.tipus:
+                continue
+            jeloltek = k.kinyer(doc, forras)
+            warns += k.ellenoriz(doc, forras, jeloltek)
+            creates = f.get("targyat_letrehoz", False)
+            for j in jeloltek:
+                text = "" if f.get("csak_targy") else (j.ertek_szoveg or "").strip()
+                if not text and not creates:
+                    continue
+                err = tudas.targy_ellenoriz(tipus_kod, t, j.targy, creates)
+                if err:
+                    msg = f"kinyerok/{t.get('kinyero', tipus_kod)}.py, {forras}() — {j.hely or '?'}: {err}"
+                    if hibak is None:
+                        raise RuntimeError(f"{doc.fajl}: {msg}")
+                    hibak.append(msg)
+                    continue
+                targy = {m: v.strip() for m, v in j.targy.items() if v and v.strip()}
+                out.append({
+                    "tipus": tipus_kod, "forras": forras, "hely": j.hely,
+                    "targy": json.dumps(targy, ensure_ascii=False, sort_keys=True),
+                    "targy_megnevezes": tudas.targy_megnevezes(t, targy),
+                    "targy_kulcs": tudas.targy_kulcs(tipus_kod, t, targy),
+                    "parositas": tudas.targy_parositas(t, targy),
+                    "ertek_szoveg": text or None,
+                    "ertek": json.dumps(k.ertelmez(text), ensure_ascii=False) if text else None,
+                    "datum": doc.datum, "megbizhatosag": f["megbizhatosag"]})
+    return out, warns
+
+
+def validate_doc(doc):
+    """Dokumentumszintű ellenőrzés (a típusonkénti ellenőrzés a kinyerőkben van)."""
+    if doc.tipus == "folyamatleiras":
+        if doc.datum_forras != "fejléc":
+            return [f"nincs módosítás dátum a fejlécben; a fájl metaadatát használjuk ({doc.datum or 'az sincs'})"]
+        return []
+    return [f"hiányzó fejléc mező: {label}" for val, label in
+            ((doc.azonosito, "azonosító"), (doc.datum, "hatályba lépés"), (doc.gazda, "gazda")) if not val]
+
+
+# ---------- adatbázis ----------
+
+def now_iso():
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def cfg_hash(cfg, reg):
+    relevant = {k: cfg.get(k) for k in EXTRACT_CFG_KEYS}
+    relevant["_extractor"] = EXTRACTOR_VERSION
+    relevant["_tudaselemek"] = reg  # új / módosított tudáselem-típus -> minden fájl újraolvasása
+    relevant["_kinyerok"] = kinyerok_hash()  # átírt kinyerő -> minden fájl újraolvasása
+    return hashlib.sha256(json.dumps(relevant, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def get_meta(con, key):
+    r = con.execute("SELECT ertek FROM meta WHERE kulcs=?", (key,)).fetchone()
+    return r[0] if r else None
+
+
+def set_meta(con, key, value):
+    con.execute("INSERT OR REPLACE INTO meta (kulcs, ertek) VALUES (?,?)", (key, value))
+
+
+def open_db(db_path):
+    """Megnyitja az adatbázist; ha nem létezik vagy régi a sémája, (újra)létrehozza."""
+    con = sqlite3.connect(db_path)
+    con.execute("PRAGMA journal_mode=WAL")  # a futó szerver olvashat frissítés közben is
+    has_meta = con.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone()
+    if not has_meta or get_meta(con, "schema_version") != SCHEMA_VERSION:
+        old = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                         "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%fts_%'")]
+        for t in sorted(old, key=lambda n: not n.endswith("fts")):  # a virtuális tábla előbb
+            con.execute(f"DROP TABLE IF EXISTS {t}")
+        con.executescript(SCHEMA)
+        set_meta(con, "schema_version", SCHEMA_VERSION)
+        con.commit()
+    return con
+
+
+def _log(con, fajl, muvelet, reszletek=""):
+    con.execute("INSERT INTO valtozas (idopont, fajl, muvelet, reszletek) VALUES (?,?,?,?)",
+                (now_iso(), fajl, muvelet, reszletek))
+
+
+def _diff_summary(con, did, new_cands):
+    """Mi változott a dokumentum jelöltjeiben (emberi olvasásra)."""
+    old = {(r[0], r[1]): r[2] for r in con.execute(
+        "SELECT tipus, targy_megnevezes, ertek_szoveg FROM tudaselem_jelolt WHERE dokumentum_id=?", (did,))}
+    new = {(c["tipus"], c["targy_megnevezes"]): c["ertek_szoveg"] for c in new_cands}
+    out = [f"új: {f} ({t})" for (t, f) in new if (t, f) not in old]
+    out += [f"törölt: {f} ({t})" for (t, f) in old if (t, f) not in new]
+    out += [f"{f} ({t}): {old[(t, f)] or '—'} -> {new[(t, f)] or '—'}" for (t, f) in new
+            if (t, f) in old and old[(t, f)] != new[(t, f)]]
+    return "; ".join(out) or "a dokumentum adatai változtak (pl. dátum), a jelöltek értéke nem"
+
+
+def upsert_file(con, path, cfg, reg, force=False, kinyerok=None):
+    """Egy DOCX felvétele vagy frissítése. Visszatérés: (művelet, részletek).
+    művelet: uj | modositott | valtozatlan | hiba"""
+    path = Path(path)
+    fname = path.name
+    fh = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    row = con.execute("SELECT id, fajl_hash, tartalom_hash FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
+    if row and row[1] == fh and not force:
+        return "valtozatlan", ""
+    kinyerok = kinyerok or load_kinyerok(reg)
+    try:
+        doc = Dokumentum(path, cfg)
+    except Exception as e:  # sérült / nem DOCX fájl: a korábbi jelöltek maradnak
+        msg = f"HIBA, nem sikerült feldolgozni ({e}); " + ("a korábbi verzió adatai maradnak" if row else "kihagyva")
+        if row:  # a hibás verzió ujjlenyomatát eltároljuk: nem próbáljuk újra, amíg ki nem cserélik
+            con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?",
+                        (fh, json.dumps([msg], ensure_ascii=False), row[0]))
+        _log(con, fname, "hiba", str(e))
+        return "hiba", msg
+    cands, kinyero_warns = candidates(doc, reg, kinyerok)
+    # tartalom = ami a tudásbázisba kerül; ha ez nem változik, a tudásbázis sem változik
+    th = hashlib.sha256(json.dumps([doc.azonositas(), cands], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    warns = json.dumps(validate_doc(doc) + doc.figyelmeztetesek + kinyero_warns, ensure_ascii=False)
+    vals = (doc.tipus, doc.azonosito, doc.cim, doc.verzio, doc.datum, doc.datum_forras, doc.gazda)
+    if row and row[2] == th:
+        con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?", (fh, warns, row[0]))
+        return "valtozatlan", ""
+    if row:
+        did = row[0]
+        details = _diff_summary(con, did, cands)
+        con.execute("UPDATE forrasdokumentum SET dokumentum_tipus=?, azonosito=?, cim=?, verzio=?, datum=?, "
+                    "datum_forras=?, gazda=?, fajl_hash=?, tartalom_hash=?, feldolgozva=?, figyelmeztetes=? WHERE id=?",
+                    (*vals, fh, th, now_iso(), warns, did))
+        con.execute("DELETE FROM tudaselem_jelolt WHERE dokumentum_id=?", (did,))
+        action = "modositott"
+    else:
+        did = con.execute("INSERT INTO forrasdokumentum (dokumentum_tipus, azonosito, cim, verzio, datum, datum_forras, "
+                          "gazda, fajl, fajl_hash, tartalom_hash, feldolgozva, figyelmeztetes) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (*vals, fname, fh, th, now_iso(), warns)).lastrowid
+        details = f"{len(cands)} jelölt"
+        action = "uj"
+    for c in cands:
+        con.execute("INSERT INTO tudaselem_jelolt (dokumentum_id, tipus, forras, targy, targy_megnevezes, targy_kulcs, "
+                    "parositas, ertek_szoveg, ertek, datum, megbizhatosag, hely) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (did, c["tipus"], c["forras"], c["targy"], c["targy_megnevezes"], c["targy_kulcs"],
+                     c["parositas"], c["ertek_szoveg"], c["ertek"], c["datum"], c["megbizhatosag"], c["hely"]))
+    _log(con, fname, action, details)
+    return action, details
+
+
+def remove_file(con, fname):
+    fname = Path(fname).name
+    row = con.execute("SELECT id, cim FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
+    if not row:
+        return "nem_volt", ""
+    con.execute("DELETE FROM tudaselem_jelolt WHERE dokumentum_id=?", (row[0],))
+    con.execute("DELETE FROM forrasdokumentum WHERE id=?", (row[0],))
+    _log(con, fname, "torolt", row[1])
+    return "torolt", row[1]
+
+
+def forras_mappa(cfg):
+    """A config.json forras_mappa értéke abszolút útvonalként (a relatív a program mappájához képest), vagy None."""
+    m = cfg.get("forras_mappa")
+    return str((HERE / m).resolve()) if m else None
+
+
+def docx_files(src_dir, cfg=None):
+    """A mappa feldolgozható fájljai: a támogatott és a config.json formatumok szerint bekapcsolt formátumok."""
+    return forras_fajlok(src_dir, cfg)
+
+
+def sync_folder(con, src_dir, cfg, reg=None, full=False):
+    """A mappa és az adatbázis összehangolása + a tudáselemek feloldása.
+    Visszatérés: {fájlnév: (művelet, részletek)}."""
+    reg = reg or tudas.load_registry()
+    force = full or get_meta(con, "config_hash") != cfg_hash(cfg, reg)
+    files = docx_files(src_dir, cfg)
+    names = {f.name for f in files}
+    kinyerok = load_kinyerok(reg)
+    changes = {f.name: upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok) for f in files}
+    for (fname,) in con.execute("SELECT fajl FROM forrasdokumentum").fetchall():
+        if fname not in names:
+            changes[fname] = remove_file(con, fname)
+    set_meta(con, "config_hash", cfg_hash(cfg, reg))
+    set_meta(con, "utolso_szinkron", now_iso())
+    tudas.resolve(con, reg)
+    return changes
+
+
+def build_report(con):
+    """Ellenőrzési riport a forrásdokumentumokról: {fájlnév: [figyelmeztetések] vagy ["OK"]}."""
+    report = {fname: json.loads(w or "[]") for fname, w in
+              con.execute("SELECT fajl, figyelmeztetes FROM forrasdokumentum ORDER BY fajl")}
+    for az, fajlok in con.execute("SELECT azonosito, group_concat(fajl, ', ') FROM forrasdokumentum "
+                                  "WHERE azonosito IS NOT NULL GROUP BY azonosito HAVING count(*) > 1"):
+        for fname in fajlok.split(", "):
+            report[fname].append(f"duplikált azonosító ({az}): {fajlok} — régi verzió a mappában?")
+    return {k: v or ["OK"] for k, v in report.items()}
+
+
+# ==================================================================================================
+# ESZKÖZÖK KINYERŐ ÍRÁSÁHOZ (az adatbázishoz nem nyúlnak)
+# ==================================================================================================
+
+def _utmutato(e):
+    """Melyik elemi eszközzel érhető el ez az elem (a --szerkezet kiírásához)."""
+    if e.terulet != "torzs":
+        return {"elofej": "doc.elofej()", "elolab": "doc.elolab()", "jegyzet": "doc.jegyzetek()"}[e.terulet]
+    if e.cimsor:
+        return f'doc.szakasz("{e.cim}")' if (e.szint or 0) > 0 else "doc.cimsorok(szint=0).elso()"
+    if e.tipus == "alakzat":
+        return f'.alakzatok("{e.alakzat_tipus or e.stilus}")' + (f'.savban("{e.sav}")' if e.sav else "")
+    if e.tipus == "kapcsolat":
+        return "e.kovetkezok() / e.kimeno() / .folyamat_sorrend()"
+    if e.tipus == "tablazat":
+        return f'.tablazatok() -> .oszlop("{e.fejlec[1] if len(e.fejlec) > 1 else e.fejlec[0]}") / .cimkes_ertek(...) / .matrix(...)'
+    if e.lista is not None:
+        return f".listaelemek(szint={e.lista})"
+    if CIMKE.match(e.szoveg):
+        return f'.cimkes_ertek("{e.szoveg.split(":", 1)[0].strip()}")'
+    return ""
+
+
+def szerkezet(path, cfg):
+    """Mit lát a program a dokumentumban: az elemek (címsor, bekezdés, táblázat) oldallal, szinttel, stílussal,
+    hellyel, és hogy melyik eszközzel érhetők el. Ebből írható meg a kinyerő."""
+    doc = Dokumentum(path, cfg)
+    return {"fajl": doc.fajl, "formatum": doc.formatum, "oldal_ismert": doc.oldal_ismert, "oldalszam": doc.oldalszam,
+            "azonositas": doc.azonositas(),
+            "fejlec_sorok": [{"cimke": c, "ertek": v,
+                              "config_kulcs": next((k for k, labels in cfg["metadata_labels"].items()
+                                                    if norm(c) in (norm(x) for x in labels)), None)}
+                             for c, v in doc.fejlec_sorok],
+            "elemek": [{"index": e.index, "hely": e.hely, "tipus": e.tipus, "szint": e.szint, "oldal": e.oldal,
+                        "terulet": e.terulet, "lista": e.lista, "stilus": e.stilus, "betumeret": e.betumeret,
+                        "felkover": e.felkover, "bizonyossag": e.bizonyossag, "szoveg": e.szoveg,
+                        "alakzat_tipus": e.alakzat_tipus, "sav": e.sav,
+                        "utmutato": _utmutato(e)} for e in doc.mind()],
+            "figyelmeztetesek": doc.figyelmeztetesek,
+            "tablak": [{"hely": t.hely, "fejlec": t.fejlec, "sorok": len(t.sorok) - 1,
+                        "felismert_oszlopok": {k: t.fejlec[i] for k, i in doc.oszlopok(t.fejlec).items()}}
+                       for t in doc.elemek().tablazatok()]}
+
+
+def proba(paths, cfg, reg, tipus=None):
+    """A kinyerők próbafuttatása adatbázis nélkül. Dokumentumonként: mely források futnak rajta,
+    milyen jelölteket adnak (tárgy, kulcs, érték, hely), és mi a hiba."""
+    kinyerok = load_kinyerok(reg)  # a teljes definícióval: az ellenőrzések más típusokra is hivatkoznak
+    if tipus:
+        if tipus not in reg["tipusok"]:
+            raise SystemExit(f"nincs ilyen tudáselem-típus a tudaselemek.json-ban: {tipus}")
+        reg = {**reg, "tipusok": {tipus: reg["tipusok"][tipus]}}
+    files = []
+    for p in map(Path, paths):
+        files += docx_files(p, cfg) if p.is_dir() else [p]
+    out = []
+    for f in files:
+        res = {"fajl": f.name, "hibak": [], "figyelmeztetesek": [], "forrasok": []}
+        try:
+            doc = Dokumentum(f, cfg)
+        except Exception as e:
+            res["hibak"].append(f"nem olvasható: {e}")
+            out.append(res)
+            continue
+        res["dokumentum_tipus"] = doc.tipus
+        try:
+            cands, res["figyelmeztetesek"] = candidates(doc, reg, kinyerok, hibak=res["hibak"])
+        except Exception as e:  # a kinyerő kódjának hibája
+            import traceback
+            res["hibak"].append("a kinyerő hibával leállt: " + "".join(
+                traceback.format_exception_only(type(e), e)).strip()
+                + f" | {Path(traceback.extract_tb(e.__traceback__)[-1].filename).name}"
+                + f":{traceback.extract_tb(e.__traceback__)[-1].lineno}")
+            cands = []
+        for tk, t in reg["tipusok"].items():
+            for forras in t["forrasok"]:
+                f_def = tudas.forras_def(reg, t, forras)
+                fut = f_def["dokumentum_tipus"] == doc.tipus
+                res["forrasok"].append({
+                    "tipus": tk, "forras": forras, "fut": fut,
+                    "miert_nem": None if fut else f"a forrás {f_def['dokumentum_tipus']} dokumentumon fut, ez {doc.tipus}",
+                    "jeloltek": [{"targy": c["targy_megnevezes"], "kulcs": c["targy_kulcs"], "parositas": c["parositas"],
+                                  "ertek_szoveg": c["ertek_szoveg"], "ertek": json.loads(c["ertek"]) if c["ertek"] else None,
+                                  "hely": c["hely"]}
+                                 for c in cands if c["tipus"] == tk and c["forras"] == forras]})
+        out.append(res)
+    return out
+
+
+def print_szerkezet(sz):
+    a = sz["azonositas"]
+    print(f"{sz['fajl']}  —  formátum: {sz['formatum']}, dokumentumtípus: {a['tipus']}, cím: {a['cim']}, "
+          f"azonosító: {a['azonosito'] or '—'}, dátum: {a['datum'] or '—'} ({a['datum_forras']})")
+    print("oldalak: " + (f"{sz['oldalszam']}" if sz["oldal_ismert"] else
+                         "nem ismert (a fájlban nincs oldaltörés-információ; doc.oldal(...) üres lesz)"))
+    print()
+    print("Elemek (ezekben keres a kinyerő; jobb oldalt: melyik eszközzel érhető el):")
+    for e in sz["elemek"]:
+        jel = {"cimsor": f"CÍM{e['szint']}", "bekezdes": "bek", "tablazat": "TÁBLA", "alakzat": "ALAKZAT",
+               "kapcsolat": "KAPCS"}[e["tipus"]]
+        if e["lista"] is not None:
+            jel = f"lista{e['lista']}"
+        extra = " ".join(x for x in (f"{e['betumeret']:g}pt" if e["betumeret"] else "", "félkövér" if e["felkover"] else "",
+                                     f"OCR {e['bizonyossag']:.0%}" if e["bizonyossag"] is not None else "",
+                                     e["stilus"][:18] if e["stilus"] else "",
+                                     f"sáv: {e['sav']}" if e["sav"] else "") if x)
+        szoveg = e["szoveg"].split("\n")[0][:60] + (" …" if len(e["szoveg"]) > 60 or "\n" in e["szoveg"] else "")
+        print(f"  {e['index']:>3} {jel:<7} {e['hely'][:38]:<38} {szoveg}")
+        if extra or e["utmutato"]:
+            print(f"      {'':<7} {extra:<38} {'-> ' + e['utmutato'] if e['utmutato'] else ''}")
+    if sz["fejlec_sorok"]:
+        print()
+        print("Fejléc 'Címke: érték' sorai (doc.fejlec / doc.fejlec_cimkevel, vagy doc.elemek().cimkes_ertek(...)):")
+        for r in sz["fejlec_sorok"]:
+            print(f"  {r['cimke']}: {r['ertek']}" + (f"    -> doc.fejlec(\"{r['config_kulcs']}\")" if r["config_kulcs"]
+                                                     else ""))
+    for w in sz["figyelmeztetesek"]:
+        print()
+        print(f"FIGYELEM: {w}")
+    for tb in sz["tablak"]:
+        print()
+        print(f"{tb['hely']}: {tb['sorok']} sor; fejléc: {' | '.join(tb['fejlec'])}")
+        print("   felismert oszlopok (config.json matrix_columns, doc.tablazat_sorok): "
+              + (", ".join(f"{k} = „{v}”" for k, v in tb["felismert_oszlopok"].items()) or "—"))
+
+
+def print_proba(res):
+    for d in res:
+        print(f"\n=== {d['fajl']}  ({d.get('dokumentum_tipus', '?')})")
+        for fr in d["forrasok"]:
+            head = f"  {fr['tipus']} / {fr['forras']}()"
+            if not fr["fut"]:
+                print(f"{head}: nem fut — {fr['miert_nem']}")
+                continue
+            print(f"{head}: {len(fr['jeloltek'])} jelölt")
+            for j in fr["jeloltek"]:
+                ertek = (j["ertek_szoveg"] or "— (üres)").replace("\n", "\n" + " " * 8)
+                print(f"     {j['targy']}  =  {ertek}")
+                print(f"        hely: {j['hely'] or '?'} | kulcs: {j['kulcs'] or '— (csak párosítás)'} | "
+                      f"párosítás: {j['parositas']} | érték: {json.dumps(j['ertek'], ensure_ascii=False)}")
+        for w in d["figyelmeztetesek"]:
+            print(f"  figyelmeztetés: {w}")
+        for h in d["hibak"]:
+            print(f"  HIBA: {h}")
+
+
+LABELS = {"uj": "ÚJ", "modositott": "MÓDOSÍTOTT", "torolt": "TÖRÖLT", "hiba": "HIBA",
+          "valtozatlan": "változatlan", "nem_volt": "nem volt az adatbázisban"}
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser(description="Tudásbázis frissítése a forrásdokumentumokból (inkrementális).")
+    ap.add_argument("src", nargs="?", help="a forrásdokumentumok mappája (szinkron); ha nincs megadva: config.json forras_mappa")
+    ap.add_argument("--full", action="store_true", help="minden fájl újrafeldolgozása")
+    ap.add_argument("--file", action="append", default=[], help="egy fájl felvétele / frissítése")
+    ap.add_argument("--remove", action="append", default=[], help="egy fájl törlése (fájlnév)")
+    ap.add_argument("--db", default=str(HERE / "szabalyzat.db"))
+    ap.add_argument("--config", default=str(HERE / "config.json"))
+    ap.add_argument("--kimenet", default=str(HERE / "kimenet"),
+                    help='kimeneti mappa: emberi HTML + gráf + Dataverse CSV/JSON (--kimenet "" = ne készüljön)')
+    ap.add_argument("--json", action="store_true", help="gépi kimenet (pl. Power Automate-nek)")
+    ap.add_argument("--formatumok", action="store_true",
+                    help="melyik formátum be van-e kapcsolva és olvasható-e ezen a gépen (config.json formatumok)")
+    ap.add_argument("--szerkezet", metavar="FAJL", help="eszköz: mit lát a program a dokumentumban (DB nélkül)")
+    ap.add_argument("--proba", nargs="+", metavar="FAJL_VAGY_MAPPA", help="eszköz: kinyerők próbafuttatása (DB nélkül)")
+    ap.add_argument("--tipus", help="--proba mellé: csak ez a tudáselem-típus")
+    a = ap.parse_args()
+    cfg = json.load(open(a.config, encoding="utf-8"))
+    reg = tudas.load_registry()
+    if a.formatumok:
+        res = formatum_allapot(cfg)
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            for f in res:
+                allapot = "működik" if f["hasznalhato"] else ("KIKAPCSOLVA" if not f["be"] else "NEM MŰKÖDIK")
+                print(f"  {f['formatum']:<5} {f['nev']:<28} {' '.join(f['kiterjesztes']):<32} {allapot}")
+                for h in (f["hianyzik"] if f["be"] else []):
+                    print(f"        hiányzik: {h}")
+        return
+    if a.szerkezet or a.proba:
+        res = szerkezet(a.szerkezet, cfg) if a.szerkezet else proba(a.proba, cfg, reg, a.tipus)
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            (print_szerkezet if a.szerkezet else print_proba)(res)
+        return
+    if not (a.src or a.file or a.remove):
+        a.src = forras_mappa(cfg)
+        if not a.src:
+            ap.error("nincs forrásmappa: adj meg egyet, vagy állítsd be a config.json forras_mappa értékét")
+    if a.src and not Path(a.src).is_dir():
+        ap.error(f"a forrásmappa nem létezik: {a.src}")
+
+    con = open_db(a.db)
+    with con:  # egy tranzakció: hiba esetén semmi sem módosul
+        changes = sync_folder(con, a.src, cfg, reg, full=a.full) if a.src else {}
+        stale_cfg = get_meta(con, "config_hash") != cfg_hash(cfg, reg)
+        for f in a.file:
+            changes[Path(f).name] = upsert_file(con, f, cfg, reg, force=stale_cfg)
+        for f in a.remove:
+            changes[Path(f).name] = remove_file(con, f)
+        if not get_meta(con, "config_hash"):  # első futás egyfájlos módban
+            set_meta(con, "config_hash", cfg_hash(cfg, reg))
+        if a.file or a.remove:
+            tudas.resolve(con, reg)
+    report = build_report(con)
+    for fname, (action, details) in changes.items():
+        if action == "hiba" and fname not in report:  # új, de sérült fájl
+            report[fname] = [details]
+    counts = {
+        "forrasdokumentum": con.execute("SELECT count(*) FROM forrasdokumentum").fetchone()[0],
+        "tudaselem": con.execute("SELECT count(*) FROM tudaselem").fetchone()[0],
+        "jelolt": con.execute("SELECT count(*) FROM tudaselem_jelolt").fetchone()[0]}
+    stale_cfg = get_meta(con, "config_hash") != cfg_hash(cfg, reg)
+    con.close()
+    with open(Path(a.db).with_suffix(".report.json"), "w", encoding="utf-8") as fh:
+        json.dump(report, fh, ensure_ascii=False, indent=2)
+    kimenet_info = graf_info = None
+    if a.kimenet:  # a frissített tudásbázisból (csak olvasnak belőle)
+        import graf
+        import kimenet
+        kimenet_info = kimenet.write_kimenet(a.db, a.kimenet, reg)
+        graf_info = graf.write_graph(a.db, Path(a.kimenet) / "tudasgraf.html")
+
+    summary = {k: sum(1 for v in changes.values() if v[0] == k) for k in LABELS}
+    if a.json:
+        print(json.dumps({"osszesites": summary, "valtozasok": {k: {"muvelet": v[0], "reszletek": v[1]}
+                          for k, v in changes.items()}, "adatbazis": counts, "riport": report,
+                          "kimenet": a.kimenet or None},
+                         ensure_ascii=False, indent=2))
+        return
+    print(f"Adatbázis: {a.db}  — {counts['tudaselem']} tudáselem, {counts['jelolt']} jelölt, "
+          f"{counts['forrasdokumentum']} forrásdokumentum")
+    print("Változások: " + (", ".join(f"{LABELS[k]}: {n}" for k, n in summary.items() if n) or "nincs") + "\n")
+    for fname, (action, details) in changes.items():
+        if action != "valtozatlan":
+            print(f"  [{LABELS[action]}] {fname}" + (f"\n       {details}" if details else ""))
+    problems = {k: v for k, v in report.items() if v != ["OK"]}
+    if problems:
+        print("\nEllenőrzés (forrásdokumentumok):")
+        for fname, warns in problems.items():
+            print(f"  {fname}")
+            for w in warns:
+                print(f"     - {w}")
+    if stale_cfg:
+        print("\nFIGYELEM: a config.json vagy a tudaselemek.json változott — futtass teljes szinkront a mappára.")
+    if a.kimenet:
+        print(f"\nKimenet: {a.kimenet}")
+        print(f"  tudasbazis.html, dataverse/  ({kimenet_info})")
+        print(f"  tudasgraf.html  ({graf_info})")
+    print("\nTudáselemek áttekintése: py tudas.py")
+
+
+if __name__ == "__main__":
+    # A kinyerők "from extract import ..." módon importálnak; így a program egyetlen "extract" modulpéldányban fut.
+    import extract
+    extract.main()

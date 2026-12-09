@@ -1,0 +1,52 @@
+{
+  "heading_styles": {
+    "Title": 0, "Cm": 0,
+    "Heading1": 1, "Cmsor1": 1,
+    "Heading2": 2, "Cmsor2": 2,
+    "Heading3": 3, "Cmsor3": 3
+  },
+  "numbered_heading_fallback": false,
+  "metadata_labels": {
+    "azonosito": ["azonosító", "dokumentum azonosító", "iktatószám", "szabályzat száma"],
+    "verzio": ["verzió", "változat", "verziószám"],
+    "hatalyba_lepes": ["hatályba lépés", "hatályba lépés dátuma", "hatály kezdete", "hatályos"],
+    "gazda": ["szabályzat gazdája", "dokumentumgazda", "szabályzat felelőse", "kiadja"],
+    "folyamat": ["folyamat", "folyamat neve", "folyamat megnevezése"],
+    "felelos": ["folyamatgazda", "folyamatfelelős", "felelős"],
+    "jovahagyo": ["jóváhagyó", "engedélyező"],
+    "kozremukodo": ["közreműködő", "közreműködők"],
+    "modositva": ["utolsó módosítás", "módosítva", "módosítás dátuma", "utolsó felülvizsgálat"]
+  },
+  "dokumentum_tipusok": {
+    "folyamatleiras": ["FL-*", "*folyamatleiras*", "*folyamatleírás*"]
+  },
+  "forras_mappa": "forras",
+  "formatumok": {
+    "docx": true,
+    "pptx": true,
+    "vsdx": true,
+    "xlsx": true,
+    "html": true,
+    "pdf": true,
+    "kep": true
+  },
+  "vsdx": {
+    "sav_sablonok": ["swimlane", "sáv", "sav", "lane", "phase"]
+  },
+  "ocr": {
+    "program": "C:\\Program Files\\Tesseract-OCR\\tesseract.exe",
+    "nyelv": "hun+eng",
+    "tessdata": "tessdata"
+  },
+  "pdf": {
+    "cimsor_meretkulonbseg": 1.5,
+    "elofej_sav": 0.07,
+    "elolab_sav": 0.07
+  },
+  "matrix_columns": {
+    "folyamat": ["folyamat", "tevékenység", "feladat", "folyamat megnevezése"],
+    "felelos": ["felelős", "folyamatgazda", "végrehajtó", "folyamatfelelős"],
+    "jovahagyo": ["jóváhagyó", "engedélyező", "jóváhagyja"],
+    "kozremukodo": ["közreműködő", "bevont", "közreműködők", "tájékoztatandó"]
+  }
+}

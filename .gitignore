@@ -1,0 +1,15 @@
+# a futás eredménye (helyben készül)
+szabalyzat.db
+*.report.json
+kimenet/
+
+# a feldolgozandó dokumentumok (élesben valódi, céges dokumentumok) — csak a mappa kerül fel
+forras/*
+!forras/.gitkeep
+
+# generált fejlesztői fájlok
+fejlesztes/csomag/
+fejlesztes/mintak/formatumok/
+
+__pycache__/
+*.pyc
