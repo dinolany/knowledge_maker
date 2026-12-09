@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import norm
-from eszkoztar import Dokumentum, forras_fajlok, relativ_ut
+from eszkoztar import Dokumentum, doc_type, forras_fajlok, relativ_ut
 from eszkoztar.formatumok import allapot as formatum_allapot
 from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
 import tudas
@@ -565,6 +565,9 @@ def main():
     ap.add_argument("--json", action="store_true", help="gépi kimenet (pl. Power Automate-nek)")
     ap.add_argument("--formatumok", action="store_true",
                     help="melyik formátum be van-e kapcsolva és olvasható-e ezen a gépen (config.json formatumok)")
+    ap.add_argument("--tipusok", action="store_true",
+                    help="a forrásmappa fájljai és a felismert dokumentumtípusuk (config.json dokumentum_tipusok); "
+                         "nem olvassa be a fájlokat, nem ír az adatbázisba")
     ap.add_argument("--szerkezet", metavar="FAJL", help="eszköz: mit lát a program a dokumentumban (DB nélkül)")
     ap.add_argument("--proba", nargs="+", metavar="FAJL_VAGY_MAPPA", help="eszköz: kinyerők próbafuttatása (DB nélkül)")
     ap.add_argument("--tipus", help="--proba mellé: csak ez a tudáselem-típus")
@@ -581,6 +584,25 @@ def main():
                 print(f"  {f['formatum']:<5} {f['nev']:<28} {' '.join(f['kiterjesztes']):<32} {allapot}")
                 for h in (f["hianyzik"] if f["be"] else []):
                     print(f"        hiányzik: {h}")
+        return
+    if a.tipusok:
+        mappa = a.src or forras_mappa(cfg)
+        if not mappa or not Path(mappa).is_dir():
+            ap.error(f"a forrásmappa nem létezik: {mappa}")
+        res = [{"fajl": relativ_ut(f, mappa), "dokumentum_tipus": doc_type(relativ_ut(f, mappa), cfg)}
+               for f in forras_fajlok(mappa, cfg)]
+        if a.json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        else:
+            print(f"{mappa}\n")
+            for r in res:
+                print(f"  {r['dokumentum_tipus']:<18} {r['fajl']}")
+            db = {}
+            for r in res:
+                db[r["dokumentum_tipus"]] = db.get(r["dokumentum_tipus"], 0) + 1
+            print("\nÖsszesen: " + ", ".join(f"{t}: {n}" for t, n in db.items()) + f"  ({len(res)} fájl)")
+            print("A típusok forrásai (kinyerői) a tudaselemek.json 'forrasok' részében vannak; amelyik típushoz "
+                  "nincs forrás, abból még nem nyer ki semmit.")
         return
     if a.szerkezet or a.proba:
         res = szerkezet(a.szerkezet, cfg) if a.szerkezet else proba(a.proba, cfg, reg, a.tipus)

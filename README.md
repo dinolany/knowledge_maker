@@ -16,6 +16,7 @@ py extract.py <mappa>                 # ugyanez egy megadott mappával
 py tudas.py                           # tudáselemek lefedettsége + hibalista (konzolon)
 py kimenet.py                         # a kimenet kézi újragenerálása (az extract.py magától megcsinálja)
 py graf.py                            # csak a tudásgráf: kimenet/tudasgraf.html
+py extract.py --tipusok               # a forrásmappa fájljai és a felismert dokumentumtípusuk
 py extract.py --szerkezet <fájl>      # mit lát a program egy dokumentumban (kinyerő írásához)
 ```
 
@@ -286,8 +287,13 @@ A frissítés szabályai:
   - fájlnév szerint (nincs `/`): `"FL-*"`.
 
   ```json
-  "dokumentum_tipusok": { "folyamatleiras": ["Folyamatleírások/*", "*/BIC/*", "FL-*"] }
+  "dokumentum_tipusok": {
+    "one_pager": ["Process Landscape/*one*pager*"],
+    "bic_abra": ["Process Landscape/*.xlsx", "Process Landscape/*.vsdx", "Process Landscape/*.html"],
+    "folyamatleiras": ["Process Landscape/*", "FL-*"]
+  }
   ```
+  A sorrend számít: a Process Landscape mappában előbb a one pager (a nevében „one pager”), aztán a BIC-ábra (a formátuma szerint), és ami ezután marad, az folyamatleírás. Ellenőrzés: `py extract.py --tipusok`. Új dokumentumtípusból (pl. `one_pager`) addig nem nyer ki semmit, amíg a `tudaselemek.json` `forrasok` részében nincs hozzá forrás.
 - `forras_mappa`: a feldolgozandó dokumentumok mappája. A program az **almappákat is** bejárja (a `.` kezdetű rejtett mappák és a `~$` Office-zárolási fájlok kivételével). A dokumentumot a mappán belüli útvonala azonosítja (pl. `Szabályzatok/Pénzügy/SZ-PU-001.pdf`), így azonos nevű fájl két mappában két dokumentum, az áthelyezett fájl pedig a régi helyén törlődik, az újon új dokumentumként kerül be.
 - `metadata_labels`: a fejléc „Címke: érték” sorainak címkéi (azonosító, hatálybalépés, gazda, illetve a folyamatleírásnál folyamat, folyamatgazda, utolsó módosítás).
 - `matrix_columns`: a felelősségi mátrix fejléceinek változatai.

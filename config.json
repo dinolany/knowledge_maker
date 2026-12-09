@@ -18,7 +18,9 @@
     "modositva": ["utolsó módosítás", "módosítva", "módosítás dátuma", "utolsó felülvizsgálat"]
   },
   "dokumentum_tipusok": {
-    "folyamatleiras": ["FL-*", "*folyamatleiras*", "*folyamatleírás*"]
+    "one_pager": ["Process Landscape/*one*pager*"],
+    "bic_abra": ["Process Landscape/*.xlsx", "Process Landscape/*.vsdx", "Process Landscape/*.html", "Process Landscape/*.htm"],
+    "folyamatleiras": ["Process Landscape/*", "FL-*", "*folyamatleiras*", "*folyamatleírás*"]
   },
   "forras_mappa": "forras",
   "formatumok": {
