@@ -4,6 +4,7 @@ A kinyerők ennek a metódusaival keresnek; a dokumentum szövegét NEM tárolju
 """
 import fnmatch
 import importlib
+import unicodedata
 from pathlib import Path
 
 from common import norm
@@ -14,19 +15,50 @@ TAMOGATOTT = KITERJESZTES  # kiterjesztés -> formátum (eszkoztar/formatumok.py
 
 
 def forras_fajlok(mappa, cfg=None):
-    """A mappa feldolgozható fájljai: támogatott és (ha cfg meg van adva) bekapcsolt formátum;
-    a ~$ kezdetű Office zárolási fájlok nélkül."""
-    return [f for f in sorted(Path(mappa).iterdir())
-            if f.is_file() and f.suffix.lower() in KITERJESZTES and not f.name.startswith("~$")
-            and (cfg is None or bekapcsolva(cfg, KITERJESZTES[f.suffix.lower()]))]
+    """A mappa és MINDEN almappája feldolgozható fájljai: támogatott és (ha cfg meg van adva) bekapcsolt formátum;
+    a ~$ kezdetű Office zárolási fájlok és a . kezdetű (rejtett) fájlok / mappák nélkül.
+    Sorrend: a mappán belüli útvonal szerint."""
+    mappa = Path(mappa)
+    out = []
+    for f in mappa.rglob("*"):
+        resz = f.relative_to(mappa).parts
+        if (f.is_file() and f.suffix.lower() in KITERJESZTES and not f.name.startswith("~$")
+                and not any(r.startswith(".") for r in resz)
+                and (cfg is None or bekapcsolva(cfg, KITERJESZTES[f.suffix.lower()]))):
+            out.append(f)
+    return sorted(out, key=lambda f: relativ_ut(f, mappa).lower())
 
 
-def doc_type(fname, cfg):
-    """A fájlnév alapján a dokumentumtípus (config.json: dokumentum_tipusok); alapból 'szabalyzat'."""
-    low = fname.lower()
+def relativ_ut(fajl, mappa):
+    """A fájl útvonala a forrásmappán belül, / elválasztással (pl. 'Szabályzatok/Pénzügy/SZ-PU-001.pdf');
+    ez azonosítja a dokumentumot az adatbázisban. Ha a fájl nincs a mappán belül: csak a neve."""
+    try:
+        return Path(fajl).resolve().relative_to(Path(mappa).resolve()).as_posix()
+    except ValueError:
+        return Path(fajl).name
+
+
+def _hajtogat(s):
+    """Kisbetű, ékezet nélkül, / elválasztással: a típusminták így a kis-nagybetűtől és az ékezettől függetlenek."""
+    s = unicodedata.normalize("NFKD", s.replace("\\", "/").lower())
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
+def doc_type(fajl, cfg):
+    """A dokumentumtípus a config.json dokumentum_tipusok mintái szerint; az első illeszkedő típus nyer,
+    ha egyik sem illeszkedik: 'szabalyzat'.
+    fajl: a forrásmappán belüli útvonal (pl. 'Folyamatleírások/Pénzügy/x.docx').
+    Minta / jellel: a teljes útvonalra illeszkedik, a * mappahatáron át is (pl. 'Folyamatleírások/*' = minden,
+    ami a Folyamatleírások mappában vagy annak almappáiban van; '*/BIC/*' = bármilyen mélységű BIC mappában, a legfelsőben is).
+    Minta / nélkül: csak a fájlnévre (pl. 'FL-*')."""
+    ut = _hajtogat(fajl)
+    nev = ut.rsplit("/", 1)[-1]
     for tipus, patterns in cfg.get("dokumentum_tipusok", {}).items():
-        if any(fnmatch.fnmatch(low, pat.lower()) for pat in patterns):
-            return tipus
+        for pat in patterns:
+            p = _hajtogat(pat)
+            if ("/" in p and (fnmatch.fnmatchcase(ut, p) or fnmatch.fnmatchcase("/" + ut, p))) \
+                    or ("/" not in p and fnmatch.fnmatchcase(nev, p)):
+                return tipus
     return "szabalyzat"
 
 
@@ -44,9 +76,10 @@ class Dokumentum:
       doc.elofej() / doc.elolab() / doc.jegyzetek()   élőfej, élőláb, diajegyzetek
     """
 
-    def __init__(self, path, cfg):
+    def __init__(self, path, cfg, relativ=None):
+        """relativ: a fájl útvonala a forrásmappán belül (ez lesz doc.fajl, és ebből jön a típus); alapból a neve."""
         self.path, self.cfg = Path(path), cfg
-        self.fajl = self.path.name
+        self.fajl = relativ or self.path.name
         ext = self.path.suffix.lower()
         if ext in REGI_FORMATUM:
             raise ValueError(f"régi bináris formátum ({ext}): mentsd {REGI_FORMATUM[ext]} formátumban")

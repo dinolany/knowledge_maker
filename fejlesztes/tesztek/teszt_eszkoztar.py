@@ -14,7 +14,7 @@ from _kozos import GYOKER as HERE, formatum_mintak, minta_docs  # noqa: E402
 import extract  # noqa: E402
 import tudas  # noqa: E402
 from common import norm  # noqa: E402
-from eszkoztar import Dokumentum, cim_szoveg, datum_normal, forras_fajlok  # noqa: E402
+from eszkoztar import Dokumentum, cim_szoveg, datum_normal, doc_type, forras_fajlok  # noqa: E402
 from eszkoztar.formatumok import hasznalhato  # noqa: E402
 
 CFG = json.load(open(HERE / "config.json", encoding="utf-8"))
@@ -45,6 +45,11 @@ def main():
     chk("elemi", "datum_normal: nem dátum -> None", datum_normal("5 munkanap, 2025 db") is None)
     chk("elemi", "cim_szoveg: a sorszámozás nélkül", [cim_szoveg(x) for x in ("2.1. Hatály", "IV. Fejezet", "a) pont")]
         == ["Hatály", "Fejezet", "pont"])
+    tip = {"dokumentum_tipusok": {"folyamatleiras": ["Folyamatleírások/*", "*/BIC/*", "FL-*"]}}
+    chk("elemi", "doc_type: mappa szerint (Folyamatleírások/*), bármilyen mélységű mappa (*/BIC/*), fájlnév (FL-*)",
+        [doc_type(x, tip) for x in ("Folyamatleirasok/Penzugy/a.docx", "BIC/m.xlsx", "Szabályzatok/bic/m.xlsx",
+                                    "Szabályzatok/FL-B.docx", "Szabályzatok/SZ-1.pdf", "Egyéb/Folyamatleírások/x.docx")]
+        == ["folyamatleiras"] * 4 + ["szabalyzat"] * 2)
     chk("elemi", "csak támogatott formátum; régi .doc -> érthető hiba", _hiba(F / "x.doc") and ".docx" in _hiba(F / "x.doc"))
     chk("elemi", "a sync minden támogatott formátumot lát",
         {f.suffix for f in forras_fajlok(F)} == {".docx", ".pdf", ".pptx", ".png", ".vsdx", ".html", ".xlsx"}, forras_fajlok(F))

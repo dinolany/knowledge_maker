@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import norm
-from eszkoztar import Dokumentum, forras_fajlok
+from eszkoztar import Dokumentum, forras_fajlok, relativ_ut
 from eszkoztar.formatumok import allapot as formatum_allapot
 from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
 import tudas
@@ -290,18 +290,18 @@ def _diff_summary(con, did, new_cands):
     return "; ".join(out) or "a dokumentum adatai változtak (pl. dátum), a jelöltek értéke nem"
 
 
-def upsert_file(con, path, cfg, reg, force=False, kinyerok=None):
-    """Egy DOCX felvétele vagy frissítése. Visszatérés: (művelet, részletek).
-    művelet: uj | modositott | valtozatlan | hiba"""
+def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None):
+    """Egy forrásfájl felvétele vagy frissítése. fajl: az azonosítója (a forrásmappán belüli útvonal; alapból
+    fajl_azonosito). Visszatérés: (művelet, részletek). művelet: uj | modositott | valtozatlan | hiba"""
     path = Path(path)
-    fname = path.name
+    fname = fajl or fajl_azonosito(path, cfg)
     fh = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
     row = con.execute("SELECT id, fajl_hash, tartalom_hash FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
     if row and row[1] == fh and not force:
         return "valtozatlan", ""
     kinyerok = kinyerok or load_kinyerok(reg)
     try:
-        doc = Dokumentum(path, cfg)
+        doc = Dokumentum(path, cfg, relativ=fname)
     except Exception as e:  # sérült / nem DOCX fájl: a korábbi jelöltek maradnak
         msg = f"HIBA, nem sikerült feldolgozni ({e}); " + ("a korábbi verzió adatai maradnak" if row else "kihagyva")
         if row:  # a hibás verzió ujjlenyomatát eltároljuk: nem próbáljuk újra, amíg ki nem cserélik
@@ -341,7 +341,8 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None):
 
 
 def remove_file(con, fname):
-    fname = Path(fname).name
+    """fname: a dokumentum azonosítója (a forrásmappán belüli útvonal, ahogy az adatbázisban van)."""
+    fname = str(fname).replace("\\", "/")
     row = con.execute("SELECT id, cim FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
     if not row:
         return "nem_volt", ""
@@ -357,20 +358,28 @@ def forras_mappa(cfg):
     return str((HERE / m).resolve()) if m else None
 
 
+def fajl_azonosito(path, cfg):
+    """Egy fájl azonosítója: az útvonala a config.json forras_mappa mappáján belül; ha azon kívül van: a neve."""
+    m = forras_mappa(cfg)
+    return relativ_ut(path, m) if m else Path(path).name
+
+
 def docx_files(src_dir, cfg=None):
-    """A mappa feldolgozható fájljai: a támogatott és a config.json formatumok szerint bekapcsolt formátumok."""
+    """A mappa (és almappái) feldolgozható fájljai: a támogatott és a config.json formatumok szerint bekapcsolt
+    formátumok."""
     return forras_fajlok(src_dir, cfg)
 
 
 def sync_folder(con, src_dir, cfg, reg=None, full=False):
     """A mappa és az adatbázis összehangolása + a tudáselemek feloldása.
-    Visszatérés: {fájlnév: (művelet, részletek)}."""
+    A dokumentumot a mappán belüli útvonala azonosítja (pl. 'Szabályzatok/Pénzügy/x.pdf'): az áthelyezett fájl
+    a régi helyén törlődik, az újon új dokumentum lesz. Visszatérés: {útvonal: (művelet, részletek)}."""
     reg = reg or tudas.load_registry()
     force = full or get_meta(con, "config_hash") != cfg_hash(cfg, reg)
-    files = docx_files(src_dir, cfg)
-    names = {f.name for f in files}
+    files = {relativ_ut(f, src_dir): f for f in docx_files(src_dir, cfg)}
+    names = set(files)
     kinyerok = load_kinyerok(reg)
-    changes = {f.name: upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok) for f in files}
+    changes = {rel: upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok, fajl=rel) for rel, f in files.items()}
     for (fname,) in con.execute("SELECT fajl FROM forrasdokumentum").fetchall():
         if fname not in names:
             changes[fname] = remove_file(con, fname)
@@ -417,8 +426,8 @@ def _utmutato(e):
 def szerkezet(path, cfg):
     """Mit lát a program a dokumentumban: az elemek (címsor, bekezdés, táblázat) oldallal, szinttel, stílussal,
     hellyel, és hogy melyik eszközzel érhetők el. Ebből írható meg a kinyerő."""
-    doc = Dokumentum(path, cfg)
-    return {"fajl": doc.fajl, "formatum": doc.formatum, "oldal_ismert": doc.oldal_ismert, "oldalszam": doc.oldalszam,
+    doc = Dokumentum(path, cfg, relativ=fajl_azonosito(path, cfg))
+    return {"fajl": doc.fajl, "dokumentum_tipus": doc.tipus, "formatum": doc.formatum, "oldal_ismert": doc.oldal_ismert, "oldalszam": doc.oldalszam,
             "azonositas": doc.azonositas(),
             "fejlec_sorok": [{"cimke": c, "ertek": v,
                               "config_kulcs": next((k for k, labels in cfg["metadata_labels"].items()
@@ -448,9 +457,10 @@ def proba(paths, cfg, reg, tipus=None):
         files += docx_files(p, cfg) if p.is_dir() else [p]
     out = []
     for f in files:
-        res = {"fajl": f.name, "hibak": [], "figyelmeztetesek": [], "forrasok": []}
+        rel = fajl_azonosito(f, cfg)
+        res = {"fajl": rel, "hibak": [], "figyelmeztetesek": [], "forrasok": []}
         try:
-            doc = Dokumentum(f, cfg)
+            doc = Dokumentum(f, cfg, relativ=rel)
         except Exception as e:
             res["hibak"].append(f"nem olvasható: {e}")
             out.append(res)
@@ -591,9 +601,9 @@ def main():
         changes = sync_folder(con, a.src, cfg, reg, full=a.full) if a.src else {}
         stale_cfg = get_meta(con, "config_hash") != cfg_hash(cfg, reg)
         for f in a.file:
-            changes[Path(f).name] = upsert_file(con, f, cfg, reg, force=stale_cfg)
+            changes[fajl_azonosito(f, cfg)] = upsert_file(con, f, cfg, reg, force=stale_cfg)
         for f in a.remove:
-            changes[Path(f).name] = remove_file(con, f)
+            changes[str(f).replace("\\", "/")] = remove_file(con, f)
         if not get_meta(con, "config_hash"):  # első futás egyfájlos módban
             set_meta(con, "config_hash", cfg_hash(cfg, reg))
         if a.file or a.remove:

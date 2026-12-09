@@ -203,7 +203,50 @@ def main():
               con.execute("SELECT count(*) FROM tudaselem").fetchone()[0] == 0 and set(ch.values()) == {"modositott"}, ch)
 
         con.close()
+
+    mappaszerkezet(BESZ, KIK, IT, REG)
     print(f"\n{total - fails}/{total} sikeres")
+
+
+def mappaszerkezet(BESZ, KIK, IT, REG):
+    """A forrásmappa almappákkal: a dokumentumot az útvonala azonosítja, a típusát a helye adja."""
+    pol = {f: (t, m, b) for f, t, m, b in POLICIES}
+    fl = {f: (t, m, b, d) for f, t, m, b, d in FOLYAMATLEIRASOK}
+    cfg = copy.deepcopy(CFG)
+    cfg["dokumentum_tipusok"] = {"folyamatleiras": ["Folyamatleírások/*"]}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp = Path(tmp)
+        src = tmp / "forras"
+        for d in ("Szabályzatok/Pénzügy", "Szabályzatok/A", "Szabályzatok/B", "folyamatleirasok", ".rejtett"):
+            (src / d).mkdir(parents=True)
+        write_docx(src / "Szabályzatok/Pénzügy" / BESZ, *pol[BESZ])
+        write_docx(src / "Szabályzatok/A/szabalyzat.docx", *pol[KIK])  # ugyanaz a név, két mappában
+        write_docx(src / "Szabályzatok/B/szabalyzat.docx", *pol[IT])
+        t, m, b, d = fl["FL-PU-02_Szamlabefogadas_folyamatleiras.docx"]
+        write_docx(src / "folyamatleirasok/Szamlabefogadas.docx", t, m, b, modified=d)  # a neve nem FL-*
+        write_docx(src / ".rejtett/x.docx", *pol[KIK])
+        write_docx(src / "Szabályzatok/~$zarolas.docx", *pol[KIK])
+        con = extract.open_db(tmp / "t.db")
+        with con:
+            ch = {k: v[0] for k, v in extract.sync_folder(con, src, cfg, REG).items()}
+        vart = {f"Szabályzatok/Pénzügy/{BESZ}", "Szabályzatok/A/szabalyzat.docx", "Szabályzatok/B/szabalyzat.docx",
+                "folyamatleirasok/Szamlabefogadas.docx"}
+        check("12. almappák is; azonosító = útvonal a forrásmappán belül (azonos név két mappában = két dokumentum); "
+              "a rejtett mappa és a ~$ zárolási fájl kimarad", set(ch) == vart and set(ch.values()) == {"uj"}, ch)
+        tipus = dict(con.execute("SELECT fajl, dokumentum_tipus FROM forrasdokumentum"))
+        check("   ... a típust a mappa adja (Folyamatleírások/* minta; kis-nagybetű és ékezet nem számít)",
+              tipus["folyamatleirasok/Szamlabefogadas.docx"] == "folyamatleiras"
+              and {v for k, v in tipus.items() if not k.startswith("folyamat")} == {"szabalyzat"}, tipus)
+        e = felelos(con, "Számlabefogadás")
+        check("   ... a mappa alapján felismert folyamatleírás jelöltje is bekerül",
+              con.execute("SELECT count(*) FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
+                          "WHERE d.fajl = 'folyamatleirasok/Szamlabefogadas.docx'").fetchone()[0] > 0, e)
+        (src / "Szabályzatok/A").rename(src / "Szabályzatok/C")
+        with con:
+            ch = {k: v[0] for k, v in extract.sync_folder(con, src, cfg, REG).items()}
+        check("13. áthelyezés másik mappába: a régi helyén törlődik, az új helyén új",
+              ch.get("Szabályzatok/A/szabalyzat.docx") == "torolt" and ch.get("Szabályzatok/C/szabalyzat.docx") == "uj", ch)
+        con.close()
     sys.exit(1 if fails else 0)
 
 

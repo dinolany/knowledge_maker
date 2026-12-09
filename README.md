@@ -281,7 +281,14 @@ A frissítés szabályai:
 
 ## Beállítás (`config.json`)
 
-- `dokumentum_tipusok`: fájlnévminták, például `FL-*` = folyamatleírás. Minden más fájl szabályzatnak számít.
+- `dokumentum_tipusok`: melyik dokumentum milyen típusú, a **helye** (mappa) vagy a **neve** alapján. Az első illeszkedő minta nyer; ami egyikre sem illeszkedik, az szabályzat. Kis-nagybetű és ékezet nem számít.
+  - mappa szerint (a mintában van `/`): `"Folyamatleírások/*"` = minden, ami a `forras/Folyamatleírások` mappában vagy annak almappáiban van; `"*/BIC/*"` = bármilyen mélységű `BIC` nevű mappában;
+  - fájlnév szerint (nincs `/`): `"FL-*"`.
+
+  ```json
+  "dokumentum_tipusok": { "folyamatleiras": ["Folyamatleírások/*", "*/BIC/*", "FL-*"] }
+  ```
+- `forras_mappa`: a feldolgozandó dokumentumok mappája. A program az **almappákat is** bejárja (a `.` kezdetű rejtett mappák és a `~$` Office-zárolási fájlok kivételével). A dokumentumot a mappán belüli útvonala azonosítja (pl. `Szabályzatok/Pénzügy/SZ-PU-001.pdf`), így azonos nevű fájl két mappában két dokumentum, az áthelyezett fájl pedig a régi helyén törlődik, az újon új dokumentumként kerül be.
 - `metadata_labels`: a fejléc „Címke: érték” sorainak címkéi (azonosító, hatálybalépés, gazda, illetve a folyamatleírásnál folyamat, folyamatgazda, utolsó módosítás).
 - `matrix_columns`: a felelősségi mátrix fejléceinek változatai.
 - `heading_styles`: a Word címsorstílusai (magyar Wordben `Cmsor1` stb.). Ebből tudja a program, hol ér véget a fejléc.
