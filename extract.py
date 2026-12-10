@@ -299,8 +299,16 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None):
     fajl_azonosito). Visszatérés: (művelet, részletek). művelet: uj | modositott | valtozatlan | hiba"""
     path = Path(path)
     fname = fajl or fajl_azonosito(path, cfg)
-    fh = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
     row = con.execute("SELECT id, fajl_hash, tartalom_hash FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
+    try:
+        fh = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    except OSError as e:  # nyitva van egy programban, a OneDrive még nem töltötte le, nincs hozzá jog: a többi fájl megy tovább
+        msg = (f"HIBA, a fájl nem olvasható ({e.strerror or e}): nyitva van (pl. PowerPoint/Word), vagy a OneDrive még "
+               f"nem töltötte le, vagy nincs hozzá jogosultság; "
+               + ("a korábbi verzió adatai maradnak" if row else "kihagyva") + ". A következő futás újra megpróbálja.")
+        _log(con, fname, "hiba", str(e))
+        return "hiba", msg
+    # (a korábbi adatokhoz és az ujjlenyomathoz nem nyúlunk, így a következő futás újra megpróbálja)
     if row and row[1] == fh and not force:
         return "valtozatlan", ""
     kinyerok = kinyerok or load_kinyerok(reg)

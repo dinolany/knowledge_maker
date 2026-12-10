@@ -208,6 +208,35 @@ def main():
     print(f"\n{total - fails}/{total} sikeres")
 
 
+def zarolt_fajl(con, src, cfg, REG):
+    """14. Nem olvasható fájl (nyitva van egy programban, a OneDrive még nem töltötte le): a szinkron nem áll le,
+    a fájl 'hiba', a korábbi adatai megmaradnak, és a következő futás (feloldás után) rendben látja. Csak Windowson."""
+    try:
+        import msvcrt
+    except ImportError:
+        return
+    fajl = src / "Szabályzatok/B/szabalyzat.docx"
+    jeloltek = "SELECT count(*) FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id WHERE d.fajl = ?"
+    elotte = con.execute(jeloltek, ("Szabályzatok/B/szabalyzat.docx",)).fetchone()[0]
+    write_docx(src / "Szabályzatok/uj.docx", *next((t, m, b) for f, t, m, b in POLICIES if f == "SZ-HR-003_Kikuldetesi_szabalyzat.docx"))
+    meret = fajl.stat().st_size
+    with open(fajl, "r+b") as f:
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, meret)
+        try:
+            with con:
+                ch = {k: v[0] for k, v in extract.sync_folder(con, src, cfg, REG).items()}
+        finally:
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, meret)
+    check("14. zárolt (nem olvasható) fájl: a szinkron nem áll le, a fájl 'hiba', a többi feldolgozódik, "
+          "a korábbi adatai megmaradnak",
+          ch.get("Szabályzatok/B/szabalyzat.docx") == "hiba" and ch.get("Szabályzatok/uj.docx") == "uj"
+          and con.execute(jeloltek, ("Szabályzatok/B/szabalyzat.docx",)).fetchone()[0] == elotte > 0, ch)
+    with con:
+        ch = {k: v[0] for k, v in extract.sync_folder(con, src, cfg, REG).items()}
+    check("   ... feloldás után a következő futás rendben látja (változatlan)",
+          ch.get("Szabályzatok/B/szabalyzat.docx") == "valtozatlan", ch)
+
+
 def mappaszerkezet(BESZ, KIK, IT, REG):
     """A forrásmappa almappákkal: a dokumentumot az útvonala azonosítja, a típusát a helye adja."""
     pol = {f: (t, m, b) for f, t, m, b in POLICIES}
@@ -246,6 +275,7 @@ def mappaszerkezet(BESZ, KIK, IT, REG):
             ch = {k: v[0] for k, v in extract.sync_folder(con, src, cfg, REG).items()}
         check("13. áthelyezés másik mappába: a régi helyén törlődik, az új helyén új",
               ch.get("Szabályzatok/A/szabalyzat.docx") == "torolt" and ch.get("Szabályzatok/C/szabalyzat.docx") == "uj", ch)
+        zarolt_fajl(con, src, cfg, REG)
         con.close()
     sys.exit(1 if fails else 0)
 
