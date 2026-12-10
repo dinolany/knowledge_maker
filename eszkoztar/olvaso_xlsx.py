@@ -102,21 +102,32 @@ def _munkalap(root, megosztott, datum_stilus):
     for c in root.iter(S + "c"):
         if c.get("r"):
             racs[_cella_poz(c.get("r"))] = re.sub(r"\s+", " ", _ertek(c, megosztott, datum_stilus)).strip()
+    racs = {k: v for k, v in racs.items() if v}
+    if not racs:
+        return racs
+    max_r, max_c = max(r for r, _ in racs), max(c for _, c in racs)
     for m in root.iter(S + "mergeCell"):
         a, b = m.get("ref").split(":") if ":" in m.get("ref") else (m.get("ref"), m.get("ref"))
         (r0, c0), (r1, c1) = _cella_poz(a), _cella_poz(b)
         ertek = racs.get((r0, c0), "")
-        for r in range(r0, r1 + 1):
-            for c in range(c0, c1 + 1):
+        if not ertek:  # üres egyesítés: nincs mit szétosztani
+            continue
+        # a kitöltött területen túl nem: az egész oszlopra/sorra szóló egyesítés (A1:A1048576) különben
+        # milliónyi cellát járna végig
+        for r in range(r0, min(r1, max_r) + 1):
+            for c in range(c0, min(c1, max_c) + 1):
                 racs[(r, c)] = ertek
-    return {k: v for k, v in racs.items() if v}
+    return racs
 
 
 def _tablak(racs):
     """A kitöltött cellák -> táblázatok: az üres sorok mentén tagolva, mindegyik a saját kitöltött oszlopaival."""
     if not racs:
         return []
-    sorok = sorted({r for r, _ in racs})
+    sor_oszlopai = {}
+    for r, c in racs:
+        sor_oszlopai.setdefault(r, set()).add(c)
+    sorok = sorted(sor_oszlopai)
     blokkok, akt = [], [sorok[0]]
     for r in sorok[1:]:
         if r == akt[-1] + 1:
@@ -127,8 +138,8 @@ def _tablak(racs):
     blokkok.append(akt)
     out = []
     for b in blokkok:
-        oszl = sorted({c for (r, c) in racs if r in b})
-        c0, c1 = oszl[0], oszl[-1]
+        c0 = min(min(sor_oszlopai[r]) for r in b)
+        c1 = max(max(sor_oszlopai[r]) for r in b)
         rows = [[racs.get((r, c), "") for c in range(c0, c1 + 1)] for r in range(b[0], b[-1] + 1)]
         out.append(((b[0], c0), rows))
     return out

@@ -3,9 +3,8 @@ szabalyzat.db
 *.report.json
 kimenet/
 
-# a feldolgozandó dokumentumok (élesben valódi, céges dokumentumok) — csak a mappa kerül fel
-forras/*
-!forras/.gitkeep
+# a feldolgozandó dokumentumok (élesben valódi, céges dokumentumok): a mappa sem kerül fel, mindenki a sajátját használja
+forras/
 
 # generált fejlesztői fájlok
 fejlesztes/csomag/
