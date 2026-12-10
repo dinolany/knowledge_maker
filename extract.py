@@ -55,6 +55,7 @@ import re
 import sqlite3
 import sys
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -296,9 +297,86 @@ def _diff_summary(con, did, new_cands):
     return "; ".join(out) or "a dokumentum adatai változtak (pl. dátum), a jelöltek értéke nem"
 
 
-def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None):
+IDOKORLAT_MP = 120  # alapérték; config.json "idokorlat_mp" (0: nincs időkorlát, a feldolgozás a fő folyamatban fut)
+
+
+def idokorlat(cfg):
+    v = cfg.get("idokorlat_mp", IDOKORLAT_MP)
+    return float(v) if v else None
+
+
+def _kinyeres(doc, reg, kinyerok):
+    """A beolvasott dokumentumból ami az adatbázisba kerül (a fő folyamatnak visszaküldhető, egyszerű adat)."""
+    cands, kinyero_warns = candidates(doc, reg, kinyerok)
+    return {"azonositas": doc.azonositas(), "cands": cands,
+            "warns": validate_doc(doc) + doc.figyelmeztetesek + kinyero_warns,
+            "vals": (doc.tipus, doc.azonosito, doc.cim, doc.verzio, doc.datum, doc.datum_forras, doc.gazda)}
+
+
+def _feldolgoz(path, fname, cfg, reg, kinyerok):
+    """("ok", eredmény) | ("doc_hiba", üzenet): a fájl nem olvasható be | ("kinyero_hiba", hibaszöveg)."""
+    try:
+        doc = Dokumentum(Path(path), cfg, relativ=fname)
+    except Exception as e:  # sérült / nem támogatott fájl
+        return "doc_hiba", str(e)
+    try:
+        return "ok", _kinyeres(doc, reg, kinyerok)
+    except Exception:
+        return "kinyero_hiba", traceback.format_exc()
+
+
+def _munkas_fo(conn, cfg, reg):
+    """A háttérfolyamat: fájlonként a beolvasás és a kinyerés (az adatbázisba a fő folyamat ír)."""
+    kinyerok = load_kinyerok(reg)
+    while True:
+        try:
+            path, fname = conn.recv()
+        except (EOFError, OSError):
+            return
+        eredmeny = _feldolgoz(path, fname, cfg, reg, kinyerok)
+        try:
+            conn.send(eredmeny)
+        except Exception:
+            conn.send(("kinyero_hiba", traceback.format_exc()))
+
+
+class Munkas:
+    """Háttérfolyamat a fájlok feldolgozásához, időkorláttal: ha egy fájl nem készül el időben, a folyamatot
+    leállítjuk (a fájl kimarad, hibaként jelezve), és a következő fájlhoz újat indítunk."""
+
+    def __init__(self, cfg, reg):
+        self.cfg, self.reg, self.p, self.conn = cfg, reg, None, None
+
+    def _indit(self):
+        import multiprocessing as mp
+        self.conn, gyerek = mp.Pipe()
+        self.p = mp.Process(target=_munkas_fo, args=(gyerek, self.cfg, self.reg), daemon=True)
+        self.p.start()
+
+    def feldolgoz(self, path, fname, mp_korlat):
+        if self.p is None or not self.p.is_alive():
+            self._indit()
+        self.conn.send((str(path), fname))
+        if not self.conn.poll(mp_korlat):
+            self.leallit()
+            return "idotullepes", None
+        try:
+            return self.conn.recv()
+        except (EOFError, OSError):
+            self.leallit()
+            return "doc_hiba", "a feldolgozó folyamat váratlanul leállt"
+
+    def leallit(self):
+        if self.p is not None:
+            self.p.terminate()
+            self.p.join()
+        self.p = None
+
+
+def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munkas=None):
     """Egy forrásfájl felvétele vagy frissítése. fajl: az azonosítója (a forrásmappán belüli útvonal; alapból
-    fajl_azonosito). Visszatérés: (művelet, részletek). művelet: uj | modositott | valtozatlan | hiba"""
+    fajl_azonosito). munkas: Munkas (háttérfolyamat időkorláttal); ha nincs, a fő folyamatban fut.
+    Visszatérés: (művelet, részletek). művelet: uj | modositott | valtozatlan | hiba"""
     path = Path(path)
     fname = fajl or fajl_azonosito(path, cfg)
     row = con.execute("SELECT id, fajl_hash, tartalom_hash FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
@@ -313,21 +391,38 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None):
     # (a korábbi adatokhoz és az ujjlenyomathoz nem nyúlunk, így a következő futás újra megpróbálja)
     if row and row[1] == fh and not force:
         return "valtozatlan", ""
-    kinyerok = kinyerok or load_kinyerok(reg)
-    try:
-        doc = Dokumentum(path, cfg, relativ=fname)
-    except Exception as e:  # sérült / nem DOCX fájl: a korábbi jelöltek maradnak
-        msg = f"HIBA, nem sikerült feldolgozni ({e}); " + ("a korábbi verzió adatai maradnak" if row else "kihagyva")
+    if munkas is not None:
+        korlat = idokorlat(cfg)
+        allapot, eredmeny = munkas.feldolgoz(path, fname, korlat)
+    else:
+        allapot, eredmeny = _feldolgoz(path, fname, cfg, reg, kinyerok or load_kinyerok(reg))
+    if allapot == "kinyero_hiba":  # a kinyerő hibája: leáll, semmi sem módosul
+        raise RuntimeError(f"{fname}: hiba a kinyerésben:\n{eredmeny}")
+    if allapot == "idotullepes":  # pl. több száz egyesített cellás űrlap-Excel: kihagyjuk, a többi fájl megy tovább
+        msg = (f"HIBA, időtúllépés: {korlat:.0f} mp alatt sem készült el a feldolgozása, kihagyva"
+               + ("; a korábbi verzió adatai maradnak" if row else "")
+               + ". Amíg a fájl nem változik, nem próbálja újra (mindent újra: py extract.py --full).")
+        figy = json.dumps([msg], ensure_ascii=False)
+        if row:
+            con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?", (fh, figy, row[0]))
+        else:  # jelölt nélkül vesszük fel: a riportban látszik, és a következő futás nem akad el rajta újra
+            con.execute("INSERT INTO forrasdokumentum (dokumentum_tipus, fajl, fajl_hash, feldolgozva, figyelmeztetes) "
+                        "VALUES (?,?,?,?,?)", (doc_type(fname, cfg), fname, fh, now_iso(), figy))
+        _log(con, fname, "hiba", f"időtúllépés ({korlat:.0f} mp)")
+        return "hiba", msg
+    if allapot == "doc_hiba":  # sérült / nem támogatott fájl: a korábbi jelöltek maradnak
+        msg = f"HIBA, nem sikerült feldolgozni ({eredmeny}); " + ("a korábbi verzió adatai maradnak" if row else "kihagyva")
         if row:  # a hibás verzió ujjlenyomatát eltároljuk: nem próbáljuk újra, amíg ki nem cserélik
             con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?",
                         (fh, json.dumps([msg], ensure_ascii=False), row[0]))
-        _log(con, fname, "hiba", str(e))
+        _log(con, fname, "hiba", str(eredmeny))
         return "hiba", msg
-    cands, kinyero_warns = candidates(doc, reg, kinyerok)
+    cands = eredmeny["cands"]
     # tartalom = ami a tudásbázisba kerül; ha ez nem változik, a tudásbázis sem változik
-    th = hashlib.sha256(json.dumps([doc.azonositas(), cands], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-    warns = json.dumps(validate_doc(doc) + doc.figyelmeztetesek + kinyero_warns, ensure_ascii=False)
-    vals = (doc.tipus, doc.azonosito, doc.cim, doc.verzio, doc.datum, doc.datum_forras, doc.gazda)
+    th = hashlib.sha256(json.dumps([eredmeny["azonositas"], cands], sort_keys=True,
+                                   ensure_ascii=False).encode()).hexdigest()[:16]
+    warns = json.dumps(eredmeny["warns"], ensure_ascii=False)
+    vals = tuple(eredmeny["vals"])
     if row and row[2] == th:
         con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?", (fh, warns, row[0]))
         return "valtozatlan", ""
@@ -394,11 +489,16 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False):
     names = set(files)
     kinyerok = load_kinyerok(reg)
     changes = {}
-    for i, (rel, f) in enumerate(files.items(), 1):  # haladás a hibakimenetre: látszik, melyik fájlnál tart
-        print(f"[{i}/{len(files)}] {rel} ...", end=" ", file=sys.stderr, flush=True)
-        t0 = time.monotonic()
-        changes[rel] = upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok, fajl=rel)
-        print(f"{changes[rel][0]} ({time.monotonic() - t0:.1f} mp)", file=sys.stderr, flush=True)
+    munkas = Munkas(cfg, reg) if idokorlat(cfg) else None  # fájlonkénti időkorlát (config.json idokorlat_mp)
+    try:
+        for i, (rel, f) in enumerate(files.items(), 1):  # haladás a hibakimenetre: látszik, melyik fájlnál tart
+            print(f"[{i}/{len(files)}] {rel} ...", end=" ", file=sys.stderr, flush=True)
+            t0 = time.monotonic()
+            changes[rel] = upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok, fajl=rel, munkas=munkas)
+            print(f"{changes[rel][0]} ({time.monotonic() - t0:.1f} mp)", file=sys.stderr, flush=True)
+    finally:
+        if munkas is not None:
+            munkas.leallit()
     print("Tudáselemek feloldása ...", file=sys.stderr, flush=True)
     for (fname,) in con.execute("SELECT fajl FROM forrasdokumentum").fetchall():
         if fname not in names:
@@ -720,6 +820,11 @@ def main():
         print(f"\nKimenet: {a.kimenet}")
         print(f"  tudasbazis.html, dataverse/  ({kimenet_info})")
         print(f"  tudasgraf.html  ({graf_info})")
+    hibas = {f: d for f, (m, d) in changes.items() if m == "hiba"}
+    if hibas:  # a végén egyben: ezek a fájlok ebből a futásból kimaradtak
+        print(f"\nHIBALISTA: {len(hibas)} fájl kimaradt ebből a futásból")
+        for fname, details in hibas.items():
+            print(f"  {fname}\n     {details}")
     print("\nTudáselemek áttekintése: py tudas.py")
 
 

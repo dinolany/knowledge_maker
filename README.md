@@ -351,6 +351,7 @@ A frissítés szabályai:
   "folyamatlista": { "gyoker": "*Process Landscape", "csatolmany_mappa": "*_Csatolmány*" }
   ```
 - `forras_mappa`: a feldolgozandó dokumentumok mappája. A program az **almappákat is** bejárja (a `.` kezdetű rejtett mappák és a `~$` Office-zárolási fájlok kivételével). A dokumentumot a mappán belüli útvonala azonosítja (pl. `Szabályzatok/Pénzügy/SZ-PU-001.pdf`), így azonos nevű fájl két mappában két dokumentum, az áthelyezett fájl pedig a régi helyén törlődik, az újon új dokumentumként kerül be.
+- `idokorlat_mp`: egy fájl feldolgozására szánt idő másodpercben (alapból 120). Ha letelik, a fájl kimarad, a futás végén a **HIBALISTA** és a riport jelzi, és amíg a fájl nem változik, a program nem próbálja újra (`--full`: mindent újra). `0`: nincs időkorlát.
 - `metadata_labels`: a fejléc „Címke: érték” sorainak címkéi (azonosító, hatálybalépés, gazda, illetve a folyamatleírásnál folyamat, folyamatgazda, utolsó módosítás).
 - `matrix_columns`: a felelősségi mátrix fejléceinek változatai (a `doc.tablazat_sorok()` eszközhöz; a kinyerők most nem használják).
 - `heading_styles`: a Word címsorstílusai (magyar Wordben `Cmsor1` stb.). Ebből tudja a program, hol ér véget a fejléc.
