@@ -54,6 +54,7 @@ import json
 import re
 import sqlite3
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -392,7 +393,13 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False):
     files = {relativ_ut(f, src_dir): f for f in docx_files(src_dir, cfg)}
     names = set(files)
     kinyerok = load_kinyerok(reg)
-    changes = {rel: upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok, fajl=rel) for rel, f in files.items()}
+    changes = {}
+    for i, (rel, f) in enumerate(files.items(), 1):  # haladás a hibakimenetre: látszik, melyik fájlnál tart
+        print(f"[{i}/{len(files)}] {rel} ...", end=" ", file=sys.stderr, flush=True)
+        t0 = time.monotonic()
+        changes[rel] = upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok, fajl=rel)
+        print(f"{changes[rel][0]} ({time.monotonic() - t0:.1f} mp)", file=sys.stderr, flush=True)
+    print("Tudáselemek feloldása ...", file=sys.stderr, flush=True)
     for (fname,) in con.execute("SELECT fajl FROM forrasdokumentum").fetchall():
         if fname not in names:
             changes[fname] = remove_file(con, fname)
