@@ -12,6 +12,7 @@ import re
 
 from common import norm
 from extract import Jelolt, Kinyero
+from kinyerok._bic import bic_folyamat
 from kinyerok._targyak import FOLYAMAT
 
 # ==================================================================================================
@@ -27,14 +28,17 @@ DEFINICIO = {
 }
 
 # ==================================================================================================
-# 2. FORRÁSOK — prioritási sorrendben. Az érték az ELSŐ forrásé, amelyik megadja.
-#    szorzo: mennyire bízunk a forrásban (a tudáselem megbízhatósága)
-#    targyat_letrehoz: ennek a forrásnak minden sora egy tudáselem; a többi forrás csak ehhez kapcsolódhat
-#    csak_targy: a forrás csak a tárgyat hozza létre (a folyamat létezik), értéket nem ad
+# 2. FORRÁSOK — prioritási sorrendben, szorzóval (a szorzó = a tudáselem megbízhatósága, ha onnan jön).
+#    A kinyerő FOLYAMATONKÉNT keres (a folyamatlista: a Process Landscape mappái, eszkoztar/folyamatlista.py):
+#      egy jelölt  -> az a tudáselem
+#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a hibalistára kerül (elter / tobb_jelolt)
+#      nincs       -> nincs tudáselem; a hibalistára kerül (hianyzik)
+#    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
+#    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
 FORRASOK = [
-    {"forras": "szabalyzat_matrix", "targyat_letrehoz": True, "csak_targy": True},  # a folyamat létezik
-    {"forras": "folyamatleiras", "szorzo": 1.0},                    # ELSŐDLEGES értékforrás: „Lépések” fejezet
+    {"forras": "bic_word", "szorzo": 1.0},        # ELSŐDLEGES: BIC Word export, „Responsibilities in the process”
+    {"forras": "folyamatleiras", "szorzo": 0.7},  # folyamatleírás, „Lépések” fejezet
 ]
 
 # --- a kinyeréshez használt nevek ---
@@ -42,8 +46,10 @@ FORRASOK = [
 LEPES_FEJEZETEK = ["lépések", "folyamat lépései", "folyamatlépések", "folyamat leírása", "tevékenységek"]
 # a folyamatleírás fejlécének címkéje, amely a folyamat nevét adja (config.json metadata_labels kulcsa)
 FEJLEC_FOLYAMAT = "folyamat"
-# a szabályzat felelősségi mátrixa: ezekből az oszlopokból ismerjük fel (config.json matrix_columns kulcsai)
-MATRIX_OSZLOPOK = ["folyamat", "felelos"]
+# BIC Word export: a lépések fejezete (táblázat: lépés | „R - szerepkör”); a fejlécsor első cellája
+BIC_LEPES_FEJEZETEK = ["responsibilities in the process"]
+BIC_FEJLEC = ["process step", "folyamatlépés", "lépés"]
+_RACI = re.compile(r"^\s*[RACI](\s*[,/]\s*[RACI])*\s*[-–:]\s*\S")  # "R - Igénylő", "A, R - Change manager"
 
 _SORSZAM = re.compile(r"^\s*(\d+[.)]|[-–•*])\s*")
 _SORSZAM_SZAM = re.compile(r"^\s*(\d+)[.)]")
@@ -76,22 +82,33 @@ class Folyamatlepesek(Kinyero):
     # ==============================================================================================
     # 3. KINYERÉS — forrásonként egy metódus, a FORRASOK neveivel és sorrendjében
     # ==============================================================================================
-    def szabalyzat_matrix(self, doc):
-        """Csak a tárgyak: a szabályzatban szereplő folyamatok (a lépéseket nem a szabályzat adja)."""
-        szab = {"szabalyzat": doc.azonosito or doc.fajl, "szabalyzat_cim": doc.cim}
-        return [Jelolt(targy={**szab, "folyamat": sor["folyamat"]}, ertek_szoveg="", hely=sor["_hely"])
-                for sor in doc.tablazat_sorok(MATRIX_OSZLOPOK)]
+    def bic_word(self, doc):
+        """BIC Word export, „Responsibilities in the process” táblázat: soronként egy lépés, a végrehajtójával
+        („R - Change manager”). Egy sor a jelöltben: "3. Change jóváhagyása (R - Change jóváhagyó)"."""
+        fz = doc.szakasz(*BIC_LEPES_FEJEZETEK)
+        if fz.cim is None:
+            return []
+        lepesek = []
+        for t in fz.tablazatok():
+            for r in t.sorok:
+                cellak = [c.strip() for c in r if c and c.strip()]
+                if not cellak or norm(cellak[0]) in (norm(f) for f in BIC_FEJLEC):
+                    continue
+                raci = [c for c in cellak if _RACI.match(c)]
+                szoveg = [c for c in cellak if c not in raci]
+                if szoveg:
+                    lepesek.append(f"{len(lepesek) + 1}. {' '.join(szoveg)}" + (f" ({'; '.join(raci)})" if raci else ""))
+        nev = bic_folyamat(doc)
+        return [Jelolt(targy={"folyamat": nev} if nev else {}, ertek_szoveg="\n".join(lepesek), hely=fz.hely)]
 
     def folyamatleiras(self, doc):
         """Folyamatleírás, „Lépések” fejezet: bekezdésenként egy lépés; lépéstáblázatnál soronként."""
-        nev = doc.fejlec(FEJLEC_FOLYAMAT)
-        if not nev:
-            return []
+        nev = doc.fejlec(FEJLEC_FOLYAMAT)  # ha nincs, a dokumentum mappája dönti el a folyamatot
         fz = doc.szakasz(*LEPES_FEJEZETEK)
         if fz.cim is None:
-            return [Jelolt(targy={"folyamat": nev}, ertek_szoveg="", hely="nincs „Lépések” fejezet")]
+            return []
         # bekezdésenként egy lépés; lépéstáblázatnál soronként (fejléc nélkül, cellák " | "-vel)
-        return [Jelolt(targy={"folyamat": nev}, ertek_szoveg="\n".join(fz.sorok()), hely=fz.hely)]
+        return [Jelolt(targy={"folyamat": nev} if nev else {}, ertek_szoveg="\n".join(fz.sorok()), hely=fz.hely)]
 
     def ertelmez(self, szoveg):
         """A jelölt szövege -> {lepesek: [...]} (soronként egy lépés)."""
@@ -99,9 +116,8 @@ class Folyamatlepesek(Kinyero):
 
     def ellenoriz(self, doc, forras, jeloltek):
         """Figyelmeztetés a futási riportba (nem a hibalista): a forrásdokumentum hiányossága."""
-        if forras == "folyamatleiras":
-            return [f"nincs „Lépések” fejezet (keresett címek: {', '.join(LEPES_FEJEZETEK)})"
-                    for j in jeloltek if not j.ertek_szoveg]
+        if forras == "bic_word" and not jeloltek:
+            return ["BIC Word export, de nincs „Responsibilities in the process” táblázat"]
         return []
 
     # ==============================================================================================
@@ -144,27 +160,31 @@ class Folyamatlepesek(Kinyero):
 
 # ==================================================================================================
 # 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
-#    Helyőrzők a szövegben: a tárgy mezői ({folyamat}, {szabalyzat}, {szabalyzat_cim}), {targy}, {tipus_birtokos},
-#    {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek}, {elteresek}
-#    A „potolt” itt nem fordulhat elő (egyetlen értékforrás van).
+#    Helyőrzők: {targy} (pl. „Change Management” folyamat (6.2.2.3)), {folyamat}, {folyamat_azonosito},
+#    {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek},
+#    {elteresek} · tobb_jelolt: {darab}, {forras}, {forras_fajl}, {ertek}, {tovabbi}
 # ==================================================================================================
 HIBAK = {
     "hianyzik": {
-        "leiras": "A szabályzatban szereplő folyamathoz nincs folyamatleírás, vagy nincs benne „Lépések” fejezet.",
-        "szoveg": "A(z) „{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat}) {tipus_birtokos} nincsenek leírva: "
-                  "nincs hozzá folyamatleírás „Lépések” fejezettel.",
+        "leiras": "A folyamatnak egyik forrás sem írja le a lépéseit (nincs BIC export, sem folyamatleírás "
+                  "„Lépések” fejezettel).",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: egyik forrás sem adja meg ({forrasok}).",
     },
     "elter": {
-        "leiras": "Több folyamatleírás is leírja a folyamat lépéseit, és eltérnek. A tudáselem a frissebbé.",
-        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelműek: a tudáselem a(z) {forras_fajl} "
-                  "leírása; ettől eltér: {elteresek}.",
+        "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: több forrás, eltérő tartalommal. A tudáselem a(z) {forras} "
+                  "({forras_fajl}) szerint; ettől eltér: {elteresek}.",
+    },
+    "tobb_jelolt": {
+        "leiras": "Több jelölt van, és egyeznek. A tudáselem a FORRASOK sorrendjében első forrásé.",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: {darab} forrás adja meg, egyező tartalommal. A tudáselem a(z) "
+                  "{forras} ({forras_fajl}) szerint; további: {tovabbi}.",
     },
     "nem_parositott": {
-        "leiras": "A jelölt egyetlen tudáselemhez sem kapcsolható: a folyamat neve egyik szabályzat mátrixában "
-                  "sem szerepel.",
-        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} ({fajl}) nem kapcsolhatók egyetlen tudáselemhez sem: "
-                  "a folyamat egyik szabályzat felelősségi mátrixában sem szerepel. Vagy hiányzik a szabályzatból, "
-                  "vagy eltér a megnevezés.",
+        "leiras": "A jelölt egyik folyamathoz sem kapcsolható: a dokumentum nincs folyamat mappájában (vagy több "
+                  "folyamatról szól), és a benne szereplő folyamatnév nincs a Process Landscape-ben.",
+        "szoveg": "A(z) {fajl} dokumentum „{folyamat}” folyamatra ad lépéseket, de ilyen nevű folyamat nincs a "
+                  "Process Landscape-ben. Vagy hiányzik a folyamatmappa, vagy eltér a megnevezés.",
     },
 }
 

@@ -6,12 +6,6 @@
     "folyamatszereplok"
   ],
   "forrasok": {
-    "szabalyzat_matrix": {
-      "megnevezes": "Szabályzat – felelősségi mátrix",
-      "dokumentum_tipus": "szabalyzat",
-      "datum_mezo": "hatalyba_lepes",
-      "datum_megnevezes": "hatályba lépés"
-    },
     "folyamatleiras": {
       "megnevezes": "Folyamatleírás",
       "dokumentum_tipus": "folyamatleiras",

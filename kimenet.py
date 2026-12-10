@@ -27,7 +27,7 @@ import tudas
 
 HERE = Path(__file__).parent
 
-ALLAPOT_NEV = {"megbizhato": "megbízható", "potolt": "pótolt (nem az elsődleges forrásból)", "hianyzik": "hiányzik"}
+ALLAPOT_NEV = {"megbizhato": "megbízható", "potolt": "nem az elsődleges forrásból", "hianyzik": "nincs"}
 
 TUDASELEM_OSZLOPOK = ["kulcs", "tipus", "tipus_megnevezes", "targy_megnevezes", "targy", "ertek", "allapot",
                       "megbizhatosag", "forras_fajl", "forras_hely", "forras_datum", "hibak_szama", "hibak", "leiras"]
@@ -101,8 +101,19 @@ def _e(s):
 
 def emberi_html(elemek, hibak, reg):
     """A tudásbázis olvasható formában: tárgyanként a tudáselemek, alatta a hibáik; a végén a tárgy nélküli hibák."""
+    # a folyamat, amelyhez egy típusból nincs tudáselem (csak 'hianyzik' hiba): üres helyként jelenik meg
+    kulcsok = {s["kulcs"] for s in elemek}
+    hianyzok = {}
+    for h in hibak:
+        if h["tudaselem_kulcs"] and h["tudaselem_kulcs"] not in kulcsok:
+            x = hianyzok.setdefault(h["tudaselem_kulcs"], {
+                "kulcs": h["tudaselem_kulcs"], "tipus_megnevezes": h["tipus_megnevezes"],
+                "targy_megnevezes": h["targy_megnevezes"], "allapot": "hianyzik", "ertek": None,
+                "megbizhatosag": None, "forras_fajl": None, "hibak_szama": 0})
+            x["hibak_szama"] += 1
+    elemek = list(elemek) + list(hianyzok.values())
     targyak = defaultdict(list)
-    for s in elemek:
+    for s in sorted(elemek, key=lambda s: s["targy_megnevezes"] or ""):
         targyak[s["targy_megnevezes"]].append(s)
     hibas_targy = sum(1 for ss in targyak.values() if any(s["hibak_szama"] for s in ss))
     esetek = defaultdict(int)
@@ -124,12 +135,12 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
 .hiba {{ border-left:3px solid #dc2626; background:#fef2f2; padding:5px 8px; margin:4px 0; font-size:14px; }}
 .hiba b {{ color:#dc2626; }} a {{ color:#2563eb; text-decoration:none; }} ul.toc {{ columns:2; }}
 </style></head><body>
-<h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek)} tudáselem, {len(targyak)} tárgy,
+<h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek) - len(hianyzok)} tudáselem, {len(targyak)} folyamat,
 {len(hibak)} hiba ({hibas_targy} tárgyon). A tartalom a dokumentumokból automatikusan kinyert adat, forrással együtt.</div>
-<h2>Áttekintés</h2><table><tr><th>Tudáselem</th><th>összes</th><th>megbízható</th><th>pótolt</th><th>hiányzik</th></tr>"""]
+<h2>Áttekintés</h2><table><tr><th>Tudáselem</th><th>van</th><th>elsődleges forrásból</th><th>más forrásból</th><th>nincs</th></tr>"""]
     for t in reg["tipusok"].values():
         a = allapotok.get(t["megnevezes"], {})
-        o.append(f"<tr><td>{_e(t['megnevezes'])}</td><td>{sum(a.values())}</td><td>{a.get('megbizhato', 0)}</td>"
+        o.append(f"<tr><td>{_e(t['megnevezes'])}</td><td>{sum(a.values()) - a.get('hianyzik', 0)}</td><td>{a.get('megbizhato', 0)}</td>"
                  f"<td>{a.get('potolt', 0)}</td><td>{a.get('hianyzik', 0)}</td></tr>")
     o.append("</table>")
     if esetek:
@@ -149,7 +160,7 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
             o.append(f'<div class="te"><b>{_e(s["tipus_megnevezes"])}</b> '
                      f'<span class="all {s["allapot"]}">{_e(ALLAPOT_NEV.get(s["allapot"], s["allapot"]))}{mb}</span>')
             o.append(f'<div class="ertek">{_e(s["ertek"])}</div>' if s["ertek"]
-                     else '<div class="ertek nincs">Nincs adat: a feldolgozott dokumentumok egyike sem adja meg.</div>')
+                     else '<div class="ertek nincs">Nincs tudáselem: a feldolgozott dokumentumok egyike sem adja meg.</div>')
             if s["forras_fajl"]:
                 o.append(f'<div class="meta">Forrás: {_e(s["forras_fajl"])} · {_e(s["forras_hely"])} · {_e(s["forras_datum"])}</div>')
             o.extend(f'<div class="hiba"><b>{_e(h["eset"])}</b> · {_e(h["szoveg"])}</div>'

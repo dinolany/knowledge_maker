@@ -75,6 +75,7 @@ def write_docx(path, title, meta, body, modified="2025-01-15"):
         else:
             parts.append(p(content))
     doc = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {NS}><w:body>{"".join(parts)}</w:body></w:document>'
+    path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CT)
         z.writestr("_rels/.rels", RELS)
@@ -86,8 +87,31 @@ def write_docx(path, title, meta, body, modified="2025-01-15"):
 
 MATRIX_HEAD = ["Folyamat", "Felelős", "Jóváhagyó", "Közreműködő"]
 
+# A Process Landscape: a folyamatlista ebből a mappaszerkezetből jön (config.json folyamatlista). Egy mappa akkor
+# folyamat, ha van „<sorszám>_Csatolmányok” almappája.
+PL = "01_EDTHU Process Landscape"
+BIR = "02_BIR/SZ"
+FOLYAMAT_MAPPAK = {
+    "szamlabefogadas": f"{PL}/3_Beszerzés/3.1_Beszerzés/3.1.3_Számlabefogadás",
+    "szerzodeskotes": f"{PL}/3_Beszerzés/3.1_Beszerzés/3.1.4_Szerződéskötés",
+    "torzsadat": f"{PL}/3_Beszerzés/3.1_Beszerzés/3.1.5_Szállítói törzsadat karbantartása",
+    "keretszerzodes": f"{PL}/3_Beszerzés/3.1_Beszerzés/3.1.6_Keretszerződések felülvizsgálata",
+    "jogosultsag": f"{PL}/5_Deliver/5.1_Consume/5.1.1_Identity/5.1.1.1_Jogosultságkezelés",
+    "incidens": f"{PL}/6_Operate & Ensure/6.1_Support/6.1.2_Biztonsági incidenskezelés",
+    "erintett": f"{PL}/2_Govern/2.3_Compliance/2.3.1_Érintetti kérelmek kezelése",
+    "change": f"{PL}/6_Operate & Ensure/6.2_Assure/6.2.2_Business Continuity/6.2.2.3_Change Management",
+    # dokumentum nélküli folyamat: minden típusnál 'hianyzik'
+    "havaria": f"{PL}/6_Operate & Ensure/6.2_Assure/6.2.2_Business Continuity/6.2.2.2_Havaria Handling",
+}
+
+
+def csatolmanyok(kod):
+    """A folyamat Csatolmányok mappája, pl. '.../3.1.3_Számlabefogadás/3.1.3_Csatolmányok'."""
+    mappa = FOLYAMAT_MAPPAK[kod]
+    return f"{mappa}/{mappa.rsplit('/', 1)[-1].split('_', 1)[0]}_Csatolmányok"
+
 POLICIES = [
-    ("SZ-PU-001_Beszerzesi_szabalyzat.docx", "Beszerzési szabályzat",
+    (f"{BIR}/SZ-PU-001_Beszerzesi_szabalyzat.docx", "Beszerzési szabályzat",
      [("Azonosító", "SZ-PU-001"), ("Verzió", "3.1"), ("Hatályba lépés", "2025.03.01."),
       ("Szabályzat gazdája", "Gazdasági igazgató (Kovács Anna)")],
      [("h1", "1. Cél"),
@@ -107,7 +131,7 @@ POLICIES = [
       ("h1", "5. Sürgős beszerzés"),
       ("p", "Halaszthatatlan üzemzavar esetén a beszerzés az árajánlatok bekérése nélkül is elindítható. A sürgős beszerzést 5 munkanapon belül utólag jóvá kell hagyatni a Gazdasági igazgatóval.")]),
 
-    ("SZ-IT-002_Informatikai_biztonsagi_szabalyzat.docx", "Informatikai biztonsági szabályzat",
+    (f"{BIR}/SZ-IT-002_Informatikai_biztonsagi_szabalyzat.docx", "Informatikai biztonsági szabályzat",
      [("Azonosító", "SZ-IT-002"), ("Verzió", "2.0"), ("Hatályba lépés", "2024.09.15."),
       ("Szabályzat gazdája", "Információbiztonsági vezető (Horváth Bence)")],
      [("h1", "1. Cél"),
@@ -126,7 +150,7 @@ POLICIES = [
       ("h1", "6. Adatmentés"),
       ("p", "A szerverekről naponta inkrementális, hetente teljes mentés készül. A mentéseket 30 napig kell megőrizni. A visszaállítást negyedévente tesztelni kell.")]),
 
-    ("SZ-HR-003_Kikuldetesi_szabalyzat.docx", "Kiküldetési és utazási szabályzat",
+    (f"{BIR}/SZ-HR-003_Kikuldetesi_szabalyzat.docx", "Kiküldetési és utazási szabályzat",
      [("Azonosító", "SZ-HR-003"), ("Verzió", "1.4"), ("Hatályba lépés", "2025.01.01."),
       ("Szabályzat gazdája", "HR igazgató (Molnár Judit)")],
      [("h1", "1. Cél"),
@@ -141,7 +165,7 @@ POLICIES = [
       ("h1", "4. Elszámolás"),
       ("p", "A kiküldetés költségeit a hazaérkezést követő 15 napon belül kell elszámolni, a számlák eredeti példányával. Saját gépkocsi használata esetén a NAV által közzétett üzemanyagár és 15 Ft/km általános személygépkocsi-normaköltség számolható el.")]),
 
-    ("SZ-JOG-004_Adatvedelmi_szabalyzat.docx", "Adatvédelmi szabályzat",
+    (f"{BIR}/SZ-JOG-004_Adatvedelmi_szabalyzat.docx", "Adatvédelmi szabályzat",
      [("Azonosító", "SZ-JOG-004"), ("Verzió", "2.2"), ("Hatályba lépés", "2025.05.25."),
       ("Szabályzat gazdája", "Adatvédelmi tisztviselő (Dr. Balogh Réka)")],
      [("h1", "1. Cél"),
@@ -164,33 +188,42 @@ POLICIES = [
 # (fájlnév, cím, fejléc, törzs, a Word fájl saját módosítási dátuma)
 FOLYAMATLEIRASOK = [
     # pótolja a szabályzatból hiányzó felelőst
-    ("FL-PU-01_Szallitoi_torzsadat_folyamatleiras.docx", "Folyamatleírás – Szállítói törzsadat karbantartása",
+    (csatolmanyok("torzsadat") + "/FL-PU-01_Szallitoi_torzsadat_folyamatleiras.docx", "Folyamatleírás – Szállítói törzsadat karbantartása",
      [("Folyamat", "Szállítói törzsadat karbantartása"), ("Folyamatgazda", "Beszerzési csoport (Molnár Réka)"),
       ("Jóváhagyó", "Gazdasági igazgató"), ("Utolsó módosítás", "2025.11.20.")],
      [("h1", "1. Lépések"),
       ("p", "1. Az igénylő kitölti a szállítói adatlapot, és csatolja a cégkivonatot."),
       ("p", "2. A beszerzési csoport ellenőrzi a cégadatokat a cégnyilvántartásban."),
       ("p", "3. Új szállító felvételekor a bankszámlaszámot két független munkatárs ellenőrzi (négy szem elve)."),
-      ("p", "4. A pénzügyi csoport rögzíti a szállítót az ERP rendszerben.")],
+      ("p", "4. A pénzügyi csoport rögzíti a szállítót az ERP rendszerben."),
+      # a felelős (Beszerzési csoport) nincs a szereplők között -> felelos_nem_szereplo
+      ("h1", "2. Szereplők"),
+      ("table", [["Szereplő", "Szerep"], ["Gazdasági igazgató", "Jóváhagyó"], ["Pénzügyi csoport", "Közreműködő"]])],
      "2025-11-20"),
-    # ellentmond a szabályzatnak (a szabályzat szerint Tóth Gábor)
-    ("FL-PU-02_Szamlabefogadas_folyamatleiras.docx", "Folyamatleírás – Számlabefogadás",
+    # a frissebb a kettő közül (lásd a régit lent): ez a tudáselem
+    (csatolmanyok("szamlabefogadas") + "/FL-PU-02_Szamlabefogadas_folyamatleiras.docx", "Folyamatleírás – Számlabefogadás",
      [("Folyamat", "Számlabefogadás"), ("Folyamatgazda", "Pénzügyi csoportvezető (Fekete Lili)"),
       ("Utolsó módosítás", "2024.06.03.")],
      [("h1", "1. Lépések"),
       ("p", "1. A beérkezett számlát a pénzügyi csoport iktatja."),
       ("p", "2. A számlát egyezteti a megrendeléssel és az átvételi jegyzőkönyvvel."),
-      ("p", "3. Eltérés esetén a számlát hiánypótlásra visszaküldi a szállítónak."),
+      ("p", "3. Eltérés esetén a jogi osztályvezető véleményezi, és a számlát hiánypótlásra visszaküldik a szállítónak."),
       ("p", "4. Az egyeztetett számlát a költséghely-gazda igazolja, majd utalásra kerül."),
-      # szereplők: eltér a szabályzat mátrixától (más felelős, más jóváhagyó)
       ("h1", "2. Szereplők"),
       ("table", [["Szereplő", "Szerep"],
                  ["Pénzügyi csoportvezető (Fekete Lili)", "Felelős"],
                  ["Költséghely-gazda", "Jóváhagyó"],
                  ["Pénzügyi csoport", "Közreműködő"]])],
      "2024-06-03"),
-    # TELJES PÉLDA: a lépések és a szereplők is definiálva vannak, és egyeznek a szabályzat mátrixával
-    ("FL-PU-03_Szerzodeskotes_folyamatleiras.docx", "Folyamatleírás – Szerződéskötés",
+    # ugyanannak a folyamatnak egy régebbi leírása, más felelőssel -> két jelölt, eltérnek: 'elter'
+    (csatolmanyok("szamlabefogadas") + "/Részletes leírás/Számlabefogadás folyamatleírás 2022.docx",
+     "Folyamatleírás – Számlabefogadás (2022)",
+     [("Folyamat", "Számlabefogadás"), ("Folyamatgazda", "Pénzügyi csoportvezető (Tóth Gábor)"),
+      ("Utolsó módosítás", "2022.03.01.")],
+     [("h1", "1. Bevezetés"), ("p", "A számlák befogadásának rendje.")],
+     "2022-03-01"),
+    # TELJES PÉLDA: felelős, lépések, szereplők; a szereplők egyeznek a BIC exporttal
+    (csatolmanyok("szerzodeskotes") + "/Részletes leírás/FL-PU-03_Szerzodeskotes_folyamatleiras.docx", "Folyamatleírás – Szerződéskötés",
      [("Folyamat", "Szerződéskötés"), ("Folyamatgazda", "Jogi osztályvezető (Szabó Eszter)"),
       ("Utolsó módosítás", "2025.09.10.")],
      [("h1", "1. Lépések"),
@@ -205,12 +238,21 @@ FOLYAMATLEIRASOK = [
                  ["Vezérigazgató", "Jóváhagyó"],
                  ["Beszerzési csoport", "Közreműködő"]])],
      "2025-09-10"),
-    # egyik szabályzatban sem szereplő folyamat; nincs dátum a fejlécben -> a fájl metaadata
-    ("FL-PE-01_Penztarkezeles_folyamatleiras.docx", "Folyamatleírás – Pénztárkezelés",
+    # nincs a Process Landscape-ben (a mappáján kívül van, és nincs ilyen folyamat) -> nem_parositott;
+    # nincs dátum a fejlécben -> a fájl metaadata
+    ("Egyéb/FL-PE-01_Penztarkezeles_folyamatleiras.docx", "Folyamatleírás – Pénztárkezelés",
      [("Folyamat", "Pénztárkezelés"), ("Folyamatgazda", "Pénztáros (Balogh Ildikó)")],
      [("h1", "1. Lépések"),
       ("p", "A pénztár napi zárását a pénztáros végzi, a pénztárjelentést a pénzügyi csoportvezető ellenjegyzi.")],
      "2023-02-14"),
+    # nincs „Folyamat:” sor a fejlécben: a folyamatot a mappája adja (5.1.1.1 Jogosultságkezelés)
+    (csatolmanyok("jogosultsag") + "/Részletes leírás/Jogosultság igénylés leírás.docx", "Jogosultság igénylése",
+     [("Utolsó módosítás", "2025.10.01.")],
+     [("h1", "1. Lépések"),
+      ("p", "1. A munkavállaló a Service desk felületén igényli a jogosultságot."),
+      ("p", "2. Az adatgazda szervezeti egység vezetője jóváhagyja az igényt."),
+      ("p", "3. Az IT üzemeltetés beállítja a jogosultságot.")],
+     "2025-10-01"),
 ]
 
 
@@ -249,14 +291,14 @@ def write_bic_docx(path, cim, felelos, szerepkorok, lepesek, modified="2025-10-2
 
 # BIC Word exportok: (útvonal a célmappán belül, cím, Responsible, [(szerepkör, leírás)], [(lépés, végrehajtó)])
 BIC_EXPORTOK = [
-    ("Process Landscape/Beszerzés/3.1.4 Szerződéskötés.docx", "3.1.4 Szerződéskötés", "Beszerzési folyamatgazda",
+    (FOLYAMAT_MAPPAK["szerzodeskotes"] + "/3.1.4.1 Szerződéskötés.docx", "3.1.4.1 Szerződéskötés", "Beszerzési folyamatgazda",
      [("Jogi osztályvezető", "Felel a szerződés tartalmáért."),
       ("Vezérigazgató", "Jóváhagyja és aláírja a szerződést."),
       ("Beszerzési csoport", "Előkészíti és iktatja a szerződést.")],
      [("Szerződéstervezet elkészítése", "Jogi osztályvezető"), ("Szerződés aláírása", "Vezérigazgató"),
       ("Szerződés iktatása", "Beszerzési csoport")]),
-    # egyik szabályzatban sem szereplő folyamat -> párosítatlan (nem_parositott a hibalistán)
-    ("Process Landscape/Change/6.2.2.3.1 Change Management.docx", "6.2.2.3.1 Change Management",
+    # egyik szabályzatban sem szereplő folyamat: a tudáselem a BIC exportból (a folyamatlista hozza létre a folyamatot)
+    (FOLYAMAT_MAPPAK["change"] + "/6.2.2.3.1 Change Management.docx", "6.2.2.3.1 Change Management",
      "EDTHU_Process_Governance",
      [("Change jóváhagyó", "Jóváhagyja vagy elutasítja a tervezett változtatásokat."),
       ("Change manager", "Felelős a változások irányításáért és koordinálásáért."),
@@ -269,6 +311,8 @@ def main(cel=None, csendes=False):
     """A minta-szabályzatok, -folyamatleírások és BIC exportok legyártása a cel mappába; visszatérés: a mappa."""
     OUT = Path(cel) if cel else alap_cel()
     OUT.mkdir(parents=True, exist_ok=True)
+    for kod in FOLYAMAT_MAPPAK:
+        (OUT / csatolmanyok(kod)).mkdir(parents=True, exist_ok=True)
     for fname, title, meta, body in POLICIES:
         write_docx(OUT / fname, title, meta, body)
         csendes or print("  ", OUT / fname)

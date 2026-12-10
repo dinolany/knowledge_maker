@@ -23,19 +23,30 @@ from kinyerok._szemelyek import parse_persons  # noqa: E402
 
 DB = None  # main() állítja be: ideiglenes adatbázis a minta-dokumentumokból
 
-# (típus, folyamat, a tudáselem értékében kötelezően szereplő szöveg; None = NaN)
+# (típus, folyamat, a tudáselem értékében kötelezően szereplő szöveg; None = nincs tudáselem)
 CASES = [
-    ("folyamatfelelos", "Jogosultságkezelés", "Kiss Dániel"),
-    ("folyamatfelelos", "Biztonsági incidenskezelés", "Horváth Bence"),
     ("folyamatfelelos", "Szerződéskötés", "Szabó Eszter"),
-    ("folyamatfelelos", "Érintetti kérelmek kezelése", "Adatvédelmi tisztviselő"),
+    ("folyamatfelelos", "Számlabefogadás", "Fekete Lili"),
+    ("folyamatfelelos", "Jogosultságkezelés", None),
     ("folyamatfelelos", "Keretszerződések felülvizsgálata", None),
     ("folyamatlepesek", "Számlabefogadás", "egyezteti a megrendeléssel"),
     ("folyamatlepesek", "Szállítói törzsadat karbantartása", "négy szem elve"),
-    ("folyamatlepesek", "Jogosultságkezelés", None),
+    ("folyamatlepesek", "Jogosultságkezelés", "Service desk felületén"),
+    ("folyamatlepesek", "Biztonsági incidenskezelés", None),
+    ("folyamatlepesek", "Change Management", "Change jegy nyitása (R - Igénylő)"),
     ("folyamatszereplok", "Szerződéskötés", "Résztvevő: Vezérigazgató"),
-    ("folyamatszereplok", "Számlabefogadás", "Jóváhagyó: Gazdasági igazgató"),
+    ("folyamatszereplok", "Számlabefogadás", "Jóváhagyó: Költséghely-gazda"),
+    ("folyamatszereplok", "Havaria Handling", None),
 ]
+SZAB = "02_BIR/SZ/SZ-PU-001_Beszerzesi_szabalyzat.docx"
+FL_SZAMLA = ("01_EDTHU Process Landscape/3_Beszerzés/3.1_Beszerzés/3.1.3_Számlabefogadás/3.1.3_Csatolmányok/"
+             "FL-PU-02_Szamlabefogadas_folyamatleiras.docx")
+
+
+def hibak_folyamat(con, tipus, folyamat):
+    """Egy folyamat hibái egy típusnál (akkor is, ha nincs tudáselem)."""
+    return sorted(r[0] for r in con.execute("SELECT eset FROM tudaselem_hiba WHERE tipus=? AND "
+                                            "json_extract(targy, '$.folyamat')=?", (tipus, folyamat)))
 
 
 def elem(con, tipus, folyamat):
@@ -79,33 +90,50 @@ def _tesztek():
 
     for tipus, folyamat, must in CASES:
         e = elem(con, tipus, folyamat)
-        ok = e is not None and (e["ertek_szoveg"] is None if must is None else must in (e["ertek_szoveg"] or ""))
-        chk(tipus, f"{folyamat}: {must or 'NaN'}", ok, e and e["ertek_szoveg"])
-    chk("alapelv", "amiről nincs tudáselem-típus, az nincs a DB-ben (pl. pénztárkezelés: csak párosítatlan jelölt)",
+        ok = (e is None and hibak_folyamat(con, tipus, folyamat)[:1] == ["hianyzik"]) if must is None \
+            else (e is not None and must in (e["ertek_szoveg"] or ""))
+        chk(tipus, f"{folyamat}: {must or 'nincs tudáselem, hianyzik'}", ok, e and e["ertek_szoveg"])
+    chk("alapelv", "a folyamatlista a horgony: csak a Process Landscape folyamataira van tudáselem "
+        "(Pénztárkezelés: nincs ilyen folyamatmappa -> nem_parositott)",
         con.execute("SELECT count(*) FROM tudaselem WHERE json_extract(targy, '$.folyamat')='Pénztárkezelés'").fetchone()[0] == 0
-        and con.execute("SELECT dokumentum FROM tudaselem_hiba WHERE eset='nem_parositott'").fetchone()[0]
-        == "FL-PE-01_Penztarkezeles_folyamatleiras.docx", "")
+        and "Egyéb/FL-PE-01_Penztarkezeles_folyamatleiras.docx" in
+        {r[0] for r in con.execute("SELECT dokumentum FROM tudaselem_hiba WHERE eset='nem_parositott'")}, "")
+    chk("alapelv", "a folyamatlista: 9 folyamat (sorszám, név, terület) a mappaszerkezetből",
+        con.execute("SELECT count(*) FROM folyamat").fetchone()[0] == 9
+        and tuple(con.execute("SELECT azonosito, terulet FROM folyamat WHERE nev='Change Management'").fetchone())
+        == ("6.2.2.3", "6_Operate & Ensure / 6.2_Assure / 6.2.2_Business Continuity"), "")
 
-    # forrásprioritás és megbízhatóság
-    e = elem(con, "folyamatfelelos", "Jogosultságkezelés")
-    chk("tudaselem", "szabályzatból -> 100%, üres hibalista", e["megbizhatosag"] == 1.0 and e["hibak"] == [], e)
-    e = elem(con, "folyamatfelelos", "Szállítói törzsadat karbantartása")
-    chk("tudaselem", "szabályzatban üres -> folyamatleírásból, 70% + dátum",
-        "Molnár Réka" in e["ertek_szoveg"] and e["megbizhatosag"] == 0.7 and e["forras_datum"] == "2025.11.20."
-        and e["allapot"] == "potolt" and "potolt" in [h["eset"] for h in e["hibak"]], e)
-    e = elem(con, "folyamatfelelos", "Keretszerződések felülvizsgálata")
-    chk("tudaselem", "sehol nincs -> NaN + hibalista: hianyzik",
-        e["megbizhatosag"] is None and e["ertek"] is None and [h["eset"] for h in e["hibak"]] == ["hianyzik"], e)
+    # egy jelölt / több jelölt / nincs jelölt
+    chk("alapelv", "a szabályzatok (BIR) felelősségi mátrixa egyelőre nem forrás: a szabályzatból nincs jelölt",
+        con.execute("SELECT count(*) FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
+                    "WHERE d.dokumentum_tipus='szabalyzat'").fetchone()[0] == 0, "")
+    e = elem(con, "folyamatfelelos", "Szerződéskötés")
+    chk("tudaselem", "egy jelölt (folyamatleírás) -> tudáselem a forrás szorzójával (70%) + dátum, üres hibalista",
+        "Szabó Eszter" in e["ertek_szoveg"] and e["megbizhatosag"] == 0.7 and e["forras_datum"] == "2025.09.10."
+        and e["allapot"] == "megbizhato" and e["hibak"] == [], e)
+    chk("tudaselem", "nincs jelölt -> nincs tudáselem, a hibalistán 'hianyzik' (a folyamat kulcsával)",
+        elem(con, "folyamatfelelos", "Keretszerződések felülvizsgálata") is None
+        and [h["eset"] for h in tudas.hibak_of(con, "folyamatfelelos|3.1.6")] == ["hianyzik"], "")
     e = elem(con, "folyamatfelelos", "Számlabefogadás")
-    chk("tudaselem", "eltérő folyamatleírás -> a szabályzat nyer (100%)",
-        "Tóth Gábor" in e["ertek_szoveg"] and "Fekete Lili" not in e["ertek_szoveg"] and e["megbizhatosag"] == 1.0, e)
+    chk("tudaselem", "több, eltérő jelölt ugyanabból a forrásból -> a frissebb (2024 vs 2022) + 'elter'",
+        "Fekete Lili" in e["ertek_szoveg"] and "Tóth Gábor" not in e["ertek_szoveg"] and e["forras_datum"] == "2024.06.03.", e)
     el = [h for h in e["hibak"] if h["eset"] == "elter"]
     chk("hibalista", "eltérés -> hibalista: elter, mindkét jelölttel (érték, fájl, hely)",
         len(el) == 1 and {j["ertek_szoveg"] for j in el[0]["jeloltek"]}
         == {"Pénzügyi csoportvezető (Tóth Gábor)", "Pénzügyi csoportvezető (Fekete Lili)"}
         and all(j["fajl"] and j["hely"] for j in el[0]["jeloltek"]), e["hibak"])
-    chk("tudaselem", "a tudáselem kulcsa", e["kulcs"] == "folyamatfelelos|SZ-PU-001|szamlabefogadas", e["kulcs"])
-    chk("tudaselem", "a jelölt helye a forrásban", e["forras_hely"] == "1. táblázat, 5. sor", e["forras_hely"])
+    chk("tudaselem", "a tudáselem kulcsa: típus | a folyamat sorszáma", e["kulcs"] == "folyamatfelelos|3.1.3", e["kulcs"])
+    chk("tudaselem", "a jelölt helye a forrásban", e["forras_hely"] == "fejléc", e["forras_hely"])
+    chk("tudaselem", "a tárgy a folyamatlistából: név, sorszám, terület",
+        json.loads(e["targy"]) == {"folyamat": "Számlabefogadás", "folyamat_azonosito": "3.1.3",
+                                   "terulet": "3_Beszerzés / 3.1_Beszerzés"}
+        and e["targy_megnevezes"] == "„Számlabefogadás” folyamat (3.1.3)", e["targy"])
+    e = elem(con, "folyamatlepesek", "Jogosultságkezelés")
+    chk("párosítás", "a dokumentum a folyamat mappájában van, és nem nevezi meg a folyamatot -> a mappája dönt",
+        e and e["forras_fajl"].endswith("Jogosultság igénylés leírás.docx"), e)
+    e = elem(con, "folyamatszereplok", "Szerződéskötés")
+    chk("párosítás", "a BIC export címe sorszámmal („3.1.4.1 Szerződéskötés”), a folyamat 3.1.4: a mappája dönt",
+        e["forras"] == "bic_word" and e["forras_fajl"].endswith("3.1.4.1 Szerződéskötés.docx"), e)
 
     # forma
     cases = [("Pénzügyi csoportvezető (Tóth Gábor)", [{"szerepkor": "Pénzügyi csoportvezető", "nev": "Tóth Gábor"}]),
@@ -118,7 +146,8 @@ def _tesztek():
     # alapelv: a tudásbázisban csak tudáselem (és bizonyítéka) van
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     chk("alapelv", "nincs tudáselemen kívüli tartalom-tábla",
-        tables == {"meta", "forrasdokumentum", "tudaselem_jelolt", "tudaselem", "tudaselem_hiba", "valtozas"}, tables)
+        tables == {"meta", "folyamat", "forrasdokumentum", "tudaselem_jelolt", "tudaselem", "tudaselem_hiba", "valtozas"},
+        tables)
 
     # keretrendszer: kinyerők betöltése és a Dokumentum kereső metódusai
     reg = tudas.load_registry()
@@ -132,7 +161,7 @@ def _tesztek():
     except RuntimeError as ex:
         chk("keret", "hiányzó kinyerő -> érthető hiba", "kinyerok/nincs_ilyen.py" in str(ex), ex)
     cfg = json.load(open(HERE / "config.json", encoding="utf-8"))
-    doc = extract.Dokumentum(minta_docs() / "SZ-PU-001_Beszerzesi_szabalyzat.docx", cfg)
+    doc = extract.Dokumentum(minta_docs() / SZAB, cfg)
     chk("keret", "doc.fejlec()", doc.fejlec("azonosito") == "SZ-PU-001" and doc.datum == "2025.03.01.", doc.azonositas())
     chk("keret", "doc.tablazat_sorok()", len(doc.tablazat_sorok(["folyamat", "felelos"])) == 6, doc.tablazat_sorok(["folyamat"]))
     hits = doc.keres(r"(\d[\d ]*\d) Ft")
@@ -141,62 +170,77 @@ def _tesztek():
 
     # tárgy: a definíció "targy" része szerint
     t = reg["tipusok"]["folyamatfelelos"]
-    chk("tárgy", "kulcs: a 'pontos' mező változatlan, a 'normalizalt' kisbetű/ékezet nélkül",
-        tudas.targy_kulcs("folyamatfelelos", t, {"szabalyzat": "SZ-PU-001", "folyamat": "Számlabefogadás"})
-        == "folyamatfelelos|SZ-PU-001|szamlabefogadas", "")
-    chk("tárgy", "a tárgyat létrehozó forrásnak a teljes kulcs kell",
-        "szabalyzat" in (tudas.targy_ellenoriz("folyamatfelelos", t, {"folyamat": "X"}, True) or ""), "")
-    chk("tárgy", "a többi forrásnak elég a párosítás mezője",
-        tudas.targy_ellenoriz("folyamatfelelos", t, {"folyamat": "X"}, False) is None, "")
+    chk("tárgy", "a jelölt tárgya lehet üres (a mappája dönt) vagy a folyamat neve",
+        tudas.targy_ellenoriz("folyamatfelelos", t, {}) is None
+        and tudas.targy_ellenoriz("folyamatfelelos", t, {"folyamat": "X"}) is None, "")
     chk("tárgy", "elgépelt tárgymező -> hiba",
-        "folymat" in (tudas.targy_ellenoriz("folyamatfelelos", t, {"folymat": "X"}, False) or ""), "")
+        "folymat" in (tudas.targy_ellenoriz("folyamatfelelos", t, {"folymat": "X"}) or ""), "")
+    from eszkoztar.folyamatlista import nev_kulcs, szetvalaszt
+    chk("tárgy", "folyamatnév összevetése: sorszám, kis/nagybetű, ékezet nem számít",
+        nev_kulcs("6.2.2.3.1 Change Management") == nev_kulcs("6.2.2.3_change management") == "change management"
+        and szetvalaszt("6.2.2.3_Change Management") == ("6.2.2.3", "Change Management")
+        and szetvalaszt("Oktató és segéd anyagok") == (None, "Oktató és segéd anyagok"), "")
+    bad = json.loads(json.dumps(reg))
+    import kinyerok.folyamatfelelos as ff
+    regi_forrasok = ff.FORRASOK
+    ff.FORRASOK = [{"forras": "folyamatleiras", "szorzo": 1.0, "targyat_letrehoz": True}]
+    try:
+        tudas.tipus_definicio("folyamatfelelos", reg)
+        chk("keret", "FORRASOK: ismeretlen beállítás (pl. a régi targyat_letrehoz) -> érthető hiba", False, "nem dobott")
+    except RuntimeError as ex:
+        chk("keret", "FORRASOK: ismeretlen beállítás (pl. a régi targyat_letrehoz) -> érthető hiba",
+            "targyat_letrehoz" in str(ex), ex)
+    finally:
+        ff.FORRASOK = regi_forrasok
 
     # eszközök: szerkezet és próbafuttatás (adatbázis nélkül)
     docs = minta_docs()
-    sz = extract.szerkezet(docs / "FL-PU-02_Szamlabefogadas_folyamatleiras.docx", cfg)
+    sz = extract.szerkezet(docs / FL_SZAMLA, cfg)
     chk("eszköz", "--szerkezet: a fejlécsorhoz megmutatja a config kulcsát",
         {r["cimke"]: r["config_kulcs"] for r in sz["fejlec_sorok"]}.get("Folyamat") == "folyamat", sz["fejlec_sorok"])
-    pr = extract.proba([docs / "SZ-PU-001_Beszerzesi_szabalyzat.docx"], cfg, reg)[0]
+    pr = extract.proba([docs / FL_SZAMLA], cfg, reg, "folyamatfelelos")[0]
     fr = {f["forras"]: f for f in pr["forrasok"]}
-    chk("eszköz", "--proba: 6 jelölt kulccsal, a folyamatleírás-forrás nem fut szabályzaton",
-        len(fr["szabalyzat_matrix"]["jeloltek"]) == 6 and all(j["kulcs"] for j in fr["szabalyzat_matrix"]["jeloltek"])
-        and not fr["folyamatleiras"]["fut"] and not pr["hibak"], pr)
-    import kinyerok.folyamatfelelos as ff
-    orig = ff.Folyamatfelelos.szabalyzat_matrix
-    ff.Folyamatfelelos.szabalyzat_matrix = lambda self, doc: [extract.Jelolt({"folyamat": "X"}, "Valaki", "próba")]
+    chk("eszköz", "--proba: 1 jelölt folyamatnévvel",
+        [j["parositas"] for j in fr["folyamatleiras"]["jeloltek"]] == ["szamlabefogadas"] and not pr["hibak"], pr)
+    pr = extract.proba([docs / SZAB], cfg, reg, "folyamatfelelos")[0]
+    chk("eszköz", "--proba: a folyamatleírás-forrás nem fut szabályzaton",
+        not any(f["fut"] for f in pr["forrasok"]), pr)
+    orig = ff.Folyamatfelelos.folyamatleiras
+    ff.Folyamatfelelos.folyamatleiras = lambda self, doc: [extract.Jelolt({"folymat": "X"}, "Valaki", "próba")]
     try:
-        pr = extract.proba([docs / "SZ-PU-001_Beszerzesi_szabalyzat.docx"], cfg, reg)[0]
-        chk("eszköz", "--proba: hibás kinyerő -> megmondja, melyik metódus, hol, mi hiányzik",
-            any("szabalyzat_matrix()" in h and "hiányzó tárgymező(k): szabalyzat" in h for h in pr["hibak"]), pr["hibak"])
+        pr = extract.proba([docs / FL_SZAMLA], cfg, reg)[0]
+        chk("eszköz", "--proba: hibás kinyerő -> megmondja, melyik metódus, hol, mi a hiba",
+            any("folyamatleiras()" in h and "ismeretlen tárgymező(k): folymat" in h for h in pr["hibak"]), pr["hibak"])
         try:
-            extract.candidates(extract.Dokumentum(docs / "SZ-PU-001_Beszerzesi_szabalyzat.docx", cfg), reg,
+            extract.candidates(extract.Dokumentum(docs / FL_SZAMLA, cfg), reg,
                                extract.load_kinyerok(reg))
             chk("eszköz", "éles futásnál a hibás kinyerő leállít (semmi sem kerül a DB-be)", False, "nem dobott hibát")
         except RuntimeError as ex:
             chk("eszköz", "éles futásnál a hibás kinyerő leállít (semmi sem kerül a DB-be)", "tárgymező" in str(ex), ex)
     finally:
-        ff.Folyamatfelelos.szabalyzat_matrix = orig
+        ff.Folyamatfelelos.folyamatleiras = orig
 
     # második típus: folyamatlépések
     e = elem(con, "folyamatlepesek", "Számlabefogadás")
-    chk("lépések", "egy tudáselem a teljes leírással, a folyamatleírásból 100% (típusonkénti megbízhatóság)",
-        e["kulcs"] == "folyamatlepesek|SZ-PU-001|szamlabefogadas" and len(e["ertek"]["lepesek"]) == 4
-        and e["megbizhatosag"] == 1.0 and e["allapot"] == "megbizhato"
-        and not {"hianyzik", "elter"} & {h["eset"] for h in e["hibak"]}, e)
-    e = elem(con, "folyamatlepesek", "Jogosultságkezelés")
-    chk("lépések", "nincs folyamatleírás -> NaN + hibalista: hianyzik",
-        e["ertek"] is None and [h["eset"] for h in e["hibak"]] == ["hianyzik"], e)
-    n = con.execute("SELECT count(*) FROM tudaselem_jelolt WHERE tipus='folyamatlepesek' AND forras='szabalyzat_matrix' "
-                    "AND ertek IS NOT NULL").fetchone()[0]
-    chk("lépések", "csak_targy forrás: a szabályzat mátrixa csak tárgyat ad, értéket nem", n == 0, n)
-    chk("lépések", "ugyanaz a tárgy, mint a folyamatfelelősnél (kulcs a típus nélkül egyezik)",
-        {k.split("|", 1)[1] for (k,) in con.execute("SELECT kulcs FROM tudaselem WHERE tipus='folyamatlepesek'")}
-        == {k.split("|", 1)[1] for (k,) in con.execute("SELECT kulcs FROM tudaselem WHERE tipus='folyamatfelelos'")}, "")
+    chk("lépések", "egy tudáselem a teljes leírással; csak folyamatleírás van -> egy jelölt, 70%",
+        e["kulcs"] == "folyamatlepesek|3.1.3" and len(e["ertek"]["lepesek"]) == 4
+        and e["megbizhatosag"] == 0.7 and not {"hianyzik", "elter", "tobb_jelolt"} & {h["eset"] for h in e["hibak"]}, e)
+    e = elem(con, "folyamatlepesek", "Change Management")
+    chk("lépések", "BIC export „Responsibilities in the process” táblázata: lépés + végrehajtó, 100%",
+        e["forras"] == "bic_word" and e["megbizhatosag"] == 1.0
+        and e["ertek"]["lepesek"] == ["1. Change jegy nyitása (R - Igénylő)", "2. Change jóváhagyása (R - Change jóváhagyó)"],
+        e["ertek"])
+    e = elem(con, "folyamatlepesek", "Szerződéskötés")
+    chk("lépések", "BIC export + eltérő folyamatleírás -> a BIC nyer, 'elter' a hibalistán",
+        e["forras"] == "bic_word" and "elter" in [h["eset"] for h in e["hibak"]], e)
+    chk("lépések", "ugyanaz a folyamat, mint a többi típusnál (kulcs a típus nélkül = a folyamat sorszáma)",
+        {k.split("|", 1)[1] for (k,) in con.execute("SELECT kulcs FROM tudaselem")}
+        <= {r[0] for r in con.execute("SELECT azonosito FROM folyamat")}, "")
     kl = extract.load_kinyerok(reg)["folyamatlepesek"]
     chk("lépések", "azonos(): a sorszámozás és az ékezet nem számít, a tartalom igen",
         kl.azonos(kl.ertelmez("1. Iktatás\n2. Egyeztetés"), kl.ertelmez("Iktatas\nEgyeztetes"))
         and not kl.azonos(kl.ertelmez("1. Iktatás"), kl.ertelmez("1. Utalás")), "")
-    fz = extract.Dokumentum(docs / "FL-PU-02_Szamlabefogadas_folyamatleiras.docx", cfg).szakasz("lépések")
+    fz = extract.Dokumentum(docs / FL_SZAMLA, cfg).szakasz("lépések")
     chk("keret", "doc.szakasz(): cím szerint a fejezet bekezdései", len(fz.bekezdesek()) == 4
         and fz.hely == "„1. Lépések” fejezet", fz)
 
@@ -209,13 +253,13 @@ def _tesztek():
             {"szerep": "résztvevő", "szerepkor": "Beszerzési csoport", "nev": None}]
         and e["forras"] == "bic_word" and e["megbizhatosag"] == 1.0 and e["allapot"] == "megbizhato", e)
     e = elem(con, "folyamatszereplok", "Számlabefogadás")
-    chk("szereplők", "nincs BIC export -> a szabályzat adja (pótolt); a folyamatleírás más szerepköröket ír: elter",
-        "Tóth Gábor" in e["ertek_szoveg"] and e["allapot"] == "potolt"
-        and sorted(h["eset"] for h in e["hibak"]) == ["elter", "potolt"], e)
-    teljes = {t: elem(con, t, "Szerződéskötés") for t in ("folyamatfelelos", "folyamatlepesek", "folyamatszereplok")}
-    chk("teljes példa", "Szerződéskötés: felelős, lépések és szereplők is megvan, megbízható, hiba nélkül",
-        all(x and x["allapot"] == "megbizhato" and x["hibak"] == [] for x in teljes.values()),
-        {t: (x["allapot"], x["hibak"]) if x else None for t, x in teljes.items()})
+    chk("szereplők", "nincs BIC export -> a folyamatleírás adja (egy jelölt, 70%, nem az elsődleges forrásból), hiba nélkül",
+        "Fekete Lili" in e["ertek_szoveg"] and e["allapot"] == "potolt" and e["megbizhatosag"] == 0.7
+        and e["hibak"] == [], e)
+    e = elem(con, "folyamatszereplok", "Szerződéskötés")
+    chk("hibalista", "BIC + folyamatleírás, ugyanazok a szerepkörök -> tobb_jelolt (nem elter: a BIC „résztvevő”-je "
+        "nem mond ellent a konkrét szerepnek)",
+        [h["eset"] for h in e["hibak"]] == ["tobb_jelolt"] and e["jeloltek"] == 2, e["hibak"])
     ks = extract.load_kinyerok(reg)["folyamatszereplok"]
     chk("szereplők", "azonos(): a szerep nevének írásmódja nem számít, a szereplő és a szerep igen",
         ks.azonos(ks.ertelmez("Felelős: Kiss Dániel"), ks.ertelmez("felelős: Kiss Dániel"))
@@ -237,35 +281,40 @@ def _tesztek():
     np = {}
     for tipus, szoveg in con.execute("SELECT tipus, szoveg FROM tudaselem_hiba WHERE eset='nem_parositott'"):
         np.setdefault(tipus, []).append(szoveg)
-    chk("hibalista", "nem_parositott minden kinyerőnél: ha a jelöltje egyik tudáselemhez sem kapcsolható "
-        "(Pénztárkezelés: felelős + lépések; Change Management BIC export: szereplők)",
+    chk("hibalista", "nem_parositott minden kinyerőnél: ha a jelöltje egyik folyamathoz sem kapcsolható "
+        "(Pénztárkezelés folyamatleírása: felelős + lépések)",
         any("Pénztárkezelés" in x for x in np.get("folyamatfelelos", []))
-        and any("Pénztárkezelés" in x for x in np.get("folyamatlepesek", []))
-        and any("Change Management" in x for x in np.get("folyamatszereplok", [])), np)
+        and any("Pénztárkezelés" in x for x in np.get("folyamatlepesek", [])), np)
+    e = elem(con, "folyamatszereplok", "Change Management")
+    chk("szereplők", "Change Management: egyik szabályzat sem ismeri, de a Process Landscape-ben van -> a BIC "
+        "exportból tudáselem, egy jelölt, megbízható, 100%, hiba nélkül",
+        e and e["forras"] == "bic_word" and e["allapot"] == "megbizhato" and e["megbizhatosag"] == 1.0
+        and "Change manager" in e["ertek_szoveg"] and e["kulcs"] == "folyamatszereplok|6.2.2.3" and e["hibak"] == []
+        and not any("Change Management" in x for x in np.get("folyamatszereplok", [])), e)
     chk("keret", "a BIC Word exportot a tartalma alapján ismeri fel (Cím4: Process graphic + Description of used "
-        "resources), a folyamat neve a cím a Process Landscape sorszáma nélkül",
-        con.execute("SELECT dokumentum_tipus FROM forrasdokumentum WHERE fajl LIKE '%3.1.4 Szerz%'").fetchone()[0]
-        == "bic_word" and elem(con, "folyamatszereplok", "Szerződéskötés")["forras_fajl"].endswith("3.1.4 Szerződéskötés.docx"),
-        "")
+        "resources)",
+        con.execute("SELECT dokumentum_tipus FROM forrasdokumentum WHERE fajl LIKE '%3.1.4.1 Szerz%'").fetchone()[0]
+        == "bic_word", "")
 
     # ellenőrzések: tudáselem / jelölt összevetése egy másik tudáselemmel (tudaselemek.json -> ellenorzesek)
     e = elem(con, "folyamatlepesek", "Számlabefogadás")
     talalt = sorted((h["eset"], h["szoveg"]) for h in e["hibak"])
-    chk("ellenőrzés", "lépések vs szereplők: a lépésben említett, de nem szereplő szereplők a hibalistán",
-        [x for x, _ in talalt] == ["lepes_szereplo_nem_szereplo"] * 2
-        and any("„Pénzügyi csoport”" in sz and "1. lépés" in sz for _, sz in talalt)
-        and any("„Költséghely-gazda”" in sz and "4. lépés" in sz for _, sz in talalt), talalt)
+    chk("ellenőrzés", "lépések vs szereplők: a lépésben említett, de nem szereplő szereplő a hibalistán "
+        "(szereplőnek az számít, aki valamelyik folyamat szereplői között van)",
+        [x for x, _ in talalt] == ["lepes_szereplo_nem_szereplo"]
+        and any("„Jogi osztályvezető”" in sz and "3. lépés" in sz for _, sz in talalt), talalt)
     h = e["hibak"][0]
     chk("ellenőrzés", "a hiba mellett a vizsgált jelölt és az összevetett tudáselem is ott van",
-        h["jeloltek"][0]["fajl"] == "FL-PU-02_Szamlabefogadas_folyamatleiras.docx"
-        and h["jeloltek"][1]["osszevetve"] == "folyamatszereplok|SZ-PU-001|szamlabefogadas", h["jeloltek"])
+        h["jeloltek"][0]["fajl"] == FL_SZAMLA
+        and h["jeloltek"][1]["osszevetve"] == "folyamatszereplok|3.1.3", h["jeloltek"])
     import kinyerok.folyamatlepesek as fl
     ismert = {("jogi", "osztaly"): "Jogi osztály", ("jogi", "osztalyvezeto"): "Jogi osztályvezető"}
     chk("ellenőrzés", "szereplő felismerése: ragozott alak igen, összetett szó nem ('osztályvezető' ≠ 'osztály')",
         fl._emlitett("a jogi osztalynak kuldi".split(), ismert) == [("jogi", "osztaly")]
         and fl._emlitett("a jogi osztalyvezeto alairja".split(), ismert) == [("jogi", "osztalyvezeto")], "")
     e = elem(con, "folyamatfelelos", "Szállítói törzsadat karbantartása")
-    chk("ellenőrzés", "felelős vs szereplők: a pótolt felelős nincs a szereplők között -> felelos_nem_szereplo",
+    chk("ellenőrzés", "felelős vs szereplők: a folyamatleírás szerinti felelős nincs a szereplők között -> "
+        "felelos_nem_szereplo",
         "felelos_nem_szereplo" in [h["eset"] for h in e["hibak"]], e["hibak"])
     bad = json.loads(json.dumps(reg))
     bad["tipusok"]["folyamatlepesek"]["ellenorzesek"]["lepes_szereplo_nem_szereplo"]["szabaly"] = "nincs_ilyen_metodus"
@@ -294,13 +343,15 @@ def _tesztek():
     chk("kimenet", "Dataverse: tudáselemenként egy sor, egyedi kulccsal; a hibalista teljes",
         len(sorok) == n_elem == len({s["kulcs"] for s in sorok}) and len(hsorok) == n_hiba, (len(sorok), len(hsorok)))
     chk("kimenet", "a CSV oszlopai = a JSON mezői (ugyanaz a tábla)", fej == kimenet.TUDASELEM_OSZLOPOK, fej)
-    s = next(x for x in sorok if x["kulcs"] == "folyamatfelelos|SZ-PU-001|szamlabefogadas")
+    s = next(x for x in sorok if x["kulcs"] == "folyamatfelelos|3.1.3")
     chk("kimenet", "leírás: önmagában érthető (típus, tárgy, érték, forrás, állapot, problémák)",
-        all(x in s["leiras"] for x in ("Folyamatfelelős", "Számlabefogadás", "Tóth Gábor", "SZ-PU-001_Beszerzesi",
-                                         "megbízható", "Ismert problémák", "Fekete Lili")), s["leiras"])
-    s = next(x for x in sorok if x["kulcs"] == "folyamatfelelos|SZ-PU-001|keretszerzodesek felulvizsgalata")
-    chk("kimenet", "NaN tudáselem: kimondja, hogy nincs adat", "Nincs adat" in s["leiras"] and s["megbizhatosag"] is None,
-        s["leiras"])
+        all(x in s["leiras"] for x in ("Folyamatfelelős", "Számlabefogadás", "Fekete Lili", "FL-PU-02",
+                                         "megbízható", "Ismert problémák", "Tóth Gábor")), s["leiras"])
+    chk("kimenet", "nincs tudáselem -> nincs sora a Copilot-forrásban (csak a hibalistán)",
+        not any(x["kulcs"] == "folyamatfelelos|3.1.6" for x in sorok)
+        and any(h["tudaselem_kulcs"] == "folyamatfelelos|3.1.6" and h["eset"] == "hianyzik" for h in hsorok), "")
+    chk("kimenet", "emberi HTML: a tudáselem nélküli folyamat is megjelenik („Nincs tudáselem”)",
+        "Keretszerződések felülvizsgálata" in emberi and "Nincs tudáselem" in emberi, "")
     chk("kimenet", "hibaeset leírása a definícióból",
         all(h["eset_leiras"] for h in hsorok), [h["eset"] for h in hsorok if not h["eset_leiras"]])
     chk("kimenet", "emberi HTML: minden tárgy és a tárgy nélküli hiba is benne",

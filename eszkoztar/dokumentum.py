@@ -142,28 +142,6 @@ def tipus_fajlhoz(path, relativ, cfg):
     return doc_type(relativ, cfg), "útvonal / fájlnév szerint"
 
 
-def folyamat_utvonalbol(fajl, cfg):
-    """A folyamat a fájl helyéből (config.json folyamat_mappa): a 'gyoker' mappa alatti 'szint'-edik mappa neve
-    a folyamat, a fölötte lévők a folyamatterület. Pl. gyoker = 'Process Landscape', szint = 2:
-      'Process Landscape/Beszerzés/Számlabefogadás/x.pdf' -> ('Számlabefogadás', 'Beszerzés')
-    Ha a fájl nincs a gyökérmappában: None. Ha benne van, de nincs elég mélyen: a folyamat None."""
-    beall = cfg.get("folyamat_mappa")
-    if not beall:
-        return None
-    mappak = fajl.replace("\\", "/").split("/")[:-1]
-    gyoker = _hajtogat(beall["gyoker"])
-    for i, m in enumerate(mappak):
-        if _hajtogat(m) == gyoker:
-            alatta = mappak[i + 1:]
-            break
-    else:
-        return None
-    szint = beall.get("szint", 1)
-    folyamat = alatta[szint - 1] if len(alatta) >= szint else None
-    terulet = " / ".join(alatta[:szint - 1]) or None
-    return folyamat, terulet
-
-
 def _olvaso(formatum):
     return importlib.import_module(f"eszkoztar.{FORMATUMOK[formatum]['olvaso']}")
 
@@ -190,7 +168,6 @@ class Dokumentum:
         self.formatum = KITERJESZTES[ext]
         ellenoriz(cfg, self.formatum, self.fajl)  # kikapcsolt formátum / hiányzó csomag: érthető hiba
         self.tipus = doc_type(self.fajl, cfg)
-        self.folyamat, self.folyamat_terulet = folyamat_utvonalbol(self.fajl, cfg) or (None, None)
         elemek, meta = _olvaso(self.formatum).olvas(self.path, cfg)
         self.figyelmeztetesek = meta.get("figyelmeztetesek", [])  # pl. kimaradt szkennelt oldal
         self.oldal_ismert = meta.get("oldal_ismert", False)

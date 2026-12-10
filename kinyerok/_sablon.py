@@ -2,12 +2,14 @@ r"""SABLON új tudáselem-típushoz.
 
 A kinyerő fájl felépítése (minden kinyerő ugyanígy, felülről lefelé):
   1. MI EZ            DEFINICIO     megnevezés, birtokos, leírás, tárgy (kinyerok/_targyak.py), forma
-  2. FORRÁSOK         FORRASOK      prioritási sorrendben; az érték az ELSŐ forrásé, amelyik megadja
-                                    {"forras": név, "szorzo": 0.7, "targyat_letrehoz": True, "csak_targy": True}
+  2. FORRÁSOK         FORRASOK      prioritási sorrendben, szorzóval: {"forras": név, "szorzo": 0.7}
                                     a név a tudaselemek.json "forrasok" részéből (melyik dokumentumtípuson fut)
+                                    Folyamatonként: egy jelölt -> tudáselem; több -> tudáselem az előrébb álló
+                                    forrásból + hibalista; nincs -> nincs tudáselem, csak hibalista
   3. KINYERÉS         a forrásmetódusok, a FORRASOK neveivel és sorrendjében; ertelmez(); ellenoriz() (riport)
   4. ÖSSZEHASONLÍTÁS  azonos(): mikor egyezik két forrás értéke (ha nem -> „elter”) · ellenőrző szabályok
-  5. HIBALISTA        HIBAK (hianyzik / potolt / elter / nem_parositott), ELLENORZESEK (más tudáselemmel)
+  5. HIBALISTA        HIBAK (hianyzik / elter / tobb_jelolt / nem_parositott, és ha kell: potolt),
+                                    ELLENORZESEK (más tudáselemmel)
 
 Lépések új típushoz:
   1. másold le ezt a fájlt <tipus_kod>.py néven, és töltsd ki az 1-5. részt
@@ -15,12 +17,13 @@ Lépések új típushoz:
   3. py extract.py --szerkezet <minta fájl>               mit lát a program: elemek oldallal, szinttel, hellyel,
                                                           és melyik eszközzel érhetők el
   4. py extract.py --proba <fájl|mappa> --tipus <tipus_kod>
-                                                          próbafuttatás adatbázis nélkül: jelöltek, kulcsok, hibák
+                                                          próbafuttatás adatbázis nélkül: jelöltek, folyamatnév, hibák
   5. py extract.py <mappa>                                éles szinkron (az átírt kinyerő miatt mindent újraolvas)
 
 Jelolt(targy={...}, ertek_szoveg="...", hely="...")
-  targy: dict a DEFINICIO["targy"]["mezok"] mezőivel. A tárgyat létrehozó forrás a kulcs minden mezőjét
-         adja meg; a többi forrás legalább a "parositas" mezőket.
+  targy: dict a DEFINICIO["targy"]["mezok"] mezőivel; folyamatnál {"folyamat": "a dokumentum szerinti név"}.
+         Ha a dokumentum nem nevezi meg a folyamatot, maradhat üres ({}): akkor a dokumentum mappája dönt
+         (a folyamat mappájában lévő, egy folyamatról szóló dokumentum ahhoz a folyamathoz tartozik).
   hely:  a Talalat.hely / Elem.hely / Kijeloles.hely, így a hibalistán látszik, honnan jön az érték.
 
 ELEMI ESZKÖZÖK (eszkoztar/, minden formátumra ugyanúgy: DOCX, PDF, szkennelt PDF, PPTX, Visio, HTML, kép):
@@ -72,20 +75,20 @@ Példa: "a szabályzat hatálya az első oldalon van, 'Hatály: ...' formában, 
     t = doc.oldal(1).cimkes_ertek("Hatály", "Hatálya") or doc.szakasz("Hatály").bekezdesek().elso()
 """
 from extract import Jelolt, Kinyero
+from kinyerok._targyak import FOLYAMAT
 
 # 1. MI EZ
 DEFINICIO = {
     "megnevezes": "Sablon",
-    "birtokos": "hatálya",  # a hibaszövegben: „a(z) X szabályzat hatálya”
-    "leiras": "Példa: a szabályzat hatálya.",
-    "targy": {"leiras": "A szabályzat.", "mezok": {"szabalyzat": {"egyeztetes": "pontos"}},
-              "kulcs": ["szabalyzat"], "parositas": ["szabalyzat"], "megnevezes": "{szabalyzat}"},
+    "birtokos": "célja",  # a hibaszövegben: „a(z) X folyamat célja”
+    "leiras": "Példa: a folyamat célja.",
+    "targy": FOLYAMAT,
     "forma": "szöveg",
 }
 
 # 2. FORRÁSOK — prioritási sorrendben, szorzóval
 FORRASOK = [
-    {"forras": "szabalyzat_szoveg", "szorzo": 1.0, "targyat_letrehoz": True},  # ELSŐDLEGES
+    {"forras": "folyamatleiras", "szorzo": 1.0},  # ELSŐDLEGES
 ]
 
 
@@ -93,14 +96,15 @@ class Sablon(Kinyero):
     tipus = "sablon"  # = a fájl neve és a tudaselemek.json "tipusok" listájának eleme
 
     # 3. KINYERÉS
-    def szabalyzat_szoveg(self, doc):
-        """Példa: a szabályzat hatálya. Először az első oldal 'Hatály: ...' sora; ha nincs, a „Hatály” fejezet
-        első bekezdése. A tárgy maga a szabályzat."""
-        targy = {"szabalyzat": doc.azonosito or doc.fajl}
-        t = doc.oldal(1).cimkes_ertek("Hatály", "Hatálya", "Személyi hatály")
+    def folyamatleiras(self, doc):
+        """Példa: a folyamat célja. Először az első oldal 'Cél: ...' sora; ha nincs, a „Cél” fejezet első
+        bekezdése. A folyamat: a fejléc 'Folyamat:' sora, ha nincs, a dokumentum mappája."""
+        nev = doc.fejlec("folyamat")
+        targy = {"folyamat": nev} if nev else {}
+        t = doc.oldal(1).cimkes_ertek("Cél", "A folyamat célja")
         if t:
             return [Jelolt(targy=targy, ertek_szoveg=t.ertek, hely=t.hely)]
-        e = doc.szakasz("Hatály").bekezdesek().elso()
+        e = doc.szakasz("Cél").bekezdesek().elso()
         return [Jelolt(targy=targy, ertek_szoveg=e.szoveg, hely=e.hely)] if e else []
 
     # opcionális:
@@ -118,10 +122,14 @@ class Sablon(Kinyero):
     #     return [{"kulcs": "...", "helyorzo": "..."}]   # egy elem = egy sor a hibalistán
 
 
-# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára. Helyőrzők: a tárgy mezői, {targy}, {tipus_birtokos},
-#    {fajl}; hianyzik: {forrasok} · potolt: {forras}, {datum_megnevezes}, {datum}, {ertek}
-#    · elter: {forras}, {forras_fajl}, {ertek}, {elteresek}
+# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára. Helyőrzők: {targy}, {folyamat}, {tipus_birtokos},
+#    {fajl}; hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek}, {elteresek}
+#    · tobb_jelolt: {darab}, {forras}, {forras_fajl}, {ertek}, {tovabbi}
+#    · potolt (ha kell): {forras}, {datum_megnevezes}, {datum}, {ertek}
 HIBAK = {
-    "hianyzik": {"leiras": "Nincs megadva.", "szoveg": "A(z) {szabalyzat} {tipus_birtokos} nincs megadva."},
+    "hianyzik": {"leiras": "Nincs megadva.", "szoveg": "A(z) {targy} {tipus_birtokos}: egyik forrás sem adja meg."},
+    "elter": {"leiras": "Több, eltérő jelölt.", "szoveg": "A(z) {targy} {tipus_birtokos} eltér: {elteresek}."},
+    "tobb_jelolt": {"leiras": "Több, egyező jelölt.", "szoveg": "A(z) {targy} {tipus_birtokos}: {darab} forrás."},
+    "nem_parositott": {"leiras": "Nem köthető folyamathoz.", "szoveg": "{fajl}: „{folyamat}” nincs a folyamatlistában."},
 }
 ELLENORZESEK = {}

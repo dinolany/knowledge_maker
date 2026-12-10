@@ -80,9 +80,9 @@ def build_graph(con, reg=None):
         e["potolt"] = e["potolt"] and potolt
 
     tipus_szin = {k: TIPUS_SZINEK[i % len(TIPUS_SZINEK)] for i, k in enumerate(reg["tipusok"])}
-    # a tárgyat létrehozó források dokumentumtípusai a "horgonyok" (a gráf ezek köré rendeződik)
-    horgony_tipusok = {tudas.forras_def(reg, t, f)["dokumentum_tipus"] for t in reg["tipusok"].values()
-                       for f in t["forrasok"] if tudas.forras_def(reg, t, f).get("targyat_letrehoz")}
+    # az elsődleges források dokumentumtípusai a "horgonyok" (a gráf ezek köré rendeződik)
+    horgony_tipusok = {tudas.forras_def(reg, t, t["forrasok"][0])["dokumentum_tipus"] for t in reg["tipusok"].values()
+                       if t["forrasok"]}
 
     # dokumentumok
     dok_tipusok = sorted({r[0] for r in con.execute("SELECT DISTINCT dokumentum_tipus FROM forrasdokumentum")})
@@ -94,17 +94,14 @@ def build_graph(con, reg=None):
              fajl=d["fajl"], cim=d["cim"], datum=d["datum"], gazda=d["gazda"], verzio=d["verzio"])
 
     # tudáselemek: tárgy-csomópont + érték-csomópont(ok)
-    targy_par = {}  # (típus, párosítás) -> tárgy-csomópont: a csak párosítással kapcsolódó jelöltekhez
     for e in con.execute("SELECT * FROM tudaselem ORDER BY id"):
         tdef = reg["tipusok"].get(e["tipus"])
         if not tdef:
             continue
         targy = json.loads(e["targy"])
         tid = "t:" + e["kulcs"].split("|", 1)[1]
-        cimke_mezo = tdef["targy"]["kulcs"][-1]
-        tn = node(tid, csoport("targy", "tárgy (" + ", ".join(tdef["targy"]["kulcs"]) + ")", TARGY_SZIN, r=11),
-                  targy.get(cimke_mezo) or e["targy_megnevezes"], targy=targy, megnevezes=e["targy_megnevezes"])
-        targy_par[(e["tipus"], tudas.targy_parositas(tdef, targy))] = tid
+        tn = node(tid, csoport("targy", "folyamat", TARGY_SZIN, r=11),
+                  targy.get("folyamat") or e["targy_megnevezes"], targy=targy, megnevezes=e["targy_megnevezes"])
         ertek = json.loads(e["ertek"]) if e["ertek"] else None
         tn["info"].setdefault("tudaselemek", []).append({
             "tipus": tdef["megnevezes"], "kulcs": e["kulcs"], "allapot": e["allapot"], "ertek_szoveg": e["ertek_szoveg"],
@@ -129,15 +126,19 @@ def build_graph(con, reg=None):
             edge(tid, "v:" + e["kulcs"], tdef["megnevezes"], tipus_szin[e["tipus"]], potolt)
 
     # jelöltek: dokumentum -> tárgy
-    for j in con.execute("SELECT j.tipus, j.targy_kulcs, j.parositas, d.fajl FROM tudaselem_jelolt j "
+    for j in con.execute("SELECT j.tipus, j.tudaselem_kulcs, d.fajl FROM tudaselem_jelolt j "
                          "JOIN forrasdokumentum d ON d.id = j.dokumentum_id"):
-        tid = ("t:" + j["targy_kulcs"].split("|", 1)[1]) if j["targy_kulcs"] else targy_par.get((j["tipus"], j["parositas"]))
+        tid = ("t:" + j["tudaselem_kulcs"].split("|", 1)[1]) if j["tudaselem_kulcs"] else None
         if tid in nodes:
             edge("d:" + j["fajl"], tid, "jelölt", "#cbd5e1")
 
     # hibalista
     for h in con.execute("SELECT * FROM tudaselem_hiba ORDER BY id"):
         hid = ("t:" + h["tudaselem_kulcs"].split("|", 1)[1]) if h["tudaselem_kulcs"] else "d:" + h["dokumentum"]
+        if hid not in nodes and h["tudaselem_kulcs"]:  # folyamat, amelyhez nincs tudáselem (csak hiba)
+            targy = json.loads(h["targy"] or "{}")
+            node(hid, csoport("targy", "folyamat", TARGY_SZIN, r=11), targy.get("folyamat") or h["targy_megnevezes"],
+                 targy=targy, megnevezes=h["targy_megnevezes"])
         if hid in nodes:
             tdef = reg["tipusok"].get(h["tipus"], {})
             nodes[hid]["hibak"].append({"eset": h["eset"], "tipus": tdef.get("megnevezes", h["tipus"]), "szoveg": h["szoveg"]})

@@ -105,7 +105,7 @@ def main():
         d.elemek().felkoverek().cimkes_ertek("Megőrzési idő").ertek == "5 év", d.elemek().felkoverek())
     chk("docx", "élőfej / élőláb külön területen", d.elofej().szoveg() == "Bizalmas – belső használatra"
         and d.elolab().szoveg() == "Teszt Kft." and "Bizalmas" not in d.elemek().szoveg(), d.mind())
-    regi = Dokumentum(minta_docs() / "SZ-PU-001_Beszerzesi_szabalyzat.docx", CFG)
+    regi = Dokumentum(minta_docs() / "02_BIR/SZ/SZ-PU-001_Beszerzesi_szabalyzat.docx", CFG)
     chk("docx", "oldaltörés nélküli DOCX: az oldal nem ismert, doc.oldal(1) üres (nem tévesen a teljes dokumentum)",
         not regi.oldal_ismert and not regi.oldal(1) and regi.oldalszam is None, regi.oldalszam)
 
@@ -137,11 +137,9 @@ def main():
             == {"folyamat": "Archiválás", "kie": "Irattáros", "_hely": "2. oldal, 1. táblázat, 3. sor"}, tb.sorok)
         chk("pdf", "élőfej / élőláb oldalanként, a törzsből kivéve",
             [e.szoveg for e in p.elolab()] == ["1/2. oldal", "2/2. oldal"] and "Minta" not in p.elemek().szoveg(), p.elolab())
-        pr = extract.proba([F / "SZ-TESZT-01_Iratkezelesi_szabalyzat.pdf"], CFG, tudas.load_registry(), "folyamatfelelos")[0]
-        jel = next(f for f in pr["forrasok"] if f["forras"] == "szabalyzat_matrix")["jeloltek"]
-        chk("pdf", "a meglévő kinyerő változtatás nélkül működik PDF-en (mátrix -> jelöltek)",
-            [(j["targy"], j["ertek_szoveg"]) for j in jel][0]
-            == ("„Iratkezelés” folyamat (Iratkezelési szabályzat, SZ-TESZT-01)", "Titkárság (Kovács Anna)"), pr)
+        sor = Dokumentum(F / "SZ-TESZT-01_Iratkezelesi_szabalyzat.pdf", CFG).tablazat_sorok(["folyamat", "felelos"])[0]
+        chk("pdf", "a config.json-ra épülő eszköz (doc.tablazat_sorok) PDF-en is ugyanúgy működik",
+            (sor["folyamat"], sor["felelos"]) == ("Iratkezelés", "Titkárság (Kovács Anna)"), sor)
 
     # ---------- PPTX ----------
     x = Dokumentum(F / "kepzes.pptx", CFG)

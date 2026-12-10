@@ -9,7 +9,7 @@
 
 Részletek: eszkoztar/elem.py (Elem, Kijeloles, Talalat), eszkoztar/dokumentum.py (Dokumentum).
 """
-from eszkoztar.dokumentum import TAMOGATOTT, Dokumentum, doc_type, folyamat_utvonalbol, forras_fajlok, relativ_ut, tipus_fajlhoz
+from eszkoztar.dokumentum import TAMOGATOTT, Dokumentum, doc_type, forras_fajlok, relativ_ut, tipus_fajlhoz
 from eszkoztar.elem import Elem, Kijeloles, MatrixCella, Talalat, cim_szoveg, datum_normal
 
 __all__ = ["Dokumentum", "Elem", "Kijeloles", "MatrixCella", "Talalat", "TAMOGATOTT", "cim_szoveg", "datum_normal", "doc_type",

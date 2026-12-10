@@ -23,19 +23,21 @@ DEFINICIO = {
 }
 
 # ==================================================================================================
-# 2. FORRÁSOK — prioritási sorrendben. Az érték az ELSŐ forrásé, amelyik megadja (ha az első nem az, „pótolt”).
-#    szorzo: mennyire bízunk a forrásban (a tudáselem megbízhatósága)
-#    targyat_letrehoz: ennek a forrásnak minden sora egy tudáselem (akkor is, ha üres); a többi forrás csak
-#                      ehhez kapcsolódhat, a folyamat neve alapján
+# 2. FORRÁSOK — prioritási sorrendben, szorzóval (a szorzó = a tudáselem megbízhatósága, ha onnan jön).
+#    A kinyerő FOLYAMATONKÉNT keres (a folyamatlista: a Process Landscape mappái, eszkoztar/folyamatlista.py):
+#      egy jelölt  -> az a tudáselem
+#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a hibalistára kerül (elter / tobb_jelolt)
+#      nincs       -> nincs tudáselem; a hibalistára kerül (hianyzik)
+#    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
+#    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
 FORRASOK = [
-    {"forras": "szabalyzat_matrix", "szorzo": 1.0, "targyat_letrehoz": True},  # ELSŐDLEGES: szabályzat, mátrix
-    {"forras": "folyamatleiras", "szorzo": 0.7},                             # folyamatleírás, fejléc
+    {"forras": "folyamatleiras", "szorzo": 0.7},  # ELSŐDLEGES: folyamatleírás, fejléc „Folyamatgazda:” sora
 ]
+# A szabályzatok (BIR) felelősségi mátrixa egyelőre NEM forrás: a szabályzat folyamatai nem mindig Process Landscape
+# folyamatok.
 
 # --- a kinyeréshez használt nevek ---
-# a mátrixot ezekről az oszlopokról ismerjük fel (a config.json matrix_columns kulcsai)
-MATRIX_OSZLOPOK = ["folyamat", "felelos"]
 # a folyamatleírás fejlécének címkéi (a config.json metadata_labels kulcsai)
 FEJLEC_FOLYAMAT, FEJLEC_FELELOS = "folyamat", "felelos"
 
@@ -46,36 +48,15 @@ class Folyamatfelelos(Kinyero):
     # ==============================================================================================
     # 3. KINYERÉS — forrásonként egy metódus, a FORRASOK neveivel és sorrendjében
     # ==============================================================================================
-    def szabalyzat_matrix(self, doc):
-        """Szabályzat, felelősségi mátrix: soronként a „Felelős” oszlop (üres cella is jelölt: a folyamat létezik)."""
-        szab = {"szabalyzat": doc.azonosito or doc.fajl, "szabalyzat_cim": doc.cim}
-        return [Jelolt(targy={**szab, "folyamat": sor["folyamat"]}, ertek_szoveg=sor["felelos"], hely=sor["_hely"])
-                for sor in doc.tablazat_sorok(MATRIX_OSZLOPOK)]
-
     def folyamatleiras(self, doc):
-        """Folyamatleírás: a fejléc „Folyamat:” + „Folyamatgazda:” sora, és ha van, a dokumentum mátrixa."""
-        out = []
-        nev = doc.fejlec(FEJLEC_FOLYAMAT)
-        if nev:
-            out.append(Jelolt(targy={"folyamat": nev}, ertek_szoveg=doc.fejlec(FEJLEC_FELELOS) or "", hely="fejléc"))
-        out += [Jelolt(targy={"folyamat": sor["folyamat"]}, ertek_szoveg=sor["felelos"], hely=sor["_hely"])
-                for sor in doc.tablazat_sorok(MATRIX_OSZLOPOK)]  # ha a folyamatleírásban is van mátrix
-        return out
+        """Folyamatleírás: a fejléc „Folyamatgazda:” sora (a folyamat: a fejléc „Folyamat:” sora, ha nincs, a dokumentum
+        mappája)."""
+        nev, felelos = doc.fejlec(FEJLEC_FOLYAMAT), doc.fejlec(FEJLEC_FELELOS)
+        return [Jelolt(targy={"folyamat": nev} if nev else {}, ertek_szoveg=felelos, hely="fejléc")] if felelos else []
 
     def ertelmez(self, szoveg):
         """A cella szövege -> [{szerepkor, nev}] (kinyerok/_szemelyek.py)."""
         return parse_persons(szoveg)
-
-    def ellenoriz(self, doc, forras, jeloltek):
-        """Figyelmeztetés a futási riportba (nem a hibalista): a forrásdokumentum hiányossága."""
-        w = []
-        if forras == "szabalyzat_matrix":
-            if not jeloltek:
-                w.append("nem található felelősségi mátrix (folyamat + felelős oszlopú táblázat)")
-            w += [f"üres felelős: {j.targy['folyamat']}" for j in jeloltek if not j.ertek_szoveg.strip()]
-        elif forras == "folyamatleiras" and not jeloltek:
-            w.append("folyamatleírás, de nincs benne folyamat (fejléc 'Folyamat:' sor vagy mátrix táblázat)")
-        return w
 
     # ==============================================================================================
     # 4. ÖSSZEHASONLÍTÁS
@@ -104,31 +85,30 @@ class Folyamatfelelos(Kinyero):
 
 # ==================================================================================================
 # 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
-#    Helyőrzők a szövegben: a tárgy mezői ({folyamat}, {szabalyzat}, {szabalyzat_cim}), {targy}, {tipus_birtokos},
-#    {fajl}, és esetenként: hianyzik: {forrasok} · potolt: {forras}, {datum_megnevezes}, {datum}, {ertek}
-#    · elter: {forras}, {forras_fajl}, {ertek}, {elteresek}
+#    Helyőrzők: {targy} (pl. „Change Management” folyamat (6.2.2.3)), {folyamat}, {folyamat_azonosito},
+#    {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek},
+#    {elteresek} · tobb_jelolt: {darab}, {forras}, {forras_fajl}, {ertek}, {tovabbi}
 # ==================================================================================================
 HIBAK = {
     "hianyzik": {
-        "leiras": "Egyik forrás sem adja meg az értéket (NaN).",
-        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} egyik forrásban sincs megadva ({forrasok}). "
-                  "Szabályzat: {szabalyzat_cim} ({szabalyzat}).",
-    },
-    "potolt": {
-        "leiras": "Az elsődleges forrás nem adja meg, az értéket alacsonyabb megbízhatóságú forrásból vettük.",
-        "szoveg": "A(z) {szabalyzat_cim} ({szabalyzat}) nem nevezi meg, ki a(z) „{folyamat}” folyamat "
-                  "{tipus_birtokos}; a(z) {forras} ({fajl}, {datum_megnevezes}: {datum}) szerint: {ertek}.",
+        "leiras": "A folyamatnak egyik forrás sem adja meg a felelősét.",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: egyik forrás sem adja meg ({forrasok}).",
     },
     "elter": {
-        "leiras": "Van a tudáselem értékétől eltérő jelölt. A tudáselem értéke a magasabb rendű forrásé.",
-        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelmű: a tudáselem értéke ({forras}, "
-                  "{forras_fajl}): {ertek}; ettől eltér: {elteresek}.",
+        "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: több forrás, eltérő tartalommal. A tudáselem a(z) {forras} "
+                  "({forras_fajl}) szerint: {ertek}; ettől eltér: {elteresek}.",
+    },
+    "tobb_jelolt": {
+        "leiras": "Több jelölt van, és egyeznek. A tudáselem a FORRASOK sorrendjében első forrásé.",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: {darab} forrás adja meg, egyező tartalommal. A tudáselem a(z) "
+                  "{forras} ({forras_fajl}) szerint; további: {tovabbi}.",
     },
     "nem_parositott": {
-        "leiras": "A jelölt egyetlen tudáselemhez sem kapcsolható: a folyamat neve egyik szabályzat mátrixában "
-                  "sem szerepel.",
-        "szoveg": "A(z) „{folyamat}” folyamatra ({fajl}) van jelölt, de egyik szabályzat felelősségi mátrixában "
-                  "sem szerepel. Vagy hiányzik a szabályzatból, vagy eltér a megnevezés.",
+        "leiras": "A jelölt egyik folyamathoz sem kapcsolható: a dokumentum nincs folyamat mappájában (vagy több "
+                  "folyamatról szól), és a benne szereplő folyamatnév nincs a Process Landscape-ben.",
+        "szoveg": "A(z) {fajl} dokumentum „{folyamat}” folyamatra ad felelőst, de ilyen nevű folyamat nincs a "
+                  "Process Landscape-ben. Vagy hiányzik a folyamatmappa, vagy eltér a megnevezés.",
     },
 }
 

@@ -58,7 +58,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import norm
-from eszkoztar import Dokumentum, doc_type, folyamat_utvonalbol, forras_fajlok, relativ_ut, tipus_fajlhoz
+from eszkoztar import Dokumentum, doc_type, forras_fajlok, relativ_ut, tipus_fajlhoz
+from eszkoztar.folyamatlista import folyamatok, mappa_folyamata, nev_kulcs
 from eszkoztar.formatumok import allapot as formatum_allapot
 from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
 import tudas
@@ -67,7 +68,7 @@ HERE = Path(__file__).parent
 
 # Növeld, ha a séma változik (a régi adatbázis ilyenkor újraépül),
 # illetve ha a kinyerő logika változik (ilyenkor minden fájl újrafeldolgozódik).
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 EXTRACTOR_VERSION = "6"
 EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
                     "dokumentum_tipusok", "tartalom_szerinti_tipusok", "ocr", "pdf", "formatumok", "vsdx")
@@ -80,9 +81,11 @@ CREATE TABLE forrasdokumentum (
   figyelmeztetes TEXT);
 CREATE TABLE tudaselem_jelolt (
   id INTEGER PRIMARY KEY, dokumentum_id INTEGER REFERENCES forrasdokumentum(id), tipus TEXT, forras TEXT,
-  targy TEXT, targy_megnevezes TEXT, targy_kulcs TEXT, parositas TEXT,
+  targy TEXT, targy_megnevezes TEXT, tudaselem_kulcs TEXT, parositas TEXT,
   ertek_szoveg TEXT, ertek TEXT, datum TEXT, megbizhatosag REAL, hely TEXT);
 CREATE INDEX ix_jelolt_dok ON tudaselem_jelolt(dokumentum_id);
+CREATE TABLE folyamat (
+  id INTEGER PRIMARY KEY, azonosito TEXT, nev TEXT, terulet TEXT, mappa TEXT UNIQUE);
 CREATE TABLE tudaselem (
   id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tipus TEXT, targy TEXT, targy_megnevezes TEXT,
   ertek TEXT, ertek_szoveg TEXT, forras TEXT, forras_fajl TEXT, forras_hely TEXT, forras_datum TEXT,
@@ -187,8 +190,8 @@ def kinyerok_hash():
 
 def candidates(doc, reg, kinyerok, hibak=None):
     """A dokumentumból minden tudáselem-típus jelöltjei + a kinyerők figyelmeztetései.
-    Egy forrás akkor fut, ha a dokumentum típusa egyezik a forrás dokumentum_tipus-ával.
-    A tárgyat létrehozó forrás üres értéke is jelölt (ertek = NULL): a tárgy létezik, csak nincs értéke.
+    Egy forrás akkor fut, ha a dokumentum típusa egyezik a forrás dokumentum_tipus-ával. Üres értékű jelölt nincs.
+    Hogy a jelölt melyik folyamathoz tartozik, azt a feloldás dönti el (tudas.resolve, a folyamatlista alapján).
     Ha egy jelölt tárgya nem felel meg a definíciónak, az a kinyerő hibája: alapból leáll (semmi sem módosul);
     ha 'hibak' lista van megadva (próbafuttatás), oda gyűjti és megy tovább."""
     out, warns = [], []
@@ -200,12 +203,11 @@ def candidates(doc, reg, kinyerok, hibak=None):
                 continue
             jeloltek = k.kinyer(doc, forras)
             warns += k.ellenoriz(doc, forras, jeloltek)
-            creates = f.get("targyat_letrehoz", False)
             for j in jeloltek:
-                text = "" if f.get("csak_targy") else (j.ertek_szoveg or "").strip()
-                if not text and not creates:
+                text = (j.ertek_szoveg or "").strip()
+                if not text:
                     continue
-                err = tudas.targy_ellenoriz(tipus_kod, t, j.targy, creates)
+                err = tudas.targy_ellenoriz(tipus_kod, t, j.targy)
                 if err:
                     msg = f"kinyerok/{t.get('kinyero', tipus_kod)}.py, {forras}() — {j.hely or '?'}: {err}"
                     if hibak is None:
@@ -217,10 +219,9 @@ def candidates(doc, reg, kinyerok, hibak=None):
                     "tipus": tipus_kod, "forras": forras, "hely": j.hely,
                     "targy": json.dumps(targy, ensure_ascii=False, sort_keys=True),
                     "targy_megnevezes": tudas.targy_megnevezes(t, targy),
-                    "targy_kulcs": tudas.targy_kulcs(tipus_kod, t, targy),
-                    "parositas": tudas.targy_parositas(t, targy),
-                    "ertek_szoveg": text or None,
-                    "ertek": json.dumps(k.ertelmez(text), ensure_ascii=False) if text else None,
+                    "parositas": nev_kulcs(targy.get("folyamat")) or None,
+                    "ertek_szoveg": text,
+                    "ertek": json.dumps(k.ertelmez(text), ensure_ascii=False),
                     "datum": doc.datum, "megbizhatosag": f["megbizhatosag"]})
     return out, warns
 
@@ -344,9 +345,9 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None):
         details = f"{len(cands)} jelölt"
         action = "uj"
     for c in cands:
-        con.execute("INSERT INTO tudaselem_jelolt (dokumentum_id, tipus, forras, targy, targy_megnevezes, targy_kulcs, "
-                    "parositas, ertek_szoveg, ertek, datum, megbizhatosag, hely) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (did, c["tipus"], c["forras"], c["targy"], c["targy_megnevezes"], c["targy_kulcs"],
+        con.execute("INSERT INTO tudaselem_jelolt (dokumentum_id, tipus, forras, targy, targy_megnevezes, "
+                    "parositas, ertek_szoveg, ertek, datum, megbizhatosag, hely) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (did, c["tipus"], c["forras"], c["targy"], c["targy_megnevezes"],
                      c["parositas"], c["ertek_szoveg"], c["ertek"], c["datum"], c["megbizhatosag"], c["hely"]))
     _log(con, fname, action, details)
     return action, details
@@ -397,8 +398,16 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False):
             changes[fname] = remove_file(con, fname)
     set_meta(con, "config_hash", cfg_hash(cfg, reg))
     set_meta(con, "utolso_szinkron", now_iso())
+    mentes_folyamatlista(con, folyamatok(src_dir, cfg))
     tudas.resolve(con, reg)
     return changes
+
+
+def mentes_folyamatlista(con, lista):
+    """A folyamatlista (a Process Landscape mappaszerkezetéből) az adatbázisba: ehhez igazodik a feloldás."""
+    con.execute("DELETE FROM folyamat")
+    con.executemany("INSERT INTO folyamat (azonosito, nev, terulet, mappa) VALUES (?,?,?,?)",
+                    [(f["azonosito"], f["nev"], f["terulet"], f["mappa"]) for f in lista])
 
 
 def build_report(con):
@@ -494,7 +503,7 @@ def proba(paths, cfg, reg, tipus=None):
                 res["forrasok"].append({
                     "tipus": tk, "forras": forras, "fut": fut,
                     "miert_nem": None if fut else f"a forrás {f_def['dokumentum_tipus']} dokumentumon fut, ez {doc.tipus}",
-                    "jeloltek": [{"targy": c["targy_megnevezes"], "kulcs": c["targy_kulcs"], "parositas": c["parositas"],
+                    "jeloltek": [{"targy": c["targy_megnevezes"], "parositas": c["parositas"],
                                   "ertek_szoveg": c["ertek_szoveg"], "ertek": json.loads(c["ertek"]) if c["ertek"] else None,
                                   "hely": c["hely"]}
                                  for c in cands if c["tipus"] == tk and c["forras"] == forras]})
@@ -552,8 +561,8 @@ def print_proba(res):
             for j in fr["jeloltek"]:
                 ertek = (j["ertek_szoveg"] or "— (üres)").replace("\n", "\n" + " " * 8)
                 print(f"     {j['targy']}  =  {ertek}")
-                print(f"        hely: {j['hely'] or '?'} | kulcs: {j['kulcs'] or '— (csak párosítás)'} | "
-                      f"párosítás: {j['parositas']} | érték: {json.dumps(j['ertek'], ensure_ascii=False)}")
+                print(f"        hely: {j['hely'] or '?'} | folyamatnév: {j['parositas'] or '— (a mappája dönt)'} | "
+                      f"érték: {json.dumps(j['ertek'], ensure_ascii=False)}")
         for w in d["figyelmeztetesek"]:
             print(f"  figyelmeztetés: {w}")
         for h in d["hibak"]:
@@ -603,13 +612,16 @@ def main():
         if not mappa or not Path(mappa).is_dir():
             ap.error(f"a forrásmappa nem létezik: {mappa}")
         res = []
+        lista = folyamatok(mappa, cfg)
         for f in forras_fajlok(mappa, cfg):
             rel = relativ_ut(f, mappa)
             try:
                 tipus, indok = tipus_fajlhoz(f, rel, cfg)
             except Exception as e:  # olvashatatlan fájl: a lista ettől még elkészül
                 tipus, indok = "?", f"nem olvasható: {e}"
-            res.append({"fajl": rel, "dokumentum_tipus": tipus, "indok": indok})
+            fo = mappa_folyamata(rel, lista)
+            res.append({"fajl": rel, "dokumentum_tipus": tipus, "indok": indok,
+                        "folyamat": f"{fo['azonosito'] or ''} {fo['nev']}".strip() if fo else None})
         if a.json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
         else:
@@ -618,16 +630,17 @@ def main():
                 print(f"  {r['dokumentum_tipus']:<24} {r['fajl']}")
                 if r["indok"].startswith(("tartalom", "nem olvasható")):
                     print(f"  {'':<24}   miért: {r['indok']}")
-                fo = folyamat_utvonalbol(r["fajl"], cfg)
-                if fo:
-                    print(f"  {'':<24}   folyamat: {fo[0] or '— (nincs elég mélyen a mappában)'}"
-                          + (f"   terület: {fo[1]}" if fo[1] else ""))
+                if r["folyamat"]:
+                    print(f"  {'':<24}   folyamat mappája: {r['folyamat']}")
             db = {}
             for r in res:
                 db[r["dokumentum_tipus"]] = db.get(r["dokumentum_tipus"], 0) + 1
             print("\nÖsszesen: " + ", ".join(f"{t}: {n}" for t, n in db.items()) + f"  ({len(res)} fájl)")
             print("A dokumentumtípusok forrásai a tudaselemek.json 'forrasok' részében vannak; amelyik típushoz "
                   "nincs forrás, abból még nem nyer ki semmit.")
+            print(f"\nFolyamatlista (Process Landscape, „…_Csatolmányok” almappás mappák): {len(lista)} folyamat")
+            for fo in lista:
+                print(f"  {fo['azonosito'] or '—':<10} {fo['nev']}")
         return
     if a.szerkezet or a.proba:
         res = szerkezet(a.szerkezet, cfg) if a.szerkezet else proba(a.proba, cfg, reg, a.tipus)

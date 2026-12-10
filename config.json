@@ -18,9 +18,9 @@
     "modositva": ["utolsó módosítás", "módosítva", "módosítás dátuma", "utolsó felülvizsgálat"]
   },
   "dokumentum_tipusok": {
-    "one_pager": ["Process Landscape/*one*pager*"],
-    "bic_abra": ["Process Landscape/*.xlsx", "Process Landscape/*.vsdx", "Process Landscape/*.html", "Process Landscape/*.htm"],
-    "folyamatleiras": ["Process Landscape/*", "FL-*", "*folyamatleiras*", "*folyamatleírás*"]
+    "one_pager": ["*Process Landscape/*one*pager*"],
+    "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm"],
+    "folyamatleiras": ["*Process Landscape/*", "FL-*", "*folyamatleiras*", "*folyamatleírás*"]
   },
   "tartalom_szerinti_tipusok": {
     "bic_word": { "formatumok": ["docx"], "cimsorok": ["Process graphic", "Description of used resources"] },
@@ -41,7 +41,7 @@
         "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] }
     ]
   },
-  "folyamat_mappa": { "gyoker": "Process Landscape", "szint": 2 },
+  "folyamatlista": { "gyoker": "*Process Landscape", "csatolmany_mappa": "*_Csatolmány*" },
   "forras_mappa": "forras",
   "formatumok": {
     "docx": true,
