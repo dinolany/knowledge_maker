@@ -44,6 +44,25 @@ def _hajtogat(s):
     return "".join(ch for ch in s if not unicodedata.combining(ch))
 
 
+def _illeszkedik(fajl, minta):
+    ut = _hajtogat(fajl)
+    p = _hajtogat(minta)
+    if "/" in p:
+        return fnmatch.fnmatchcase(ut, p) or fnmatch.fnmatchcase("/" + ut, p)
+    return fnmatch.fnmatchcase(ut.rsplit("/", 1)[-1], p)
+
+
+def rogzitett_tipus(fajl, cfg):
+    """(típus, minta) a config.json rogzitett_tipusok szerint, vagy (None, None). Ezt a típust a tartalom szerinti
+    felismerés NEM írja felül (pl. a BIR mappa és az SZ-/IE-/UT- számú dokumentumok: mindig szabályzat, akkor is,
+    ha egy címsoruk „Beállítások”)."""
+    for tipus, patterns in cfg.get("rogzitett_tipusok", {}).items():
+        for pat in patterns:
+            if _illeszkedik(fajl, pat):
+                return tipus, pat
+    return None, None
+
+
 def doc_type(fajl, cfg):
     """A dokumentumtípus a config.json dokumentum_tipusok mintái szerint; az első illeszkedő típus nyer,
     ha egyik sem illeszkedik: 'szabalyzat'.
@@ -51,13 +70,12 @@ def doc_type(fajl, cfg):
     Minta / jellel: a teljes útvonalra illeszkedik, a * mappahatáron át is (pl. 'Folyamatleírások/*' = minden,
     ami a Folyamatleírások mappában vagy annak almappáiban van; '*/BIC/*' = bármilyen mélységű BIC mappában, a legfelsőben is).
     Minta / nélkül: csak a fájlnévre (pl. 'FL-*')."""
-    ut = _hajtogat(fajl)
-    nev = ut.rsplit("/", 1)[-1]
+    rogzitett, _ = rogzitett_tipus(fajl, cfg)
+    if rogzitett:
+        return rogzitett
     for tipus, patterns in cfg.get("dokumentum_tipusok", {}).items():
         for pat in patterns:
-            p = _hajtogat(pat)
-            if ("/" in p and (fnmatch.fnmatchcase(ut, p) or fnmatch.fnmatchcase("/" + ut, p))) \
-                    or ("/" not in p and fnmatch.fnmatchcase(nev, p)):
+            if _illeszkedik(fajl, pat):
                 return tipus
     return "szabalyzat"
 
@@ -135,6 +153,9 @@ def tipus_fajlhoz(path, relativ, cfg):
     """(típus, indoklás) úgy, ahogy a feldolgozás is látja: ha a formátumára van tartalom szerinti szabály,
     beolvassa (a tartalom dönt), különben csak az útvonal (gyors, a fájlt nem nyitja meg)."""
     ext = Path(path).suffix.lower()
+    rogzitett, minta = rogzitett_tipus(relativ, cfg)
+    if rogzitett:
+        return rogzitett, f"rögzített típus (útvonal / fájlnév: {minta})"
     if any(KITERJESZTES.get(ext) in sz.get("formatumok", [KITERJESZTES.get(ext)])
            for szabaly in cfg.get("tartalom_szerinti_tipusok", {}).values() for sz in _szabalyai(szabaly)):
         doc = Dokumentum(path, cfg, relativ=relativ)
@@ -211,9 +232,15 @@ class Dokumentum:
                 elif cim is None:
                     cim = e.szoveg
         self.cim = cim or self.path.stem
-        # a tartalom (cím, eleje, címsorok) felülírja az útvonal szerinti típust (pl. BIC export, útmutató)
-        tipus, indok = tipus_tartalombol(self, cfg)
-        self.tipus, self.tipus_indok = (tipus, "tartalom: " + indok) if tipus else (self.tipus, "útvonal / fájlnév szerint")
+        # a tartalom (cím, eleje, címsorok) felülírja az útvonal szerinti típust (pl. BIC export, útmutató),
+        # kivéve a rögzített típust (config.json rogzitett_tipusok, pl. BIR mappa, SZ-/IE-/UT- szám: szabályzat)
+        rogzitett, minta = rogzitett_tipus(self.fajl, cfg)
+        if rogzitett:
+            self.tipus, self.tipus_indok = rogzitett, f"rögzített típus (útvonal / fájlnév: {minta})"
+        else:
+            tipus, indok = tipus_tartalombol(self, cfg)
+            self.tipus, self.tipus_indok = ((tipus, "tartalom: " + indok) if tipus
+                                            else (self.tipus, "útvonal / fájlnév szerint"))
         self.azonosito = self.fejlec("azonosito")
         self.verzio = self.fejlec("verzio")
         self.gazda = self.fejlec("gazda")

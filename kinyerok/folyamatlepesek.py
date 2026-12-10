@@ -166,9 +166,11 @@ class Folyamatlepesek(Kinyero):
 # ==================================================================================================
 HIBAK = {
     "hianyzik": {
-        "leiras": "A folyamatnak egyik forrás sem írja le a lépéseit (nincs BIC export, sem folyamatleírás "
-                  "„Lépések” fejezettel).",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: egyik forrás sem adja meg ({forrasok}).",
+        "leiras": "A folyamatnak van forrásdokumentuma (BIC export vagy folyamatleírás), de egyikből sem jönnek ki "
+                  "a lépések (pl. nincs benne „Responsibilities in the process” tábla vagy „Lépések” fejezet).",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: a forrásdokumentum megvan ({dokumentumok}), de nem található "
+                  "benne. Ha a folyamatnak nincs forrásdokumentuma, az nem itt, hanem a dokumentáltsági mátrixban "
+                  "jelenik meg.",
     },
     "elter": {
         "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",

@@ -58,6 +58,21 @@ def _tartalom_szerinti_tipusok():
             "a kizáró szó ('szabályzat') a címben véd", kapott == var, kapott)
         d = Dokumentum(tmp / "jira.docx", CFG)
         chk("elemi", "a típus oka olvasható (tipus_indok)", d.tipus_indok.startswith("tartalom: címsorok:"), d.tipus_indok)
+        # rögzített típus: a címéből útmutatónak látszik, de SZ-szám / BIR mappa -> szabályzat marad
+        bir = tmp / "02_BIR" / "SZ" / "SZ-099"
+        write_docx(bir / "SZ-099-v03 Kliens beállítása.docx", "Kliens beállítása", [], [("h1", "Telepítés")])
+        write_docx(tmp / "EDTHU_IE_013 Felhasználói kézikönyv.docx", "Felhasználói kézikönyv", [], [("h1", "Bejelentkezés")])
+        write_docx(tmp / "Kliens beállítása.docx", "Kliens beállítása", [], [("h1", "Telepítés")])
+        kapott = {f.name: (Dokumentum(f, CFG, relativ=f.relative_to(tmp).as_posix()).tipus)
+                  for f in [bir / "SZ-099-v03 Kliens beállítása.docx", tmp / "EDTHU_IE_013 Felhasználói kézikönyv.docx",
+                            tmp / "Kliens beállítása.docx"]}
+        chk("elemi", "rögzített típus (config.json rogzitett_tipusok): a BIR mappa és az SZ-/IE-/UT- szám mindig "
+            "szabályzat, a tartalom nem írja felül; szám nélkül a tartalom dönt",
+            kapott == {"SZ-099-v03 Kliens beállítása.docx": "szabalyzat",
+                       "EDTHU_IE_013 Felhasználói kézikönyv.docx": "szabalyzat",
+                       "Kliens beállítása.docx": "beallitasi_utmutato"}, kapott)
+        d = Dokumentum(bir / "SZ-099-v03 Kliens beállítása.docx", CFG, relativ="02_BIR/SZ/SZ-099/SZ-099-v03 Kliens beállítása.docx")
+        chk("elemi", "   ... és az oka olvasható", d.tipus_indok.startswith("rögzített típus"), d.tipus_indok)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

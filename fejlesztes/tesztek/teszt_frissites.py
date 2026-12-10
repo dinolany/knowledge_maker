@@ -198,8 +198,14 @@ def main():
             r = con.execute("SELECT id, eszlelve FROM tudaselem_hiba WHERE eset='hianyzik' AND tudaselem_kulcs=?",
                             (KERET_KULCS,)).fetchone()
             return tuple(r) if r else None
+        check("9. nincs forrásdokumentum -> nincs tudáselem, és nem is hiba (a dokumentáltsági mátrixban látszik)",
+              hiba_row() is None and tudas.hibak_of(con, KERET_KULCS) == []
+              and con.execute("SELECT count(*) FROM tudaselem WHERE kulcs=?", (KERET_KULCS,)).fetchone()[0] == 0,
+              tudas.hibak_of(con, KERET_KULCS))
+        write_docx(src / KERET, "Keretszerződések felülvizsgálata", [("Utolsó módosítás", "2026.01.10.")], [])
+        run(con, src)
         h1 = hiba_row()
-        check("9. hiányzó felelős -> nincs tudáselem, a hibalistán 'hianyzik'",
+        check("   ... van folyamatleírás, de nincs benne a felelős -> a hibalistán 'hianyzik'",
               h1 is not None and con.execute("SELECT count(*) FROM tudaselem WHERE kulcs=?", (KERET_KULCS,)).fetchone()[0]
               == 0, h1)
         hk = tudas.hibak_of(con, KERET_KULCS)
@@ -214,9 +220,13 @@ def main():
         r = felelos(con, "Keretszerződések felülvizsgálata")
         check("   ... és a tudáselem létrejön, hiba nélkül",
               "Szabó Eszter" in r[0] and r[1] == 0.7 and tudas.hibak_of(con, KERET_KULCS) == [], r)
+        write_docx(src / KERET, "Keretszerződések felülvizsgálata", [("Utolsó módosítás", "2026.03.01.")], [])
+        run(con, src)
+        check("   ... újra hiányzik belőle -> újra a listán", hiba_row() is not None, hiba_row())
         (src / KERET).unlink()
         run(con, src)
-        check("   ... újra hiányzik -> újra a listán", hiba_row() is not None, hiba_row())
+        check("   ... a dokumentum is eltűnik -> lekerül a hibalistáról (nincs miben keresni)",
+              hiba_row() is None, hiba_row())
 
         # egy jelölt -> több jelölt -> nincs
         TORZS = "folyamatfelelos|3.1.5"
@@ -238,8 +248,8 @@ def main():
         (src / T2).unlink()
         run(con, src)
         e = con.execute("SELECT ertek_szoveg FROM tudaselem WHERE kulcs=?", (TORZS,)).fetchone()
-        check("   ... mindkettő távozik -> nincs tudáselem, 'hianyzik'",
-              e is None and [h["eset"] for h in tudas.hibak_of(con, TORZS)] == ["hianyzik"], e)
+        check("   ... mindkettő távozik -> nincs tudáselem; nincs forrásdokumentum, így nem is hiba",
+              e is None and tudas.hibak_of(con, TORZS) == [], e)
 
         cfg2 = copy.deepcopy(CFG)
         cfg2["metadata_labels"]["felelos"] = ["felelős vezető"]  # a „Folyamatgazda:” sort már nem ismeri fel

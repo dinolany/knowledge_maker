@@ -91,8 +91,10 @@ class Folyamatfelelos(Kinyero):
 # ==================================================================================================
 HIBAK = {
     "hianyzik": {
-        "leiras": "A folyamatnak egyik forrás sem adja meg a felelősét.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: egyik forrás sem adja meg ({forrasok}).",
+        "leiras": "A folyamatnak van forrásdokumentuma, de egyikből sem jön ki a felelős.",
+        "szoveg": "A(z) {targy} {tipus_birtokos}: a forrásdokumentum megvan ({dokumentumok}), de nem található "
+                  "benne. Ha a folyamatnak nincs forrásdokumentuma, az nem itt, hanem a dokumentáltsági mátrixban "
+                  "jelenik meg.",
     },
     "elter": {
         "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",

@@ -62,6 +62,24 @@ def elem(con, tipus, folyamat):
     return e
 
 
+def _dok_sor(con, folyamat):
+    r = con.execute("SELECT hianyzo FROM dokumentaltsag WHERE folyamat=?", (folyamat,)).fetchone()
+    return json.loads(r[0]) if r else []
+
+
+def nem_kereshetok(con, folyamat):
+    """{tudáselem-típus: [hiányzó dokumentumtípusok]}: a folyamatnál nem kereshető tudáselemek."""
+    out = {}
+    for h in _dok_sor(con, folyamat):
+        for tk in h["nem_kereshetok"]:
+            out.setdefault(tk, []).append(h["dokumentum_tipus"])
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def gyengebbek(con, folyamat):
+    return {h["dokumentum_tipus"]: sorted(h["gyengebb"]) for h in _dok_sor(con, folyamat) if h["gyengebb"]}
+
+
 def main():
     global DB
     sys.stdout.reconfigure(encoding="utf-8")
@@ -90,9 +108,14 @@ def _tesztek():
 
     for tipus, folyamat, must in CASES:
         e = elem(con, tipus, folyamat)
-        ok = (e is None and hibak_folyamat(con, tipus, folyamat)[:1] == ["hianyzik"]) if must is None \
-            else (e is not None and must in (e["ertek_szoveg"] or ""))
-        chk(tipus, f"{folyamat}: {must or 'nincs tudáselem, hianyzik'}", ok, e and e["ertek_szoveg"])
+        if must is None:  # van forrásdokumentum, de nincs benne -> hianyzik; nincs dokumentum -> nem is kerestük
+            van_dok = nem_kereshetok(con, folyamat).get(tipus) is None
+            ok = e is None and (hibak_folyamat(con, tipus, folyamat)[:1] == ["hianyzik"] if van_dok
+                                else hibak_folyamat(con, tipus, folyamat) == [])
+            must_nev = "nincs tudáselem, " + ("hianyzik" if van_dok else "nincs forrásdokumentum (nem hiba)")
+        else:
+            ok, must_nev = e is not None and must in (e["ertek_szoveg"] or ""), must
+        chk(tipus, f"{folyamat}: {must_nev}", ok, e and e["ertek_szoveg"])
     chk("alapelv", "a folyamatlista a horgony: csak a Process Landscape folyamataira van tudáselem "
         "(Pénztárkezelés: nincs ilyen folyamatmappa -> nem_parositott)",
         con.execute("SELECT count(*) FROM tudaselem WHERE json_extract(targy, '$.folyamat')='Pénztárkezelés'").fetchone()[0] == 0
@@ -111,9 +134,34 @@ def _tesztek():
     chk("tudaselem", "egy jelölt (folyamatleírás) -> tudáselem a forrás szorzójával (70%) + dátum, üres hibalista",
         "Szabó Eszter" in e["ertek_szoveg"] and e["megbizhatosag"] == 0.7 and e["forras_datum"] == "2025.09.10."
         and e["allapot"] == "megbizhato" and e["hibak"] == [], e)
-    chk("tudaselem", "nincs jelölt -> nincs tudáselem, a hibalistán 'hianyzik' (a folyamat kulcsával)",
+    chk("tudaselem", "van forrásdokumentum, de nincs benne -> nincs tudáselem, a hibalistán 'hianyzik' "
+        "(a folyamat kulcsával, a dokumentum nevével)",
+        elem(con, "folyamatfelelos", "Jogosultságkezelés") is None
+        and [h["eset"] for h in tudas.hibak_of(con, "folyamatfelelos|5.1.1.1")] == ["hianyzik"]
+        and "Jogosultság igénylés leírás.docx" in tudas.hibak_of(con, "folyamatfelelos|5.1.1.1")[0]["szoveg"], "")
+    chk("dokumentaltsag", "nincs forrásdokumentum -> nincs tudáselem, NEM hiba; a dokumentáltsági mátrixban "
+        "a hiányzó dokumentum miatt nem kereshető",
         elem(con, "folyamatfelelos", "Keretszerződések felülvizsgálata") is None
-        and [h["eset"] for h in tudas.hibak_of(con, "folyamatfelelos|3.1.6")] == ["hianyzik"], "")
+        and tudas.hibak_of(con, "folyamatfelelos|3.1.6") == []
+        and nem_kereshetok(con, "Keretszerződések felülvizsgálata") ==
+        {"folyamatfelelos": ["folyamatleiras"], "folyamatlepesek": ["bic_word", "folyamatleiras"],
+         "folyamatszereplok": ["bic_word", "folyamatleiras"]}, nem_kereshetok(con, "Keretszerződések felülvizsgálata"))
+    chk("dokumentaltsag", "a jobb forrás dokumentuma hiányzik -> 'csak gyengébb forrásból' (Számlabefogadás: "
+        "nincs BIC export, a lépések és szereplők a folyamatleírásból)",
+        gyengebbek(con, "Számlabefogadás") == {"bic_word": ["folyamatlepesek", "folyamatszereplok"]},
+        gyengebbek(con, "Számlabefogadás"))
+    chk("dokumentaltsag", "egy hiányzó dokumentum csak azt a tudáselemet teszi nem kereshetővé, amelynek nincs más "
+        "forrása (Change Management: nincs folyamatleírás -> csak a felelős)",
+        nem_kereshetok(con, "Change Management") == {"folyamatfelelos": ["folyamatleiras"]},
+        nem_kereshetok(con, "Change Management"))
+    with tempfile.TemporaryDirectory() as tmp:
+        csv_ut = Path(tmp) / "dok.csv"
+        reg0 = tudas.load_registry()
+        tudas.matrix_csv(tudas.dokumentaltsag(con, reg0), reg0, csv_ut)
+        sorok_csv = csv_ut.read_text(encoding="utf-8-sig").splitlines()
+    chk("dokumentaltsag", "a mátrix CSV-ben: folyamatonként egy sor, oszloponként a forrásdokumentumok",
+        sorok_csv[0].split(";")[3:5] == ["Folyamatleírás", "BIC Word export"] and len(sorok_csv) == 10
+        and any(x.startswith("6.2.2.2;Havaria Handling;") and ";NINCS;NINCS;" in x for x in sorok_csv), sorok_csv[:3])
     e = elem(con, "folyamatfelelos", "Számlabefogadás")
     chk("tudaselem", "több, eltérő jelölt ugyanabból a forrásból -> a frissebb (2024 vs 2022) + 'elter'",
         "Fekete Lili" in e["ertek_szoveg"] and "Tóth Gábor" not in e["ertek_szoveg"] and e["forras_datum"] == "2024.06.03.", e)
@@ -146,7 +194,8 @@ def _tesztek():
     # alapelv: a tudásbázisban csak tudáselem (és bizonyítéka) van
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     chk("alapelv", "nincs tudáselemen kívüli tartalom-tábla",
-        tables == {"meta", "folyamat", "forrasdokumentum", "tudaselem_jelolt", "tudaselem", "tudaselem_hiba", "valtozas"},
+        tables == {"meta", "folyamat", "forrasdokumentum", "tudaselem_jelolt", "tudaselem", "tudaselem_hiba", "valtozas",
+                   "dokumentaltsag"},
         tables)
 
     # keretrendszer: kinyerők betöltése és a Dokumentum kereső metódusai
@@ -340,6 +389,8 @@ def _tesztek():
         hsorok = json.loads((tmp / "dataverse/tudaselem_hiba.json").read_text(encoding="utf-8"))
         fej = (tmp / "dataverse/tudaselem.csv").read_text(encoding="utf-8-sig").splitlines()[0].split(",")
         emberi = (tmp / "tudasbazis.html").read_text(encoding="utf-8")
+        dsorok = json.loads((tmp / "dataverse/dokumentaltsag.json").read_text(encoding="utf-8"))
+        dok_csv = (tmp / "dokumentaltsag.csv").exists()
     chk("kimenet", "Dataverse: tudáselemenként egy sor, egyedi kulccsal; a hibalista teljes",
         len(sorok) == n_elem == len({s["kulcs"] for s in sorok}) and len(hsorok) == n_hiba, (len(sorok), len(hsorok)))
     chk("kimenet", "a CSV oszlopai = a JSON mezői (ugyanaz a tábla)", fej == kimenet.TUDASELEM_OSZLOPOK, fej)
@@ -348,10 +399,18 @@ def _tesztek():
         all(x in s["leiras"] for x in ("Folyamatfelelős", "Számlabefogadás", "Fekete Lili", "FL-PU-02",
                                          "megbízható", "Ismert problémák", "Tóth Gábor")), s["leiras"])
     chk("kimenet", "nincs tudáselem -> nincs sora a Copilot-forrásban (csak a hibalistán)",
-        not any(x["kulcs"] == "folyamatfelelos|3.1.6" for x in sorok)
-        and any(h["tudaselem_kulcs"] == "folyamatfelelos|3.1.6" and h["eset"] == "hianyzik" for h in hsorok), "")
-    chk("kimenet", "emberi HTML: a tudáselem nélküli folyamat is megjelenik („Nincs tudáselem”)",
-        "Keretszerződések felülvizsgálata" in emberi and "Nincs tudáselem" in emberi, "")
+        not any(x["kulcs"] == "folyamatfelelos|5.1.1.1" for x in sorok)
+        and any(h["tudaselem_kulcs"] == "folyamatfelelos|5.1.1.1" and h["eset"] == "hianyzik" for h in hsorok), "")
+    chk("kimenet", "emberi HTML: a tudáselem nélküli folyamat is megjelenik („Nincs tudáselem”), a dokumentum "
+        "nélküli is („nincs forrásdokumentum hozzá”)",
+        "Keretszerződések felülvizsgálata" in emberi and "Nincs tudáselem" in emberi
+        and "nincs forrásdokumentum hozzá" in emberi, "")
+    hav = next((x for x in dsorok if x["folyamat"] == "Havaria Handling"), {})
+    chk("kimenet", "dokumentáltság: Dataverse-tábla folyamatonként (a Copilot megmondja, MIÉRT nincs adat), "
+        "Excel-mátrix és HTML-fejezet",
+        len(dsorok) == 9 and dok_csv and "<h2>Dokumentáltság</h2>" in emberi
+        and "egy sincs" in hav.get("leiras", "") and "nincsenek a tudásbázisban" in hav.get("leiras", "")
+        and "folyamatszereplők" in hav.get("nem_kereshetok", ""), hav)
     chk("kimenet", "hibaeset leírása a definícióból",
         all(h["eset_leiras"] for h in hsorok), [h["eset"] for h in hsorok if not h["eset_leiras"]])
     chk("kimenet", "emberi HTML: minden tárgy és a tárgy nélküli hiba is benne",

@@ -73,7 +73,7 @@ HERE = Path(__file__).parent
 SCHEMA_VERSION = "9"
 EXTRACTOR_VERSION = "6"
 EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
-                    "dokumentum_tipusok", "tartalom_szerinti_tipusok", "ocr", "pdf", "formatumok", "vsdx")
+                    "dokumentum_tipusok", "rogzitett_tipusok", "tartalom_szerinti_tipusok", "ocr", "pdf", "formatumok", "vsdx")
 
 SCHEMA = """
 CREATE TABLE meta (kulcs TEXT PRIMARY KEY, ertek TEXT);
@@ -818,7 +818,7 @@ def main():
         print("\nFIGYELEM: a config.json vagy a tudaselemek.json változott — futtass teljes szinkront a mappára.")
     if a.kimenet:
         print(f"\nKimenet: {a.kimenet}")
-        print(f"  tudasbazis.html, dataverse/  ({kimenet_info})")
+        print(f"  tudasbazis.html, dokumentaltsag.csv, dataverse/  ({kimenet_info})")
         print(f"  tudasgraf.html  ({graf_info})")
     hibas = {f: d for f, (m, d) in changes.items() if m == "hiba"}
     if hibas:  # a végén egyben: ezek a fájlok ebből a futásból kimaradtak

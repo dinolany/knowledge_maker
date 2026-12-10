@@ -14,6 +14,7 @@ A tudásbázist lépésenként, típusról típusra építjük. **Alfa: három t
 py extract.py                         # a forras/ mappa (config.json forras_mappa) -> tudáselemek (inkrementális) -> kimenet/
 py extract.py <mappa>                 # ugyanez egy megadott mappával
 py tudas.py                           # tudáselemek lefedettsége + hibalista (konzolon)
+py tudas.py --matrix dokumentaltsag.csv  # dokumentáltsági mátrix: folyamatonként a kinyerők forrásdokumentumai (Excelben nyitható)
 py kimenet.py                         # a kimenet kézi újragenerálása (az extract.py magától megcsinálja)
 py graf.py                            # csak a tudásgráf: kimenet/tudasgraf.html
 py extract.py --tipusok               # a forrásmappa fájljai és a felismert dokumentumtípusuk
@@ -322,7 +323,8 @@ A frissítés szabályai:
   }
   ```
   A sorrend számít: a Process Landscape mappában előbb a one pager (a nevében „one pager”), aztán a BIC-ábra (a formátuma szerint), és ami ezután marad, az folyamatleírás. Ellenőrzés: `py extract.py --tipusok`. Új dokumentumtípusból (pl. `one_pager`) addig nem nyer ki semmit, amíg a `tudaselemek.json` `forrasok` részében nincs hozzá forrás.
-- `tartalom_szerinti_tipusok`: típus a dokumentum **tartalma** alapján, bármilyen formátumban (a dokumentumcím: Word címe vagy első sora, PDF legnagyobb betűs sora, a nyitódia címe, HTML `<title>`). Felülírja a hely szerinti típust. Egy típushoz egy szabály vagy szabályok listája tartozik. Egy szabályon belül **minden** megadott feltételnek teljesülnie kell:
+- `rogzitett_tipusok`: útvonal- vagy fájlnévminták, amelyek típusát **semmi nem írja felül**, a tartalom szerinti felismerés sem. Alapból a `BIR` mappában lévő, illetve az `SZ-`, `IE-`, `UT-` számú dokumentumok (pl. `SZ-011-v06 …`, `EDTHU_SZ_096 …`) mindig szabályzatok, akkor is, ha a címük vagy a címsoraik útmutatóra emlékeztetnek. A minták formája ugyanaz, mint a `dokumentum_tipusok`-é.
+- `tartalom_szerinti_tipusok`: típus a dokumentum **tartalma** alapján, bármilyen formátumban (a dokumentumcím: Word címe vagy első sora, PDF legnagyobb betűs sora, a nyitódia címe, HTML `<title>`). Felülírja a hely szerinti típust (a `rogzitett_tipusok`-at nem). Egy típushoz egy szabály vagy szabályok listája tartozik. Egy szabályon belül **minden** megadott feltételnek teljesülnie kell:
 
   | Feltétel | Mikor teljesül |
   |---|---|
@@ -396,3 +398,22 @@ A CSV és a JSON ugyanaz a tábla: a CSV a Dataverse-importhoz és a dataflow-ho
 3. **A `tudaselem` tábla a Copilot tudásforrása** (Knowledge → Dataverse). A Copilot a `leiras` oszlopban keres. A tábla és az oszlopok leírását érdemes kitölteni, ebből tudja a Copilot, mire jó a tábla.
 4. **Mikor válaszol a forrásból és mikor az LLM,** azt a Copilotban állítod be, triggerrel. A kód ebbe nem szól bele.
 5. **Az emberi forrás** (`tudasbazis.html`, `tudasgraf.html`) a SharePointból közvetlenül megnyitható, illetve megosztható.
+
+## Dokumentáltság és hibalista: mi a különbség
+
+A tudáselemet csak ott keressük, ahol van miben: a kinyerő `FORRASOK` listája megmondja, milyen dokumentumtípusból olvas
+(pl. a szereplők: BIC Word export, folyamatleírás). Folyamatonként és típusonként:
+
+| Helyzet | Eredmény |
+|---|---|
+| a folyamat mappájában egyik forrásdokumentum sincs meg | nincs tudáselem, **nem hiba**: a dokumentáltsági mátrixban „nem kereshető”, a hiányzó dokumentum nevével |
+| van forrásdokumentum, de nincs benne az adat | nincs tudáselem, a hibalistán `hianyzik`, a dokumentum nevével |
+| a jobb forrás dokumentuma hiányzik, a gyengébbé megvan | tudáselem a gyengébb forrásból; a mátrixban „csak gyengébb forrásból” |
+
+A mátrix azt is megmutatja, hogy egy hiányzó dokumentum hány tudáselemet tesz nem kereshetővé. Hol látszik:
+
+- `kimenet/dokumentaltsag.csv`: Excelben nyitható mátrix (sor: folyamat, oszlop: forrásdokumentum, „NINCS”, ha hiányzik)
+- `kimenet/tudasbazis.html`: „Dokumentáltság” fejezet, és a tudáselem helyén: „nincs forrásdokumentum hozzá”
+- `kimenet/dataverse/dokumentaltsag.csv / .json`: folyamatonként egy sor önmagában érthető leírással, így a Copilot
+  meg tudja mondani, miért nincs adat egy folyamatról
+- `py tudas.py` (konzol), adatbázis: `dokumentaltsag` tábla (minden futás újraszámolja)

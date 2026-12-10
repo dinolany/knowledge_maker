@@ -173,12 +173,16 @@ HTML = r"""<!DOCTYPE html>
   <svg id="svg"><g id="vp"><g id="edges"></g><g id="nodes"></g></g></svg>
 </div><div id="panel"></div></div>
 <script>
+// ha bármi elromlik, ne maradjon üres a lap: a hiba kiíródik
+window.onerror = (msg, src, line) => { const p = document.getElementById("panel");
+  if (p) p.innerHTML = `<h2>Hiba a rajzolásban</h2><p>${String(msg)}</p><div class=meta>sor: ${line}</div>`; };
 const DATA = __DATA__;
 const CS = Object.fromEntries(DATA.csoportok.map(c => [c.kod, c]));
 const NS = "http://www.w3.org/2000/svg", svg = document.getElementById("svg"), vp = document.getElementById("vp");
 const byId = Object.fromEntries(DATA.nodes.map(n => [n.id, n]));
 const W = () => svg.clientWidth, H = () => svg.clientHeight;
 const nb = {}; DATA.nodes.forEach(n => nb[n.id] = new Set([n.id]));
+DATA.edges = DATA.edges.filter(e => byId[e.s] && byId[e.t]);  // hiányzó végpontú él nem állíthatja le a rajzot
 DATA.edges.forEach(e => { nb[e.s].add(e.t); nb[e.t].add(e.s); });
 // kezdő elrendezés: a horgony-dokumentumok (amelyek a tárgyakat létrehozzák) körben, a többi a szomszédja mellett
 (function initLayout() {
@@ -190,9 +194,13 @@ DATA.edges.forEach(e => { nb[e.s].add(e.t); nb[e.t].add(e.s); });
     const next = [];
     frontier.forEach(p => { const kids = [...nb[p.id]].map(id => byId[id]).filter(k => !placed.has(k.id));
       kids.forEach((k, i) => { const a = 2 * Math.PI * i / Math.max(kids.length, 1) + guard; put(k, p.x + 70 * Math.cos(a), p.y + 70 * Math.sin(a)); next.push(k); }); });
-    if (!next.length) { const rest = DATA.nodes.find(n => !placed.has(n.id)); if (!rest) break; put(rest, W()/2 + R * 1.4, H()/2); next.push(rest); }
+    if (!next.length) break;
     frontier = next;
   }
+  // ami nem kapcsolódik a horgonyokhoz (pl. jelölt nélküli szabályzatok): rácsban a kör mellett; így MINDEN
+  // csomópontnak van kezdő helye (különben a hiányzó hely NaN-ként az egész rajzot elrontja)
+  const rest = DATA.nodes.filter(n => !placed.has(n.id)), cols = Math.max(1, Math.ceil(Math.sqrt(rest.length)));
+  rest.forEach((n, i) => put(n, W()/2 + R * 1.3 + 50 * (i % cols), H()/2 - R + 50 * Math.floor(i / cols)));
 })();
 
 // ---- rajz ----
@@ -240,7 +248,10 @@ function fit() {
   const k = Math.min(W() / (x1 - x0), (H() - top) / (y1 - y0), 2);
   view = {k, x: (W() - (x1 - x0) * k) / 2 - x0 * k, y: top + (H() - top - (y1 - y0) * k) / 2 - y0 * k}; applyView();
 }
-for (let i = 0; i < 600; i++) tick();  // az elrendezés előre kiszámolva
+// az elrendezés előre kiszámolva; nagy gráfnál kevesebb lépés (a lépés a csomópontok számával négyzetesen nő),
+// a többit az animáció végzi
+const ELORE = Math.max(60, Math.min(600, Math.floor(2e7 / Math.max(1, DATA.nodes.length) ** 2)));
+for (let i = 0; i < ELORE; i++) tick();
 render(); fit();
 (function loop() { if (alpha > 0.021 || drag) { tick(); render(); } requestAnimationFrame(loop); })();
 

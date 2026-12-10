@@ -17,6 +17,10 @@
     "kozremukodo": ["közreműködő", "közreműködők"],
     "modositva": ["utolsó módosítás", "módosítva", "módosítás dátuma", "utolsó felülvizsgálat"]
   },
+  "rogzitett_tipusok": {
+    "szabalyzat": ["*BIR/*", "SZ-[0-9]*", "IE-[0-9]*", "UT-[0-9]*",
+                   "*[-_ ]SZ[-_][0-9]*", "*[-_ ]IE[-_][0-9]*", "*[-_ ]UT[-_][0-9]*"]
+  },
   "dokumentum_tipusok": {
     "one_pager": ["*Process Landscape/*one*pager*"],
     "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm"],

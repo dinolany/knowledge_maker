@@ -11,10 +11,13 @@ Minden frissítés (extract.py) után lefut, ugyanabban a tranzakcióban:
                                csak 'hianyzik' a hibalistán)
             tudaselem_hiba     a tudáselemek hibalistája (a pillanatnyi állapot: ami megszűnt, törlődik;
                                ami megmaradt, megtartja az azonosítóját és az 'eszlelve' dátumát)
+            dokumentaltsag     folyamatonként: a kinyerők forrásdokumentumai közül melyik van meg, és melyik
+                               hiánya miatt hány tudáselem nem kereshető (ezek nem kerülnek a hibalistára)
 
 Áttekintés (a szabályzatok és folyamatleírások minőségéről):
   py tudas.py                       lefedettség típusonként + hibalista
   py tudas.py --json                ugyanez gépi formában (Power Automate)
+  py tudas.py --matrix dok.csv      a dokumentáltsági mátrix Excelben megnyitható CSV-be
 """
 import argparse
 import json
@@ -160,6 +163,13 @@ def resolve(con, reg=None):
         r["targy"] = json.loads(r["targy"])
     con.execute("DELETE FROM tudaselem")
     con.execute("UPDATE tudaselem_jelolt SET tudaselem_kulcs = NULL")
+    # a forrásdokumentumok folyamatonként (a folyamat mappájában lévők; a név szerint kapcsolódók a jelöltjeikkel)
+    dokumentumok = defaultdict(lambda: defaultdict(set))  # folyamat kulcs -> dokumentumtípus -> {fájl}
+    for fajl, dtipus in con.execute("SELECT fajl, dokumentum_tipus FROM forrasdokumentum"):
+        f = mappa_folyamata(fajl, folyamatlista)
+        if f:
+            dokumentumok[folyamat_kulcs(f)][dtipus].add(fajl)
+    hianyok = defaultdict(lambda: defaultdict(lambda: {"nem_kereshetok": [], "gyengebb": []}))
     hibak = {}
     tudaselemek = {}  # kulcs -> a feloldott tudáselem (az ellenőrzésekhez)
 
@@ -195,6 +205,7 @@ def resolve(con, reg=None):
                 continue
             kulcs = f"{tipus_kod}|{folyamat_kulcs(f)}"
             helyek[kulcs].append(r)
+            dokumentumok[folyamat_kulcs(f)][fdef[r["forras"]]["dokumentum_tipus"]].add(r["fajl"])
             con.execute("UPDATE tudaselem_jelolt SET tudaselem_kulcs=? WHERE id=?", (kulcs, r["id"]))
 
         # 2. folyamatonként: nincs / egy / több jelölt
@@ -205,10 +216,21 @@ def resolve(con, reg=None):
             megnev = targy_megnevezes(t, targy)
             cs = sorted((c for c in helyek[kulcs] if c["ertek"]),
                         key=lambda c: (order.index(c["forras"]), -_date_key(c["datum"])))
-            if not cs:
-                hiba("hianyzik", f"hianyzik|{kulcs}", kulcs, targy, megnev, f["mappa"], [],
-                     forrasok=", ".join(_kis(fdef[x]["megnevezes"]) for x in order))
+            dok = dokumentumok[folyamat_kulcs(f)]
+            megvan = [x for x in order if dok.get(fdef[x]["dokumentum_tipus"])]
+            hiany = hianyok[folyamat_kulcs(f)]
+            if not cs and not megvan:  # nincs miben keresni: dokumentációs hiány, nem a tudáselem hibája
+                for x in order:
+                    hiany[fdef[x]["dokumentum_tipus"]]["nem_kereshetok"].append(tipus_kod)
                 continue
+            if not cs:  # van forrásdokumentum, de nincs benne az adat (vagy a kinyerő nem találja)
+                hiba("hianyzik", f"hianyzik|{kulcs}", kulcs, targy, megnev, f["mappa"], [],
+                     forrasok=", ".join(_kis(fdef[x]["megnevezes"]) for x in order),
+                     dokumentumok=", ".join(sorted({d for x in megvan for d in dok[fdef[x]["dokumentum_tipus"]]})))
+                continue
+            for x in order[:order.index(cs[0]["forras"])]:  # jobb forrás lenne, de a dokumentuma hiányzik
+                if not dok.get(fdef[x]["dokumentum_tipus"]):
+                    hiany[fdef[x]["dokumentum_tipus"]]["gyengebb"].append(tipus_kod)
             best = cs[0]
             allapot = "megbizhato" if best["forras"] == order[0] else "potolt"
             tudaselemek[kulcs] = {
@@ -243,6 +265,47 @@ def resolve(con, reg=None):
 
     _ellenorzesek(reg, kinyerok, tudaselemek, hibak)
     _sync_hibak(con, hibak)
+    _dokumentaltsag(con, reg, folyamatlista, dokumentumok, hianyok)
+
+
+DOKUMENTUMTIPUS_NEV = {"bic_word": "BIC Word export", "folyamatleiras": "Folyamatleírás", "one_pager": "One pager",
+                       "bic_abra": "BIC-ábra", "felhasznaloi_kezikonyv": "Felhasználói kézikönyv",
+                       "beallitasi_utmutato": "Beállítási útmutató", "szabalyzat": "Szabályzat"}
+
+
+def dokumentumtipus_nev(reg, d):
+    for fd in reg["forrasok"].values():
+        if fd["dokumentum_tipus"] == d:
+            return fd["megnevezes"]
+    return DOKUMENTUMTIPUS_NEV.get(d, d)
+
+
+def forras_dokumentumtipusok(reg):
+    """A kinyerők forrásdokumentum-típusai (a mátrix oszlopai): {dokumentumtípus: megnevezés}, a FORRASOK sorrendjében."""
+    out = {}
+    for t in reg["tipusok"].values():
+        for x in t["forrasok"]:
+            fd = reg["forrasok"][x]
+            out.setdefault(fd["dokumentum_tipus"], fd["megnevezes"])
+    return out
+
+
+def _dokumentaltsag(con, reg, folyamatlista, dokumentumok, hianyok):
+    """A dokumentáltsági mátrix: folyamatonként a forrásdokumentumok, és a hiányzók miatt nem kereshető tudáselemek."""
+    con.execute("CREATE TABLE IF NOT EXISTS dokumentaltsag (id INTEGER PRIMARY KEY, folyamat_kulcs TEXT UNIQUE, "
+                "folyamat TEXT, folyamat_azonosito TEXT, terulet TEXT, mappa TEXT, dokumentumok TEXT, hianyzo TEXT)")
+    con.execute("DELETE FROM dokumentaltsag")
+    oszlopok = forras_dokumentumtipusok(reg)
+    for f in folyamatlista:
+        fk = folyamat_kulcs(f)
+        # minden dokumentuma (pl. a felhasználói kézikönyv is); hiány csak a kinyerők forrásdokumentumainál lehet
+        dok = {d: sorted(fs) for d, fs in dokumentumok[fk].items() if fs}
+        hianyzo = [{"dokumentum_tipus": d, "megnevezes": oszlopok[d], **hianyok[fk][d]}
+                   for d in oszlopok if not dok.get(d)]
+        con.execute("INSERT INTO dokumentaltsag (folyamat_kulcs, folyamat, folyamat_azonosito, terulet, mappa, "
+                    "dokumentumok, hianyzo) VALUES (?,?,?,?,?,?,?)",
+                    (fk, f["nev"], f["azonosito"], f["terulet"], f["mappa"], json.dumps(dok, ensure_ascii=False),
+                     json.dumps(hianyzo, ensure_ascii=False)))
 
 
 def _ellenorzesek(reg, kinyerok, tudaselemek, hibak):
@@ -333,7 +396,12 @@ def overview(con, reg=None):
         esetek = dict(con.execute("SELECT eset, count(*) FROM tudaselem_hiba WHERE tipus=? GROUP BY eset", (tipus_kod,)))
         out["tipusok"][tipus_kod] = {"megnevezes": t["megnevezes"], "folyamatok": n_folyamat,
                                      "osszes": sum(by.values()), "megbizhato": by["megbizhato"], "potolt": by["potolt"],
-                                     "hianyzik": n_folyamat - sum(by.values()), "hibak": esetek}
+                                     "hianyzik": esetek.get("hianyzik", 0),
+                                     "nincs_dokumentum": 0, "hibak": esetek}
+    out["dokumentaltsag"] = dokumentaltsag(con, reg)
+    for sor in out["dokumentaltsag"]["folyamatok"]:
+        for tk in {tk for h in sor["hianyzo"] for tk in h["nem_kereshetok"]}:
+            out["tipusok"][tk]["nincs_dokumentum"] += 1
     cols = ["id", "tudaselem_kulcs", "tipus", "eset", "targy", "targy_megnevezes", "dokumentum", "szoveg",
             "jeloltek", "eszlelve"]
     for r in con.execute(f"SELECT {', '.join(cols)} FROM tudaselem_hiba ORDER BY tipus, eset, id"):
@@ -344,14 +412,64 @@ def overview(con, reg=None):
     return out
 
 
+def dokumentaltsag(con, reg=None):
+    """A dokumentáltsági mátrix: {"oszlopok": {dokumentumtípus: megnevezés}, "forras_oszlopok": [...],
+    "folyamatok": [...]}. Oszlopok: előbb a kinyerők forrásdokumentumai (ezek hiánya számít), utána minden más
+    dokumentumtípus, amely valamelyik folyamatnál előfordul (pl. felhasználói kézikönyv: csak tájékoztató)."""
+    reg = reg or load_registry()
+    oszlopok = forras_dokumentumtipusok(reg)
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='dokumentaltsag'").fetchone():
+        return {"oszlopok": oszlopok, "forras_oszlopok": list(oszlopok), "folyamatok": []}
+    cols = ["folyamat_kulcs", "folyamat", "folyamat_azonosito", "terulet", "mappa", "dokumentumok", "hianyzo"]
+    sorok = []
+    for r in con.execute(f"SELECT {', '.join(cols)} FROM dokumentaltsag ORDER BY mappa"):
+        d = dict(zip(cols, r))
+        d["dokumentumok"], d["hianyzo"] = json.loads(d["dokumentumok"]), json.loads(d["hianyzo"])
+        sorok.append(d)
+    forras = list(oszlopok)
+    egyeb = sorted({t for s in sorok for t in s["dokumentumok"]} - set(forras),
+                   key=lambda t: (list(DOKUMENTUMTIPUS_NEV).index(t) if t in DOKUMENTUMTIPUS_NEV else 99, t))
+    oszlopok = {**oszlopok, **{t: dokumentumtipus_nev(reg, t) for t in egyeb}}
+    for s in sorok:
+        s["dokumentumok"] = {t: s["dokumentumok"].get(t, []) for t in oszlopok}
+    return {"oszlopok": oszlopok, "forras_oszlopok": forras, "folyamatok": sorok}
+
+
+def _tipusnevek(reg, kodok):
+    return ", ".join(_kis(reg["tipusok"][k]["megnevezes"]) for k in kodok if k in reg["tipusok"])
+
+
+def matrix_csv(dok, reg, path):
+    """A dokumentáltsági mátrix CSV-be (pontosvessző, UTF-8 BOM: az Excel így ékezethelyesen nyitja meg)."""
+    import csv
+    oszl = dok["oszlopok"]
+    with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh, delimiter=";")
+        w.writerow(["Azonosító", "Folyamat", "Terület", *oszl.values(), "Nem kereshető tudáselemek",
+                    "Csak gyengébb forrásból"])
+        for s in dok["folyamatok"]:
+            nk = [k for h in s["hianyzo"] for k in h["nem_kereshetok"]]
+            gy = [k for h in s["hianyzo"] for k in h["gyengebb"]]
+            w.writerow([s["folyamat_azonosito"] or "", s["folyamat"], s["terulet"] or "",
+                        *(", ".join(p.rsplit("/", 1)[-1] for p in s["dokumentumok"][d])
+                          or ("NINCS" if d in dok["forras_oszlopok"] else "") for d in oszl),
+                        _tipusnevek(reg, dict.fromkeys(nk)), _tipusnevek(reg, dict.fromkeys(gy))])
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="Tudáselemek áttekintése és hibalistája.")
     ap.add_argument("--db", default=str(HERE / "szabalyzat.db"))
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--matrix", metavar="CSV", help="a dokumentáltsági mátrix CSV-be (Excelben megnyitható)")
     a = ap.parse_args()
     con = sqlite3.connect(a.db)
-    ov = overview(con)
+    reg = load_registry()
+    ov = overview(con, reg)
+    if a.matrix:
+        matrix_csv(ov["dokumentaltsag"], reg, a.matrix)
+        print(f"Dokumentáltsági mátrix: {a.matrix} ({len(ov['dokumentaltsag']['folyamatok'])} folyamat)")
+        return
     if a.json:
         print(json.dumps(ov, ensure_ascii=False, indent=2))
         return
@@ -359,10 +477,36 @@ def main():
     print(f"Lefedettség ({n} folyamat a Process Landscape-ben):")
     for t in ov["tipusok"].values():
         print(f"  {t['megnevezes']:<18} {t['osszes']:>3} tudáselem ({t['osszes'] / (n or 1):.0%}) | elsődleges "
-              f"forrásból: {t['megbizhato']} | más forrásból: {t['potolt']} | nincs: {t['hianyzik']}")
+              f"forrásból: {t['megbizhato']} | más forrásból: {t['potolt']} | nincs dokumentum hozzá: "
+              f"{t['nincs_dokumentum']} | a dokumentumban nincs meg: {t['hianyzik']}")
     if not n:
         print("  Nincs folyamatlista: a forrásmappában nincs Process Landscape mappa, vagy abban nincs "
               "„…_Csatolmányok” almappás folyamatmappa (config.json folyamatlista).")
+    dok = ov["dokumentaltsag"]
+    if dok["folyamatok"]:
+        print("\nDokumentáltság (a kinyerők forrásdokumentumai; ahol nincs, ott a tudáselemet nem is keressük):")
+        for d, megn in dok["oszlopok"].items():
+            van = sum(1 for s in dok["folyamatok"] if s["dokumentumok"][d])
+            if d not in dok["forras_oszlopok"]:  # nem forrás: csak tájékoztató
+                print(f"  {megn:<18} {van}/{len(dok['folyamatok'])} folyamatnál van (nem forrása kinyerőnek)")
+                continue
+            nk = sum(len(h["nem_kereshetok"]) for s in dok["folyamatok"] for h in s["hianyzo"]
+                     if h["dokumentum_tipus"] == d)
+            gy = sum(len(h["gyengebb"]) for s in dok["folyamatok"] for h in s["hianyzo"] if h["dokumentum_tipus"] == d)
+            print(f"  {megn:<18} {van}/{len(dok['folyamatok'])} folyamatnál van · a hiánya miatt {nk} tudáselem "
+                  f"nem kereshető" + (f", {gy} csak gyengébb forrásból" if gy else ""))
+        hianyos = [s for s in dok["folyamatok"] if s["hianyzo"]]
+        if hianyos:
+            print(f"  Hiányos folyamatok: {len(hianyos)} (részletesen: py tudas.py --matrix dokumentaltsag.csv)")
+            for s in hianyos:
+                ures = all(not v for v in s["dokumentumok"].values())
+                nk = list(dict.fromkeys(k for h in s["hianyzo"] for k in h["nem_kereshetok"]))
+                print(f"    {s['folyamat_azonosito'] or ''} {s['folyamat']}: "
+                      + ("egyik forrásdokumentum sincs meg" if ures else
+                         "nincs " + ", ".join(_kis(h["megnevezes"]) for h in s["hianyzo"]))
+                      + (f" -> {len(nk)} tudáselem nem kereshető ({_tipusnevek(reg, nk)})" if nk else "")
+                      + (f" · gyengébb forrásból: {_tipusnevek(reg, dict.fromkeys(k for h in s['hianyzo'] for k in h['gyengebb']))}"
+                         if any(h["gyengebb"] for h in s["hianyzo"]) else ""))
     print(f"\nHibalista: {len(ov['hibak'])}")
     for h in ov["hibak"]:
         print(f"  #{h['id']} [{h['eset']}] {h['szoveg']}")

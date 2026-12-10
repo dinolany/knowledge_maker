@@ -6,6 +6,9 @@
     dataverse/
       tudaselem.csv / .json        COPILOTNAK: Dataverse tábla, tudáselemenként egy sor (kulcs = alternatív kulcs)
       tudaselem_hiba.csv / .json   a hibalista, ugyanígy (Power Automate ebből dolgozik)
+      dokumentaltsag.csv / .json   folyamatonként: mely forrásdokumentumok vannak meg, és ami hiányzik, miatta mely
+                                   tudáselemek nem kereshetők (a Copilot így meg tudja mondani, MIÉRT nincs adat)
+    dokumentaltsag.csv       EMBERNEK: ugyanez mátrixként, Excelben nyitható (sor: folyamat, oszlop: dokumentum)
 
   py kimenet.py [--db szabalyzat.db] [--ki kimenet]
   (a py extract.py minden frissítés után magától elkészíti)
@@ -27,7 +30,8 @@ import tudas
 
 HERE = Path(__file__).parent
 
-ALLAPOT_NEV = {"megbizhato": "megbízható", "potolt": "nem az elsődleges forrásból", "hianyzik": "nincs"}
+ALLAPOT_NEV = {"megbizhato": "megbízható", "potolt": "nem az elsődleges forrásból", "hianyzik": "nincs",
+               "nincs_dokumentum": "nincs forrásdokumentum"}
 
 TUDASELEM_OSZLOPOK = ["kulcs", "tipus", "tipus_megnevezes", "targy_megnevezes", "targy", "ertek", "allapot",
                       "megbizhatosag", "forras_fajl", "forras_hely", "forras_datum", "hibak_szama", "hibak", "leiras"]
@@ -66,6 +70,36 @@ def leiras(sor, hibak):
     return "\n".join(t)
 
 
+DOKUMENTALTSAG_OSZLOPOK = ["kulcs", "folyamat", "folyamat_azonosito", "terulet", "megvan", "hianyzik",
+                           "nem_kereshetok", "gyengebb_forrasbol", "leiras"]
+
+
+def dokumentaltsag_sorok(dok, reg):
+    """A dokumentáltsági mátrix Dataverse-sorai: folyamatonként egy, önmagában érthető leírással."""
+    def nevek(kodok):
+        return tudas._tipusnevek(reg, list(dict.fromkeys(kodok)))
+    out = []
+    for s in dok["folyamatok"]:
+        nev = f"„{s['folyamat']}” folyamat" + (f" ({s['folyamat_azonosito']})" if s["folyamat_azonosito"] else "")
+        megvan = [f"{dok['oszlopok'][d]}: {', '.join(p.rsplit('/', 1)[-1] for p in fs)}"
+                  for d, fs in s["dokumentumok"].items() if fs]
+        hiany = [h["megnevezes"] for h in s["hianyzo"]]
+        nk = [k for h in s["hianyzo"] for k in h["nem_kereshetok"]]
+        gy = [k for h in s["hianyzo"] for k in h["gyengebb"]]
+        t = [f"A(z) {nev} dokumentáltsága."]
+        t.append("Meglévő forrásdokumentumok: " + ("; ".join(megvan) if megvan else "egy sincs") + ".")
+        if hiany:
+            t.append("Hiányzó forrásdokumentumok: " + ", ".join(tudas._kis(h) for h in hiany) + ".")
+        if nk:
+            t.append(f"Emiatt ezek a tudáselemek nincsenek a tudásbázisban (nem volt miben keresni): {nevek(nk)}.")
+        if gy:
+            t.append(f"Csak gyengébb forrásból kinyerve (az elsődleges forrás dokumentuma hiányzik): {nevek(gy)}.")
+        out.append({"kulcs": s["folyamat_kulcs"], "folyamat": s["folyamat"], "folyamat_azonosito": s["folyamat_azonosito"],
+                    "terulet": s["terulet"], "megvan": "; ".join(megvan), "hianyzik": ", ".join(hiany),
+                    "nem_kereshetok": nevek(nk), "gyengebb_forrasbol": nevek(gy), "leiras": " ".join(t)})
+    return out
+
+
 def tudaselem_sorok(con, reg, hibak=None):
     con.row_factory = sqlite3.Row
     hibak = hiba_sorok(con, reg) if hibak is None else hibak
@@ -99,7 +133,7 @@ def _e(s):
     return html.escape(str(s or ""))
 
 
-def emberi_html(elemek, hibak, reg):
+def emberi_html(elemek, hibak, reg, dok=None):
     """A tudásbázis olvasható formában: tárgyanként a tudáselemek, alatta a hibáik; a végén a tárgy nélküli hibák."""
     # a folyamat, amelyhez egy típusból nincs tudáselem (csak 'hianyzik' hiba): üres helyként jelenik meg
     kulcsok = {s["kulcs"] for s in elemek}
@@ -111,6 +145,21 @@ def emberi_html(elemek, hibak, reg):
                 "targy_megnevezes": h["targy_megnevezes"], "allapot": "hianyzik", "ertek": None,
                 "megbizhatosag": None, "forras_fajl": None, "hibak_szama": 0})
             x["hibak_szama"] += 1
+    # a folyamat, amelyhez egy típusnak nincs forrásdokumentuma (dokumentáltsági mátrix): nem kerestük
+    for sor in (dok or {}).get("folyamatok", []):
+        targy = {k: v for k, v in {"folyamat": sor["folyamat"], "folyamat_azonosito": sor["folyamat_azonosito"],
+                                   "terulet": sor["terulet"]}.items() if v}
+        hianyzo_dok = defaultdict(list)
+        for h in sor["hianyzo"]:
+            for tk in h["nem_kereshetok"]:
+                hianyzo_dok[tk].append(tudas._kis(h["megnevezes"]))
+        for tk, dokok in hianyzo_dok.items():
+            if tk in reg["tipusok"] and f"{tk}|{sor['folyamat_kulcs']}" not in kulcsok:
+                hianyzok[f"{tk}|{sor['folyamat_kulcs']}"] = {
+                    "kulcs": f"{tk}|{sor['folyamat_kulcs']}", "tipus_megnevezes": reg["tipusok"][tk]["megnevezes"],
+                    "targy_megnevezes": tudas.targy_megnevezes(reg["tipusok"][tk], targy),
+                    "allapot": "nincs_dokumentum", "ertek": None, "megbizhatosag": None, "forras_fajl": None,
+                    "hibak_szama": 0, "nincs_dok": ", ".join(dokok)}
     elemek = list(elemek) + list(hianyzok.values())
     targyak = defaultdict(list)
     for s in sorted(elemek, key=lambda s: s["targy_megnevezes"] or ""):
@@ -131,22 +180,40 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
 .te {{ border:1px solid #e2e8f0; border-radius:6px; padding:10px 12px; margin:8px 0; page-break-inside:avoid; }}
 .ertek {{ white-space:pre-line; margin:6px 0; }} .nincs {{ color:#94a3b8; font-style:italic; }}
 .all {{ font-size:12px; padding:1px 8px; border-radius:10px; background:#e2e8f0; }} .megbizhato {{ background:#dcfce7; }}
-.potolt {{ background:#fef9c3; }} .hianyzik {{ background:#fee2e2; }}
+.potolt {{ background:#fef9c3; }} .hianyzik {{ background:#fee2e2; }} .nincs_dokumentum {{ background:#e2e8f0; }}
 .hiba {{ border-left:3px solid #dc2626; background:#fef2f2; padding:5px 8px; margin:4px 0; font-size:14px; }}
 .hiba b {{ color:#dc2626; }} a {{ color:#2563eb; text-decoration:none; }} ul.toc {{ columns:2; }}
 </style></head><body>
 <h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek) - len(hianyzok)} tudáselem, {len(targyak)} folyamat,
 {len(hibak)} hiba ({hibas_targy} tárgyon). A tartalom a dokumentumokból automatikusan kinyert adat, forrással együtt.</div>
-<h2>Áttekintés</h2><table><tr><th>Tudáselem</th><th>van</th><th>elsődleges forrásból</th><th>más forrásból</th><th>nincs</th></tr>"""]
+<h2>Áttekintés</h2><table><tr><th>Tudáselem</th><th>van</th><th>elsődleges forrásból</th><th>más forrásból</th><th>a dokumentumban nincs meg</th><th>nincs forrásdokumentum</th></tr>"""]
     for t in reg["tipusok"].values():
         a = allapotok.get(t["megnevezes"], {})
-        o.append(f"<tr><td>{_e(t['megnevezes'])}</td><td>{sum(a.values()) - a.get('hianyzik', 0)}</td><td>{a.get('megbizhato', 0)}</td>"
-                 f"<td>{a.get('potolt', 0)}</td><td>{a.get('hianyzik', 0)}</td></tr>")
+        o.append(f"<tr><td>{_e(t['megnevezes'])}</td><td>{a.get('megbizhato', 0) + a.get('potolt', 0)}</td><td>{a.get('megbizhato', 0)}</td>"
+                 f"<td>{a.get('potolt', 0)}</td><td>{a.get('hianyzik', 0)}</td><td>{a.get('nincs_dokumentum', 0)}</td></tr>")
     o.append("</table>")
     if esetek:
         o.append("<table><tr><th>Hiba</th><th>Tudáselem</th><th>Mit jelent</th><th>db</th></tr>")
         for (tn, eset, lei), n in sorted(esetek.items(), key=lambda x: -x[1]):
             o.append(f"<tr><td>{_e(eset)}</td><td>{_e(tn)}</td><td>{_e(lei)}</td><td>{n}</td></tr>")
+        o.append("</table>")
+    if dok and dok["folyamatok"]:
+        oszl = dok["oszlopok"]
+        hianyos = [s for s in dok["folyamatok"] if s["hianyzo"]]
+        o.append(f'<h2>Dokumentáltság</h2><div class="meta">A folyamatok dokumentumai (a mappájuk szerint). Ahol a '
+                 f'forrásdokumentum hiányzik (NINCS), ott a tudáselemet nem is keressük: ezek nem hibák, hanem dokumentációs hiányok. '
+                 f'{len(hianyos)} folyamat hiányos a {len(dok["folyamatok"])}-ból. (Excelben: dokumentaltsag.csv)</div>')
+        o.append("<table><tr><th>Folyamat</th>" + "".join(f"<th>{_e(m)}</th>" for m in oszl.values())
+                 + "<th>emiatt nem kereshető</th><th>csak gyengébb forrásból</th></tr>")
+        for s in dok["folyamatok"]:
+            nk = tudas._tipusnevek(reg, list(dict.fromkeys(k for h in s["hianyzo"] for k in h["nem_kereshetok"])))
+            gy = tudas._tipusnevek(reg, list(dict.fromkeys(k for h in s["hianyzo"] for k in h["gyengebb"])))
+            cellak = "".join(f'<td>{_e(", ".join(p.rsplit("/", 1)[-1] for p in s["dokumentumok"][d]))}</td>'
+                             if s["dokumentumok"][d] else ('<td class="hianyzik">NINCS</td>'
+                                                           if d in dok["forras_oszlopok"] else '<td>—</td>')
+                             for d in oszl)
+            o.append(f"<tr><td>{_e(s['folyamat_azonosito'])} {_e(s['folyamat'])}</td>{cellak}"
+                     f"<td>{_e(nk)}</td><td>{_e(gy)}</td></tr>")
         o.append("</table>")
     ids = {t: f"t{i}" for i, t in enumerate(targyak)}
     o.append('<h2>Tartalom</h2><ul class="toc">' + "".join(
@@ -159,8 +226,13 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
             mb = f" · {round(s['megbizhatosag'] * 100)}%" if s["megbizhatosag"] is not None else ""
             o.append(f'<div class="te"><b>{_e(s["tipus_megnevezes"])}</b> '
                      f'<span class="all {s["allapot"]}">{_e(ALLAPOT_NEV.get(s["allapot"], s["allapot"]))}{mb}</span>')
-            o.append(f'<div class="ertek">{_e(s["ertek"])}</div>' if s["ertek"]
-                     else '<div class="ertek nincs">Nincs tudáselem: a feldolgozott dokumentumok egyike sem adja meg.</div>')
+            if s["ertek"]:
+                o.append(f'<div class="ertek">{_e(s["ertek"])}</div>')
+            elif s.get("nincs_dok"):
+                o.append(f'<div class="ertek nincs">Nincs tudáselem: nincs forrásdokumentum hozzá ({_e(s["nincs_dok"])}), '
+                         'ezért nem is kerestük.</div>')
+            else:
+                o.append('<div class="ertek nincs">Nincs tudáselem: a forrásdokumentum megvan, de nem adja meg.</div>')
             if s["forras_fajl"]:
                 o.append(f'<div class="meta">Forrás: {_e(s["forras_fajl"])} · {_e(s["forras_hely"])} · {_e(s["forras_datum"])}</div>')
             o.extend(f'<div class="hiba"><b>{_e(h["eset"])}</b> · {_e(h["szoveg"])}</div>'
@@ -184,12 +256,16 @@ def write_kimenet(db_path, ki, reg=None):
     try:
         hibak = hiba_sorok(con, reg)
         elemek = tudaselem_sorok(con, reg, hibak)
+        dok = tudas.dokumentaltsag(con, reg)
     finally:
         con.close()
     _irj(ki / "dataverse", "tudaselem", TUDASELEM_OSZLOPOK, elemek)
     _irj(ki / "dataverse", "tudaselem_hiba", HIBA_OSZLOPOK, hibak)
-    (ki / "tudasbazis.html").write_text(emberi_html(elemek, hibak, reg), encoding="utf-8")
-    return f"{len(elemek)} tudáselem, {len(hibak)} hiba"
+    _irj(ki / "dataverse", "dokumentaltsag", DOKUMENTALTSAG_OSZLOPOK, dokumentaltsag_sorok(dok, reg))
+    tudas.matrix_csv(dok, reg, ki / "dokumentaltsag.csv")
+    (ki / "tudasbazis.html").write_text(emberi_html(elemek, hibak, reg, dok), encoding="utf-8")
+    hianyos = sum(1 for s in dok["folyamatok"] if s["hianyzo"])
+    return f"{len(elemek)} tudáselem, {len(hibak)} hiba, {hianyos} hiányosan dokumentált folyamat"
 
 
 def main():
