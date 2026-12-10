@@ -4,7 +4,7 @@ Python 3.10+. A DOCX és a PPTX olvasása csak a standard könyvtárat használj
 
 ## Alapelv
 
-**Az adatbázisba csak definiált tudáselem kerül.** A tudáselem-típusokat a [tudaselemek.json](tudaselemek.json) írja le. Amiről nincs tudáselem-típus, az nem kerül be.
+**Az adatbázisba csak definiált tudáselem kerül.** A bekapcsolt tudáselem-típusokat a [tudaselemek.json](tudaselemek.json) sorolja fel, és mindegyiket a saját kinyerője írja le teljesen ([kinyerok/](kinyerok/)). Amiről nincs tudáselem-típus, az nem kerül be.
 
 **A kód nem válaszol kérdésekre, és nem dönt az LLM-ről.** A kinyert tudásbázist két formában adja ki (lásd [Kimenet](#kimenet)): embernek olvasható dokumentumként és Copilot-forrásként (Dataverse tábla). Hogy a Copilot mikor válaszol a forrásból és mikor kapcsol be az LLM, azt a Copilot Studióban, triggerrel állítjuk be.
 
@@ -61,7 +61,7 @@ folyamatfelelos | SZ-PU-001 | szamlabefogadas
 | Fogalom | Tábla | Mit jelent |
 |---|---|---|
 | **Jelölt** | `tudaselem_jelolt` | Egy forrásdokumentum egy állítása egy kulcsról, például „a folyamatleírás szerint Fekete Lili”. Ez a bizonyíték. |
-| **Tudáselem** | `tudaselem` | Kulcsonként egy sor: a jelöltekből a [tudaselemek.json](tudaselemek.json) szabályai szerint választott érték, a forrással, dátummal, megbízhatósággal és állapottal. |
+| **Tudáselem** | `tudaselem` | Kulcsonként egy sor: a jelöltekből a típus kinyerőjében ([kinyerok/](kinyerok/)) leírt szabályok szerint választott érték, a forrással, dátummal, megbízhatósággal és állapottal. |
 
 A folyamatfelelős típus szabályai:
 
@@ -87,27 +87,29 @@ A folyamatszereplők típus szabályai:
 
 | | |
 |---|---|
-| Mi ez | a folyamat összes szereplője (résztvevője), mindegyik a szerepével |
-| Forma | `[{szerep, szerepkor, nev}]`; szerep: `felelős` · `jóváhagyó` · `közreműködő` (vagy a forrás saját szava) |
-| 1. forrás | szabályzat, felelősségi mátrix (Felelős / Jóváhagyó / Közreműködő oszlop), **100%**, ez hozza létre a tárgyat |
-| 2. forrás | a folyamatleírás „Szereplők” fejezete (táblázat: Szereplő / Szerep), **70%** |
-| Hibák | `hianyzik` · `potolt` · `elter` (más szereplő vagy más szerep) |
+| Mi ez | a folyamat összes szereplője: **szerepkörök** (a személy neve csak kiegészítő információ), mindegyik a szerepével |
+| Forma | `[{szerep, szerepkor, nev}]`; szerep: `felelős` · `jóváhagyó` · `közreműködő` · `tájékoztatandó` · `résztvevő` |
+| 1. forrás | **BIC Word export**, „Description of used resources” tábla, **100%**: minden sor egy szerepkör, `résztvevő` szereppel. A folyamat neve a dokumentum címe a Process Landscape sorszáma nélkül. |
+| 2. forrás | szabályzat, felelősségi mátrix (Felelős / Jóváhagyó / Közreműködő oszlop), **100%**, ez hozza létre a tárgyat |
+| 3. forrás | a folyamatleírás „Szereplők” fejezete (táblázat: Szereplő / Szerep), **70%** |
+| Összehasonlítás | a szerepkörök halmaza számít (a név nem); a szerep csak akkor, ha mindkét forrás konkrét szerepet ad (a `résztvevő` nem eltérés) |
+| Hibák | `hianyzik` · `potolt` (nincs BIC export) · `elter` (más szerepkör, vagy ugyanannak más a konkrét szerepe) |
 
 **Teljes példa a mintában:** a *Szerződéskötés* folyamat (`FL-PU-03`). Felelős, lépések és szereplők is definiálva vannak, a folyamatleírás egyezik a szabályzattal, ezért mindhárom tudáselem megbízható és hibamentes. Ellenpélda: a *Számlabefogadás* (`FL-PU-02`). Itt a folyamatleírás más felelőst és más szereplőket ír, mint a szabályzat, és ez `elter` hibaként jelenik meg.
 
 ### Függőségek a tudáselemek között: `ellenorzesek`
 
-A típus definíciójában mondod meg, hogy a tudáselemet vagy a jelöltjeit **melyik másik tudáselemmel** kell összevetni, és **pontosan mi kerüljön a hibalistára**. A kulcs a hibaeset neve, ez lesz az `eset` a hibalistán:
+A kinyerő `ELLENORZESEK` részében mondod meg, hogy a tudáselemet vagy a jelöltjeit **melyik másik tudáselemmel** kell összevetni, és **pontosan mi kerüljön a hibalistára**. A kulcs a hibaeset neve, ez lesz az `eset` a hibalistán:
 
-```json
-"ellenorzesek": {
-  "lepes_szereplo_nem_szereplo": {
-    "leiras":     "A lépésekben említett szereplő nem szerepel a folyamat szereplői között.",
-    "vizsgalt":   "jeloltek",              // "tudaselem" = a választott érték · "jeloltek" = minden jelölt külön
-    "osszevetve": "folyamatszereplok",     // a másik tudáselem típusa, ugyanarra a tárgyra
-    "szabaly":    "szereplok_a_lepesekben",// a kinyerő metódusa: HOGYAN találjuk meg a hibát
-    "szoveg":     "A(z) „{folyamat}” folyamat lépéseiben ({fajl}, {lepesek}. lépés) szerepel: „{szereplo}”, de nincs a folyamat szereplői között ({szereplok})."
-  }
+```python
+ELLENORZESEK = {
+    "lepes_szereplo_nem_szereplo": {
+        "leiras":     "A lépésekben említett szereplő nem szerepel a folyamat szereplői között.",
+        "vizsgalt":   "jeloltek",               # "tudaselem" = a választott érték · "jeloltek" = minden jelölt külön
+        "osszevetve": "folyamatszereplok",      # a másik tudáselem típusa, ugyanarra a tárgyra
+        "szabaly":    "szereplok_a_lepesekben", # a kinyerő metódusa: HOGYAN találjuk meg a hibát
+        "szoveg":     "A(z) „{folyamat}” folyamat lépéseiben ({fajl}, {lepesek}. lépés) szerepel: „{szereplo}”, ...",
+    },
 }
 ```
 
@@ -121,9 +123,9 @@ A mostani ellenőrzések:
 | Típus | Eset | Mit mivel | Hiba |
 |---|---|---|---|
 | folyamatlépések | `lepes_szereplo_nem_szereplo` | minden lépésleírás (jelölt) ↔ a folyamat szereplői | a lépésben említett szereplő nincs a szereplők között. Szereplőnek az számít, aki bármely folyamat szereplője; a ragozott alakot felismeri, az összetett szót nem („jogi osztálynak” = Jogi osztály, de „jogi osztályvezető” ≠ Jogi osztály). |
-| folyamatfelelős | `felelos_nem_szereplo` | a felelős (tudáselem) ↔ a folyamat szereplői | a szereplők között nincs felelős szerepű szereplő, vagy más a felelős |
+| folyamatfelelős | `felelos_nem_szereplo` | a felelős (tudáselem) ↔ a folyamat szereplői | szerepkör alapján: a felelős szerepköre nincs a szereplők között, vagy a szereplőknél megadott felelős más szerepkör |
 
-A forrás megbízhatósága típusonként más lehet: a közös `forrasok` leírást a típus `forras_beallitas` része írja felül (`megbizhatosag`, `csak_targy`).
+A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FORRASOK` listájában forrásonként áll (`szorzo`, `targyat_letrehoz`, `csak_targy`).
 
 ## Kinyerés: közös keret + típusonkénti kinyerők
 
@@ -131,17 +133,23 @@ A forrás megbízhatósága típusonként más lehet: a közös `forrasok` leír
 |---|---|
 | [eszkoztar/](eszkoztar/) | A dokumentumok beolvasása (DOCX, PDF, PPTX, kép) és az elemi keresőeszközök, lásd lent. |
 | [extract.py](extract.py) | A keret: `Jelolt`, a `Kinyero` alaposztály, a kinyerők betöltése és futtatása, adatbázis, frissítés, `--szerkezet`, `--proba`. |
-| [kinyerok/folyamatfelelos.py](kinyerok/folyamatfelelos.py) | A folyamatfelelős személyre szabott kinyerése (táblázat + fejléc). |
-| [kinyerok/folyamatlepesek.py](kinyerok/folyamatlepesek.py) | A folyamatlépések kinyerése (fejezet cím szerint). |
-| [kinyerok/folyamatszereplok.py](kinyerok/folyamatszereplok.py) | A folyamatszereplők kinyerése (mátrix több oszlopa + „Szereplők” fejezet táblázata). |
+| [kinyerok/folyamatfelelos.py](kinyerok/folyamatfelelos.py) | Folyamatfelelős (mátrix + fejléc). |
+| [kinyerok/folyamatlepesek.py](kinyerok/folyamatlepesek.py) | Folyamatlépések (fejezet cím szerint). |
+| [kinyerok/folyamatszereplok.py](kinyerok/folyamatszereplok.py) | Folyamatszereplők (BIC export erőforrás-tábla + mátrix + „Szereplők” fejezet). |
+| [kinyerok/_targyak.py](kinyerok/_targyak.py) · [kinyerok/_szemelyek.py](kinyerok/_szemelyek.py) | Közös részek: a tárgyak leírása; szerepkör és személy egy cellából. |
 | [kinyerok/_sablon.py](kinyerok/_sablon.py) | Kiindulópont új típushoz. |
 
-Egy kinyerő (`class ...(Kinyero)`, `tipus = "<típuskód>"`) részei:
-- **Forrásonként egy metódus** a [tudaselemek.json](tudaselemek.json) forrásneveivel, például `szabalyzat_matrix(doc)` és `folyamatleiras(doc)`. Mindegyik `Jelolt(targy={...}, ertek_szoveg, hely)` listát ad vissza, ahol a `targy` a definíció tárgymezőivel kitöltött dict. Ha a tárgy nem felel meg a definíciónak (elgépelt mező, hiányzó kulcsmező), a szinkron érthető hibával leáll, és semmi sem kerül a DB-be. Azt, hogy *melyik* forrás *milyen sorrendben* és *milyen megbízhatósággal* számít, a JSON mondja meg; azt, hogy *hogyan* olvassuk ki, a metódus.
-- **Opcionálisan:**
-  - `ertelmez(szoveg)`: a szövegből strukturált érték lesz (a folyamatfelelősnél személyek);
-  - `azonos(a, b)`: mikor számít két érték azonosnak (az eltérés észleléséhez);
-  - `ellenoriz(doc, forras, jeloltek)`: figyelmeztetések a riportba.
+**Egy kinyerő fájl a típus teljes leírása**, mindegyikben ugyanabban a sorrendben, felülről lefelé:
+
+| | Rész | Mi van benne |
+|---|---|---|
+| 1. | `DEFINICIO` | megnevezés, tárgy (mire vonatkozik), forma |
+| 2. | `FORRASOK` | a források **prioritási sorrendben**, mindegyik **szorzóval**; az érték az első forrásé, amelyik megadja. `targyat_letrehoz`: ennek a forrásnak minden sora egy tudáselem. `csak_targy`: értéket nem ad. |
+| 3. | forrásmetódusok | forrásonként egy, a `FORRASOK` neveivel és sorrendjében: **hogyan** olvassuk ki. Mindegyik `Jelolt(targy={...}, ertek_szoveg, hely)` listát ad vissza. Itt van az `ertelmez(szoveg)` (szöveg → strukturált érték) és az `ellenoriz(...)` (figyelmeztetés a futási riportba) is. |
+| 4. | `azonos(a, b)` + ellenőrző szabályok | a tudáselem értékét ezzel vetjük össze a többi jelölttel (ha nem azonos → `elter`); és a más tudáselemmel való összevetés metódusai |
+| 5. | `HIBAK`, `ELLENORZESEK` | mi kerül a hibalistára, milyen szöveggel; egy eset törlésével kikapcsolható |
+
+A forrásnevek a [tudaselemek.json](tudaselemek.json) `forrasok` részéből jönnek: ott áll, hogy egy forrás melyik dokumentumtípuson fut, és melyik dátuma számít. Ha a tárgy nem felel meg a definíciónak (elgépelt mező, hiányzó kulcsmező), a szinkron érthető hibával leáll, és semmi sem kerül a DB-be.
 
 Ha egy kinyerőt vagy az eszköztárat átírod, a következő szinkron minden fájlt újraolvas, mert a kódjuk ujjlenyomata is része a konfigurációnak.
 
@@ -221,8 +229,8 @@ Csomagigény: DOCX, PPTX, VSDX, HTML: semmi (standard könyvtár) · PDF: `pdfpl
 Mindkettő tud `--json` kimenetet is.
 
 **Új típus felvétele:**
-1. Új blokk a `tudaselemek.json`-ban: tárgy és kulcs, források sorrendben, hibaesetek.
-2. A `kinyerok/_sablon.py` lemásolása `<típuskód>.py` néven.
+1. A `kinyerok/_sablon.py` lemásolása `<típuskód>.py` néven, és az 1–5. rész kitöltése.
+2. A típuskód felvétele a `tudaselemek.json` `tipusok` listájába.
 3. `--szerkezet` egy mintadokumentumon: hol van a keresett adat.
 4. A forrásmetódusok megírása, és közben `--proba --tipus <típuskód>`, amíg a jelöltek jók nem lesznek.
 5. Éles szinkron.
@@ -231,7 +239,7 @@ Mindkettő tud `--json` kimenetet is.
 
 `py graf.py` a tudásbázisból egyetlen önálló HTML fájlt készít ([kimenet/tudasgraf.html](kimenet/tudasgraf.html)). Csak olvas a DB-ből, külső könyvtárat nem használ. **Minden frissítés (`py extract.py ...`) után magától újra elkészül** a kimenet többi részével együtt.
 
-**Automatikus, típusfüggetlen:** a graf.py nem ismeri a tudáselem-típusokat. A gráfot nem tároljuk, minden futáskor a tudásbázis szerkezetéből rajzolódik ki, így **egy új tudáselem-típus külön beállítás nélkül megjelenik rajta**. A nevek (típusok megnevezése, a tárgy kulcsmezői) a `tudaselemek.json`-ból jönnek.
+**Automatikus, típusfüggetlen:** a graf.py nem ismeri a tudáselem-típusokat. A gráfot nem tároljuk, minden futáskor a tudásbázis szerkezetéből rajzolódik ki, így **egy új tudáselem-típus külön beállítás nélkül megjelenik rajta**. A nevek (típusok megnevezése, a tárgy kulcsmezői) a kinyerők `DEFINICIO` részéből jönnek.
 
 | Gráfelem | Honnan |
 |---|---|
@@ -277,7 +285,7 @@ A frissítés szabályai:
 - Ha a fájl változott, de a tudáselemekhez szükséges adat nem (például csak egy bekezdés szövege más), a tudásbázis nem változik.
 - Sérült fájl esetén a korábbi adat megmarad.
 - Egy futás egyetlen tranzakció.
-- Ha a `tudaselemek.json` vagy a kinyerési beállítások változnak, a következő szinkron minden fájlt újraolvas.
+- Ha a `tudaselemek.json`, egy kinyerő vagy a kinyerési beállítások változnak, a következő szinkron minden fájlt újraolvas.
 - Minden frissítés után újra elkészül a teljes `kimenet/` mappa (`--kimenet <mappa>`: máshová, `--kimenet ""`: ne készüljön). A `-wal` és `-shm` fájlok a `szabalyzat.db` mellett a WAL mód részei.
 
 ## Beállítás (`config.json`)
@@ -294,6 +302,30 @@ A frissítés szabályai:
   }
   ```
   A sorrend számít: a Process Landscape mappában előbb a one pager (a nevében „one pager”), aztán a BIC-ábra (a formátuma szerint), és ami ezután marad, az folyamatleírás. Ellenőrzés: `py extract.py --tipusok`. Új dokumentumtípusból (pl. `one_pager`) addig nem nyer ki semmit, amíg a `tudaselemek.json` `forrasok` részében nincs hozzá forrás.
+- `tartalom_szerinti_tipusok`: típus a dokumentum **tartalma** alapján, bármilyen formátumban (a dokumentumcím: Word címe vagy első sora, PDF legnagyobb betűs sora, a nyitódia címe, HTML `<title>`). Felülírja a hely szerinti típust. Egy típushoz egy szabály vagy szabályok listája tartozik. Egy szabályon belül **minden** megadott feltételnek teljesülnie kell:
+
+  | Feltétel | Mikor teljesül |
+  |---|---|
+  | `formatumok` | a fájl formátuma ezek egyike (ha nincs megadva: bármilyen) |
+  | `cim` | a dokumentum címe tartalmazza valamelyik kifejezést (szó elejétől: `beállítás` ~ „beállítása”) |
+  | `eleje` | a dokumentum első 25 eleme (borító, bevezető) tartalmazza valamelyiket |
+  | `cimsorok` | **minden** felsorolt címsor megvan (pontos egyezés) |
+  | `cimsorok_barmelyik` + `legalabb` | legalább ennyi címsor tartalmazza valamelyik kifejezést |
+  | `nem` | kizáró: ha a cím tartalmazza valamelyiket, a szabály nem illeszkedik (pl. „szabályzat”) |
+
+  **Fordulókban** dől el: előbb minden típus 1. szabálya, aztán minden típus 2. szabálya, … Ezért érdemes a listát a legerősebb jellel kezdeni (cím → eleje → címsorok): így egy beállítási útmutató, amelynek a bevezetője megemlíti a felhasználói kézikönyvet, a címe szerint dől el. A típus okát a `--tipusok` („miért: …”) és a `--szerkezet` („a típus oka: …”) mutatja; ebből hangolhatók a kifejezések.
+  ```json
+  "tartalom_szerinti_tipusok": {
+    "bic_word": { "formatumok": ["docx"], "cimsorok": ["Process graphic", "Description of used resources"] },
+    "felhasznaloi_kezikonyv": [
+      { "cim": ["felhasználói kézikönyv", "user manual", "..."], "nem": ["szabályzat", "..."] },
+      { "eleje": ["felhasználói kézikönyv", "user guide", "..."], "nem": ["..."] },
+      { "cimsorok_barmelyik": ["bejelentkezés", "getting started", "..."], "legalabb": 2, "nem": ["..."] }
+    ],
+    "beallitasi_utmutato": [ "... ugyanígy ..." ]
+  }
+  ```
+  A `--tipusok` azokat a fájlokat, amelyek formátumára van tartalmi szabály, megnyitja (szabály `formatumok` nélkül: mindet), ezért lassabb; szkennelt PDF-nél és képnél OCR-rel.
 - `forras_mappa`: a feldolgozandó dokumentumok mappája. A program az **almappákat is** bejárja (a `.` kezdetű rejtett mappák és a `~$` Office-zárolási fájlok kivételével). A dokumentumot a mappán belüli útvonala azonosítja (pl. `Szabályzatok/Pénzügy/SZ-PU-001.pdf`), így azonos nevű fájl két mappában két dokumentum, az áthelyezett fájl pedig a régi helyén törlődik, az újon új dokumentumként kerül be.
 - `metadata_labels`: a fejléc „Címke: érték” sorainak címkéi (azonosító, hatálybalépés, gazda, illetve a folyamatleírásnál folyamat, folyamatgazda, utolsó módosítás).
 - `matrix_columns`: a felelősségi mátrix fejléceinek változatai.
@@ -301,7 +333,7 @@ A frissítés szabályai:
 
 ## Kimenet
 
-A [kimenet.py](kimenet.py) minden frissítés végén elkészíti a `kimenet/` mappát. Csak olvas a DB-ből, és típusfüggetlen: a neveket és a hibaesetek leírását a `tudaselemek.json`-ból veszi, így egy új tudáselem-típus magától megjelenik benne.
+A [kimenet.py](kimenet.py) minden frissítés végén elkészíti a `kimenet/` mappát. Csak olvas a DB-ből, és típusfüggetlen: a neveket és a hibaesetek leírását a kinyerőkből veszi, így egy új tudáselem-típus magától megjelenik benne.
 
 | Fájl | Kinek | Mi van benne |
 |---|---|---|

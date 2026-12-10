@@ -29,6 +29,39 @@ def chk(label, name, cond, info=""):
     print(f"{'OK  ' if cond else 'HIBA'} [{label:>8}] {name}" + ("" if cond else f"\n      kapott: {info}"))
 
 
+def _tartalom_szerinti_tipusok():
+    """config.json tartalom_szerinti_tipusok: a felhasználói kézikönyvet és a beállítási útmutatót a tartalma
+    ismeri fel (cím, eleje, címsorok), formátumtól függetlenül; a szabályzat a „Beállítások” fejezettől szabályzat marad."""
+    import shutil
+    import tempfile
+    from make_samples import write_docx
+    tmp = Path(tempfile.mkdtemp(prefix="tartalom_tipus_"))
+    try:
+        minta = {
+            "vpn_1.docx": ("VPN kliens beállítása", [("h1", "Előfeltételek"), ("h1", "Telepítés")]),
+            "vpn_2.docx": ("Felhasználói útmutató a VPN beállításához", [("h1", "Bejelentkezés")]),
+            "outlook.docx": ("Beállítási útmutató – Outlook", [("h1", "Bevezetés"),
+                                                               ("p", "A felhasználói kézikönyv kiegészítése.")]),
+            "jira.docx": ("Jira", [("h1", "Getting started"), ("p", "."), ("h1", "Login"), ("p", "."), ("h1", "FAQ")]),
+            "szab.docx": ("Jelszókezelési szabályzat", [("h1", "1. Beállítások"), ("p", "."), ("h1", "2. Telepítés"),
+                                                        ("p", "."), ("h1", "3. Konfiguráció")]),
+        }
+        for nev, (cim, body) in minta.items():
+            write_docx(tmp / nev, cim, [], body)
+        (tmp / "snow.html").write_text("<html><head><title>ServiceNow portál</title></head><body><p>User Guide – "
+                                       "2. kiadás</p><h2>Jegy nyitása</h2></body></html>", encoding="utf-8")
+        kapott = {f.name: Dokumentum(f, CFG).tipus for f in sorted(tmp.iterdir())}
+        var = {"vpn_1.docx": "beallitasi_utmutato", "vpn_2.docx": "felhasznaloi_kezikonyv",
+               "outlook.docx": "beallitasi_utmutato", "jira.docx": "felhasznaloi_kezikonyv",
+               "szab.docx": "szabalyzat", "snow.html": "felhasznaloi_kezikonyv"}
+        chk("elemi", "tartalom szerinti típus: a cím (minden típusnál) megelőzi a borítót és a címsorokat; "
+            "a kizáró szó ('szabályzat') a címben véd", kapott == var, kapott)
+        d = Dokumentum(tmp / "jira.docx", CFG)
+        chk("elemi", "a típus oka olvasható (tipus_indok)", d.tipus_indok.startswith("tartalom: címsorok:"), d.tipus_indok)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def ertekek(talalatok):
     return [t.ertek for t in talalatok]
 
@@ -50,6 +83,7 @@ def main():
         [doc_type(x, tip) for x in ("Folyamatleirasok/Penzugy/a.docx", "BIC/m.xlsx", "Szabályzatok/bic/m.xlsx",
                                     "Szabályzatok/FL-B.docx", "Szabályzatok/SZ-1.pdf", "Egyéb/Folyamatleírások/x.docx")]
         == ["folyamatleiras"] * 4 + ["szabalyzat"] * 2)
+    _tartalom_szerinti_tipusok()
     chk("elemi", "csak támogatott formátum; régi .doc -> érthető hiba", _hiba(F / "x.doc") and ".docx" in _hiba(F / "x.doc"))
     chk("elemi", "a sync minden támogatott formátumot lát",
         {f.suffix for f in forras_fajlok(F)} == {".docx", ".pdf", ".pptx", ".png", ".vsdx", ".html", ".xlsx"}, forras_fajlok(F))

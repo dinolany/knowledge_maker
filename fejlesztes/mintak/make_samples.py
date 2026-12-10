@@ -214,8 +214,59 @@ FOLYAMATLEIRASOK = [
 ]
 
 
+BIC_STYLES = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles {NS}>'
+              '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+              '<w:style w:type="paragraph" w:styleId="Heading4"><w:name w:val="heading 4"/>'
+              '<w:pPr><w:outlineLvl w:val="3"/></w:pPr></w:style></w:styles>')
+
+
+def write_bic_docx(path, cim, felelos, szerepkorok, lepesek, modified="2025-10-22"):
+    """A BIC Word export szerkezete (egy valódi export --szerkezet kimenete alapján): cím a Process Landscape
+    sorszámával, adattábla, Cím4-es fejezetek (a folyamatábra helyén nincs kép), RACI-tábla, erőforrás-tábla."""
+    h4 = lambda t: p(t, "Heading4")  # noqa: E731
+    parts = [p(cim),
+             table([["Responsible", felelos], ["Examiner", ""], ["Author", "Minta, Péter"],
+                    ["Last modified", "October 22, 2025, 11:38:47 AM"]]),
+             h4("Process overview"),
+             h4("Process graphic"),
+             h4("Responsibilities in the process"),
+             p("R=Responsible, A=Accountable, C=Consulted, I=Information; Interfaces to other processes are in bold font."),
+             table([["Process step", "", ""]] + [["", lepes, f"R - {ki}"] for lepes, ki in lepesek]),
+             h4("Process steps with further information"),
+             p("There is no further information available."),
+             h4("Description of used resources"),
+             table([["Role", ""]] + [[sz, leiras] for sz, leiras in szerepkorok])]
+    doc = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {NS}><w:body>{"".join(parts)}</w:body></w:document>'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", CT)
+        z.writestr("_rels/.rels", RELS)
+        z.writestr("word/_rels/document.xml.rels", DOC_RELS)
+        z.writestr("word/styles.xml", BIC_STYLES)
+        z.writestr("word/document.xml", doc)
+        z.writestr("docProps/core.xml", CORE.format(modified=modified))
+
+
+# BIC Word exportok: (útvonal a célmappán belül, cím, Responsible, [(szerepkör, leírás)], [(lépés, végrehajtó)])
+BIC_EXPORTOK = [
+    ("Process Landscape/Beszerzés/3.1.4 Szerződéskötés.docx", "3.1.4 Szerződéskötés", "Beszerzési folyamatgazda",
+     [("Jogi osztályvezető", "Felel a szerződés tartalmáért."),
+      ("Vezérigazgató", "Jóváhagyja és aláírja a szerződést."),
+      ("Beszerzési csoport", "Előkészíti és iktatja a szerződést.")],
+     [("Szerződéstervezet elkészítése", "Jogi osztályvezető"), ("Szerződés aláírása", "Vezérigazgató"),
+      ("Szerződés iktatása", "Beszerzési csoport")]),
+    # egyik szabályzatban sem szereplő folyamat -> párosítatlan (nem_parositott a hibalistán)
+    ("Process Landscape/Change/6.2.2.3.1 Change Management.docx", "6.2.2.3.1 Change Management",
+     "EDTHU_Process_Governance",
+     [("Change jóváhagyó", "Jóváhagyja vagy elutasítja a tervezett változtatásokat."),
+      ("Change manager", "Felelős a változások irányításáért és koordinálásáért."),
+      ("Igénylő", "Kezdeményezi az üzleti vagy IT igényeket.")],
+     [("Change jegy nyitása", "Igénylő"), ("Change jóváhagyása", "Change jóváhagyó")]),
+]
+
+
 def main(cel=None, csendes=False):
-    """A minta-szabályzatok és -folyamatleírások legyártása a cel mappába; visszatérés: a mappa."""
+    """A minta-szabályzatok, -folyamatleírások és BIC exportok legyártása a cel mappába; visszatérés: a mappa."""
     OUT = Path(cel) if cel else alap_cel()
     OUT.mkdir(parents=True, exist_ok=True)
     for fname, title, meta, body in POLICIES:
@@ -223,6 +274,9 @@ def main(cel=None, csendes=False):
         csendes or print("  ", OUT / fname)
     for fname, title, meta, body, modified in FOLYAMATLEIRASOK:
         write_docx(OUT / fname, title, meta, body, modified=modified)
+        csendes or print("  ", OUT / fname)
+    for fname, cim, felelos, szerepkorok, lepesek in BIC_EXPORTOK:
+        write_bic_docx(OUT / fname, cim, felelos, szerepkorok, lepesek)
         csendes or print("  ", OUT / fname)
     return OUT
 

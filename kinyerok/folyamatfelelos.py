@@ -1,29 +1,40 @@
-"""Folyamatfelelős tudáselem kinyerése.
+"""FOLYAMATFELELŐS — aki a folyamat végrehajtásáért felel.
 
-Forrásonként egy metódus, a tudaselemek.json "forrasok" listájának neveivel:
-  szabalyzat_matrix(doc)  -> a felelősségi mátrix "Felelős" oszlopa (üres cella is jelölt: a folyamat létezik)
-  folyamatleiras(doc)     -> a fejléc "Folyamat:" + "Folyamatgazda:" sora, és ha van, a dokumentum mátrixa
-
-Tárgy (tudaselemek.json -> targy): {"szabalyzat", "szabalyzat_cim", "folyamat"}.
-  A szabályzat mátrixa a teljes kulcsot megadja (szabályzat + folyamat) -> ez hozza létre a tudáselemet.
-  A folyamatleírás nem tudja, melyik szabályzathoz tartozik -> csak a folyamat nevét adja, azon párosítjuk.
-
-Forma: egy vagy több személy, mindegyik {szerepkor, nev}.
-  "Pénzügyi csoportvezető (Tóth Gábor)" -> szerepkör + név
-  "Kiss Dániel"                         -> csak név
-  "Gazdasági igazgató"                  -> csak szerepkör
-  több személy elválasztója: ';', új sor, ' és ', '/'
+A fájl felépítése (felülről lefelé):
+  1. MI EZ            DEFINICIO     megnevezés, tárgy, forma
+  2. FORRÁSOK         FORRASOK      prioritási sorrendben, szorzóval; az érték az első forrásé, amelyik megadja
+  3. KINYERÉS         a forrásmetódusok, ugyanabban a sorrendben
+  4. ÖSSZEHASONLÍTÁS  azonos(): mikor egyezik két forrás értéke · és a másik tudáselemmel való összevetés szabálya
+  5. HIBALISTA        HIBAK, ELLENORZESEK: mi kerül a hibalistára, milyen szöveggel
 """
-import re
-
-from common import norm
 from extract import Jelolt, Kinyero
+from kinyerok._szemelyek import megnevezes, parse_persons, same_persons, szerepkor_kulcs
+from kinyerok._targyak import FOLYAMAT
 
-_PAREN = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
-_NAME_WORD = re.compile(r"^(dr\.?|[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]+(-[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]+)?)$", re.I)
-_SPLIT = re.compile(r"\s*(?:;|\n| és |/)\s*")
+# ==================================================================================================
+# 1. MI EZ
+# ==================================================================================================
+DEFINICIO = {
+    "megnevezes": "Folyamatfelelős",
+    "birtokos": "folyamatfelelőse",  # a hibaszövegben: „a(z) X folyamat folyamatfelelőse”
+    "leiras": "Aki a folyamat végrehajtásáért felel.",
+    "targy": FOLYAMAT,  # szabályzat + folyamat (kinyerok/_targyak.py)
+    "forma": "egy vagy több {szerepkor, nev}; a cella eredeti szövege is megmarad",
+}
 
-# a táblázat ezen oszlopai kellenek (a config.json matrix_columns kulcsai)
+# ==================================================================================================
+# 2. FORRÁSOK — prioritási sorrendben. Az érték az ELSŐ forrásé, amelyik megadja (ha az első nem az, „pótolt”).
+#    szorzo: mennyire bízunk a forrásban (a tudáselem megbízhatósága)
+#    targyat_letrehoz: ennek a forrásnak minden sora egy tudáselem (akkor is, ha üres); a többi forrás csak
+#                      ehhez kapcsolódhat, a folyamat neve alapján
+# ==================================================================================================
+FORRASOK = [
+    {"forras": "szabalyzat_matrix", "szorzo": 1.0, "targyat_letrehoz": True},  # ELSŐDLEGES: szabályzat, mátrix
+    {"forras": "folyamatleiras", "szorzo": 0.7},                             # folyamatleírás, fejléc
+]
+
+# --- a kinyeréshez használt nevek ---
+# a mátrixot ezekről az oszlopokról ismerjük fel (a config.json matrix_columns kulcsai)
 MATRIX_OSZLOPOK = ["folyamat", "felelos"]
 # a folyamatleírás fejlécének címkéi (a config.json metadata_labels kulcsai)
 FEJLEC_FOLYAMAT, FEJLEC_FELELOS = "folyamat", "felelos"
@@ -32,13 +43,17 @@ FEJLEC_FOLYAMAT, FEJLEC_FELELOS = "folyamat", "felelos"
 class Folyamatfelelos(Kinyero):
     tipus = "folyamatfelelos"
 
-    # ---------- forrásonkénti kinyerés ----------
+    # ==============================================================================================
+    # 3. KINYERÉS — forrásonként egy metódus, a FORRASOK neveivel és sorrendjében
+    # ==============================================================================================
     def szabalyzat_matrix(self, doc):
+        """Szabályzat, felelősségi mátrix: soronként a „Felelős” oszlop (üres cella is jelölt: a folyamat létezik)."""
         szab = {"szabalyzat": doc.azonosito or doc.fajl, "szabalyzat_cim": doc.cim}
         return [Jelolt(targy={**szab, "folyamat": sor["folyamat"]}, ertek_szoveg=sor["felelos"], hely=sor["_hely"])
                 for sor in doc.tablazat_sorok(MATRIX_OSZLOPOK)]
 
     def folyamatleiras(self, doc):
+        """Folyamatleírás: a fejléc „Folyamat:” + „Folyamatgazda:” sora, és ha van, a dokumentum mátrixa."""
         out = []
         nev = doc.fejlec(FEJLEC_FOLYAMAT)
         if nev:
@@ -47,27 +62,12 @@ class Folyamatfelelos(Kinyero):
                 for sor in doc.tablazat_sorok(MATRIX_OSZLOPOK)]  # ha a folyamatleírásban is van mátrix
         return out
 
-    # ---------- forma ----------
     def ertelmez(self, szoveg):
+        """A cella szövege -> [{szerepkor, nev}] (kinyerok/_szemelyek.py)."""
         return parse_persons(szoveg)
 
-    def azonos(self, a, b):
-        return same_persons(a, b)
-
-    # ---------- ellenőrzések más tudáselemekkel (tudaselemek.json -> ellenorzesek) ----------
-    def felelos_a_szereplok_kozott(self, vizsgalt, masik, kornyezet):
-        """A folyamatfelelős megegyezik-e a folyamatszereplők között 'felelős' szerepben megadottal."""
-        felelosok = [{"szerepkor": p.get("szerepkor"), "nev": p.get("nev")} for p in masik["ertek"]
-                     if p.get("szerep") == "felelős"]
-        if not felelosok:
-            return [{"kulcs": "nincs", "problema": "a szereplők között nincs felelős szerepű szereplő"}]
-        if not same_persons(vizsgalt["ertek"], felelosok):
-            szoveg = "; ".join(f"{p['szerepkor'] or ''}{' (' + p['nev'] + ')' if p['nev'] else ''}" for p in felelosok)
-            return [{"kulcs": "elter", "problema": f"a szereplők között más a felelős: {szoveg}"}]
-        return []
-
-    # ---------- ellenőrzés (riportba) ----------
     def ellenoriz(self, doc, forras, jeloltek):
+        """Figyelmeztetés a futási riportba (nem a hibalista): a forrásdokumentum hiányossága."""
         w = []
         if forras == "szabalyzat_matrix":
             if not jeloltek:
@@ -77,35 +77,70 @@ class Folyamatfelelos(Kinyero):
             w.append("folyamatleírás, de nincs benne folyamat (fejléc 'Folyamat:' sor vagy mátrix táblázat)")
         return w
 
+    # ==============================================================================================
+    # 4. ÖSSZEHASONLÍTÁS
+    # ==============================================================================================
+    def azonos(self, a, b):
+        """A tudáselem értéke és egy másik jelölt ugyanazt a felelőst adja-e. Ha mindkettőben van személynév,
+        a nevek számítanak, különben a szerepkörök. Ha nem azonos -> „elter” a hibalistán."""
+        return same_persons(a, b)
 
-def _looks_like_name(s):
-    words = s.split()
-    if not 2 <= len(words) <= 4:
-        return False
-    return all(_NAME_WORD.match(w) and (w[0].isupper() or w.lower().startswith("dr")) for w in words)
+    def felelos_a_szereplok_kozott(self, vizsgalt, masik, kornyezet):
+        """Összevetés a folyamatszereplők tudáselemmel (ELLENORZESEK -> felelos_nem_szereplo), SZEREPKÖR alapján:
+          - a folyamatfelelős szerepköre benne van-e a szereplők között
+          - ha a szereplőknél van megadott „felelős” szerep, ugyanaz-e a szerepkör
+        A „résztvevő” szerepű szereplő (pl. BIC export) nem mond ellent a felelősnek."""
+        felelos = {szerepkor_kulcs(p) for p in vizsgalt["ertek"]}
+        szereplok = {szerepkor_kulcs(p) for p in masik["ertek"]}
+        if not felelos <= szereplok:
+            return [{"kulcs": "nincs", "problema": "nincs a szereplők között ("
+                     + "; ".join(megnevezes(p) for p in masik["ertek"]) + ")"}]
+        megadott = [p for p in masik["ertek"] if p.get("szerep") == "felelős"]
+        if megadott and {szerepkor_kulcs(p) for p in megadott} != felelos:
+            return [{"kulcs": "elter", "problema": "a szereplők között más a felelős: "
+                     + "; ".join(megnevezes(p) for p in megadott)}]
+        return []
 
 
-def parse_persons(text):
-    """Cella szövege -> [{"szerepkor": ..., "nev": ...}]."""
-    out = []
-    for part in _SPLIT.split((text or "").strip()):
-        part = part.strip(" ,.")
-        if not part:
-            continue
-        m = _PAREN.match(part)
-        if m and _looks_like_name(m.group(2)):
-            out.append({"szerepkor": m.group(1).strip() or None, "nev": m.group(2).strip()})
-        elif _looks_like_name(part):
-            out.append({"szerepkor": None, "nev": part})
-        else:
-            out.append({"szerepkor": part, "nev": None})
-    return out
+# ==================================================================================================
+# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
+#    Helyőrzők a szövegben: a tárgy mezői ({folyamat}, {szabalyzat}, {szabalyzat_cim}), {targy}, {tipus_birtokos},
+#    {fajl}, és esetenként: hianyzik: {forrasok} · potolt: {forras}, {datum_megnevezes}, {datum}, {ertek}
+#    · elter: {forras}, {forras_fajl}, {ertek}, {elteresek}
+# ==================================================================================================
+HIBAK = {
+    "hianyzik": {
+        "leiras": "Egyik forrás sem adja meg az értéket (NaN).",
+        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} egyik forrásban sincs megadva ({forrasok}). "
+                  "Szabályzat: {szabalyzat_cim} ({szabalyzat}).",
+    },
+    "potolt": {
+        "leiras": "Az elsődleges forrás nem adja meg, az értéket alacsonyabb megbízhatóságú forrásból vettük.",
+        "szoveg": "A(z) {szabalyzat_cim} ({szabalyzat}) nem nevezi meg, ki a(z) „{folyamat}” folyamat "
+                  "{tipus_birtokos}; a(z) {forras} ({fajl}, {datum_megnevezes}: {datum}) szerint: {ertek}.",
+    },
+    "elter": {
+        "leiras": "Van a tudáselem értékétől eltérő jelölt. A tudáselem értéke a magasabb rendű forrásé.",
+        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelmű: a tudáselem értéke ({forras}, "
+                  "{forras_fajl}): {ertek}; ettől eltér: {elteresek}.",
+    },
+    "nem_parositott": {
+        "leiras": "A jelölt egyetlen tudáselemhez sem kapcsolható: a folyamat neve egyik szabályzat mátrixában "
+                  "sem szerepel.",
+        "szoveg": "A(z) „{folyamat}” folyamatra ({fajl}) van jelölt, de egyik szabályzat felelősségi mátrixában "
+                  "sem szerepel. Vagy hiányzik a szabályzatból, vagy eltér a megnevezés.",
+    },
+}
 
-
-def same_persons(a, b):
-    """Ugyanazokat jelöli-e: ha mindkettőben vannak nevek, a nevek számítanak, különben a szerepkörök."""
-    na = {norm(p["nev"]) for p in a if p["nev"]}
-    nb = {norm(p["nev"]) for p in b if p["nev"]}
-    if na and nb:
-        return na == nb
-    return {norm(p["szerepkor"] or "") for p in a} == {norm(p["szerepkor"] or "") for p in b}
+# Összevetés más tudáselemmel. vizsgalt: 'tudaselem' (a tudáselem értéke) vagy 'jeloltek' (minden jelölt külön);
+# osszevetve: a másik típus, ugyanarra a tárgyra; szabaly: a fenti metódus, amely a hibákat megtalálja.
+# Ha a másik tudáselem hiányzik (NaN), az ellenőrzés kimarad (azt a másik típus 'hianyzik' hibája jelzi).
+ELLENORZESEK = {
+    "felelos_nem_szereplo": {
+        "leiras": "A folyamatfelelős szerepköre nincs a folyamatszereplők között, vagy a szereplőknél más a felelős.",
+        "vizsgalt": "tudaselem",
+        "osszevetve": "folyamatszereplok",
+        "szabaly": "felelos_a_szereplok_kozott",
+        "szoveg": "A(z) „{folyamat}” folyamat folyamatfelelőse ({fajl}: {ertek}): {problema}.",
+    },
+}

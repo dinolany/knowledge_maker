@@ -23,7 +23,8 @@ Felépítés:
   extract.py              közös eszközök: Dokumentum (kereső metódusok), Jelolt, Kinyero alaposztály,
                           a kinyerők betöltése, adatbázis, inkrementális frissítés
   kinyerok/<típus>.py     tudáselem-típusonként a személyre szabott kinyerés (forrásonként egy metódus)
-  tudaselemek.json        a típusok leírása: tárgy és kulcs, források, sorrend, megbízhatóság, hibaesetek
+  tudaselemek.json        a bekapcsolt típusok listája + a dokumentumforrások (melyik dokumentumtípus, melyik dátum)
+  kinyerok/<típus>.py     egy típus teljes leírása: tárgy, források sorrendben és szorzóval, kinyerés, összehasonlítás, hibalista
   tudas.py                a jelöltekből a tudáselemek feloldása + hibalista
 
 Táblák:
@@ -57,7 +58,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import norm
-from eszkoztar import Dokumentum, doc_type, forras_fajlok, relativ_ut
+from eszkoztar import Dokumentum, doc_type, folyamat_utvonalbol, forras_fajlok, relativ_ut, tipus_fajlhoz
 from eszkoztar.formatumok import allapot as formatum_allapot
 from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
 import tudas
@@ -69,7 +70,7 @@ HERE = Path(__file__).parent
 SCHEMA_VERSION = "8"
 EXTRACTOR_VERSION = "6"
 EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
-                    "dokumentum_tipusok", "ocr", "pdf", "formatumok", "vsdx")
+                    "dokumentum_tipusok", "tartalom_szerinti_tipusok", "ocr", "pdf", "formatumok", "vsdx")
 
 SCHEMA = """
 CREATE TABLE meta (kulcs TEXT PRIMARY KEY, ertek TEXT);
@@ -116,7 +117,7 @@ class Jelolt:
 class Kinyero:
     """Egy tudáselem-típus kinyerője. Alosztály: kinyerok/<tipus_kod>.py.
 
-    Kötelező: tipus = a tudaselemek.json típuskódja, és minden forráshoz (tipusok.<kod>.forrasok)
+    Kötelező: tipus = a típuskód (a fájl neve), és minden forráshoz (a modul FORRASOK listája)
     egy azonos nevű metódus: def <forras>(self, doc) -> list[Jelolt].
     Felülírható: ertelmez (szöveg -> strukturált érték), azonos (két érték ugyanaz-e),
     ellenoriz (figyelmeztetések a riportba)."""
@@ -163,14 +164,14 @@ def load_kinyerok(reg):
             raise RuntimeError(f"kinyerok/{modname}.py: hiányzó forrás metódus(ok): {', '.join(missing)}")
         for eset, ell in t.get("ellenorzesek", {}).items():
             if ell.get("osszevetve") not in reg["tipusok"]:
-                raise RuntimeError(f"tudaselemek.json, {kod}.ellenorzesek.{eset}: ismeretlen 'osszevetve' típus: "
+                raise RuntimeError(f"kinyerok/{modname}.py, ELLENORZESEK[{eset!r}]: ismeretlen 'osszevetve' típus: "
                                    f"{ell.get('osszevetve')}")
             if ell.get("vizsgalt") not in ("tudaselem", "jeloltek"):
-                raise RuntimeError(f"tudaselemek.json, {kod}.ellenorzesek.{eset}: a 'vizsgalt' értéke "
+                raise RuntimeError(f"kinyerok/{modname}.py, ELLENORZESEK[{eset!r}]: a 'vizsgalt' értéke "
                                    f"'tudaselem' vagy 'jeloltek' lehet, nem {ell.get('vizsgalt')!r}")
             if not callable(getattr(k, ell.get("szabaly", ""), None)):
                 raise RuntimeError(f"kinyerok/{modname}.py: hiányzik az ellenőrzés metódusa: {ell.get('szabaly')} "
-                                   f"(tudaselemek.json, {kod}.ellenorzesek.{eset})")
+                                   f"(ELLENORZESEK[{eset!r}])")
         out[kod] = k
     return out
 
@@ -497,6 +498,7 @@ def print_szerkezet(sz):
     a = sz["azonositas"]
     print(f"{sz['fajl']}  —  formátum: {sz['formatum']}, dokumentumtípus: {a['tipus']}, cím: {a['cim']}, "
           f"azonosító: {a['azonosito'] or '—'}, dátum: {a['datum'] or '—'} ({a['datum_forras']})")
+    print(f"a típus oka: {a['tipus_indok']}")
     print("oldalak: " + (f"{sz['oldalszam']}" if sz["oldal_ismert"] else
                          "nem ismert (a fájlban nincs oldaltörés-információ; doc.oldal(...) üres lesz)"))
     print()
@@ -592,19 +594,31 @@ def main():
         mappa = a.src or forras_mappa(cfg)
         if not mappa or not Path(mappa).is_dir():
             ap.error(f"a forrásmappa nem létezik: {mappa}")
-        res = [{"fajl": relativ_ut(f, mappa), "dokumentum_tipus": doc_type(relativ_ut(f, mappa), cfg)}
-               for f in forras_fajlok(mappa, cfg)]
+        res = []
+        for f in forras_fajlok(mappa, cfg):
+            rel = relativ_ut(f, mappa)
+            try:
+                tipus, indok = tipus_fajlhoz(f, rel, cfg)
+            except Exception as e:  # olvashatatlan fájl: a lista ettől még elkészül
+                tipus, indok = "?", f"nem olvasható: {e}"
+            res.append({"fajl": rel, "dokumentum_tipus": tipus, "indok": indok})
         if a.json:
             print(json.dumps(res, ensure_ascii=False, indent=2))
         else:
             print(f"{mappa}\n")
             for r in res:
-                print(f"  {r['dokumentum_tipus']:<18} {r['fajl']}")
+                print(f"  {r['dokumentum_tipus']:<24} {r['fajl']}")
+                if r["indok"].startswith(("tartalom", "nem olvasható")):
+                    print(f"  {'':<24}   miért: {r['indok']}")
+                fo = folyamat_utvonalbol(r["fajl"], cfg)
+                if fo:
+                    print(f"  {'':<24}   folyamat: {fo[0] or '— (nincs elég mélyen a mappában)'}"
+                          + (f"   terület: {fo[1]}" if fo[1] else ""))
             db = {}
             for r in res:
                 db[r["dokumentum_tipus"]] = db.get(r["dokumentum_tipus"], 0) + 1
             print("\nÖsszesen: " + ", ".join(f"{t}: {n}" for t, n in db.items()) + f"  ({len(res)} fájl)")
-            print("A típusok forrásai (kinyerői) a tudaselemek.json 'forrasok' részében vannak; amelyik típushoz "
+            print("A dokumentumtípusok forrásai a tudaselemek.json 'forrasok' részében vannak; amelyik típushoz "
                   "nincs forrás, abból még nem nyer ki semmit.")
         return
     if a.szerkezet or a.proba:

@@ -62,6 +62,108 @@ def doc_type(fajl, cfg):
     return "szabalyzat"
 
 
+ELEJE_ELEMEK = 25  # az 'eleje' feltétel ennyi elemet néz a törzs elejéről (borító, bevezető)
+
+
+def _szabalyai(szabaly):
+    """Egy típus szabálya lehet egyetlen szabály (dict) vagy több (lista): ilyenkor elég, ha egy illeszkedik."""
+    return szabaly if isinstance(szabaly, list) else [szabaly]
+
+
+def _tartalmaz(szoveg, kifejezesek):
+    """Az első kifejezés, amely benne van a szövegben (kisbetű, ékezet, írásjel nem számít), vagy None."""
+    sz = f" {norm(szoveg)} "
+    return next((k for k in kifejezesek if f" {norm(k)}" in sz), None)
+
+
+def szabaly_indoka(doc, szabaly):
+    """Ha a szabály illeszkedik a dokumentumra: rövid indoklás (mi illeszkedett), különben None.
+    Egy szabályon belül MINDEN megadott feltételnek teljesülnie kell:
+      formatumok          a dokumentum formátuma ezek egyike (ha nincs megadva: bármilyen formátum)
+      cim                 a dokumentum címe tartalmazza valamelyik kifejezést (szó elejétől; 'beállítás' ~ 'beállítása')
+      eleje               a dokumentum eleje (az első ELEJE_ELEMEK elem: borító, bevezető) tartalmazza valamelyiket
+      cimsorok            MINDEN felsorolt címsor megvan (pontos egyezés, sorszám nélkül)
+      cimsorok_barmelyik  a címsorok közül legalább 'legalabb' (alapból 1) tartalmazza valamelyik kifejezést
+      nem                 kizáró kifejezések: ha a cím tartalmazza valamelyiket, a szabály nem illeszkedik"""
+    if doc.formatum not in szabaly.get("formatumok", [doc.formatum]):
+        return None
+    indok = []
+    if "nem" in szabaly and _tartalmaz(doc.cim, szabaly["nem"]):
+        return None
+    if "cim" in szabaly:
+        k = _tartalmaz(doc.cim, szabaly["cim"])
+        if not k:
+            return None
+        indok.append(f"a címében: „{k}”")
+    if "eleje" in szabaly:
+        k = _tartalmaz(" ".join(e.szoveg for e in doc.elemek().elso_n(ELEJE_ELEMEK)), szabaly["eleje"])
+        if not k:
+            return None
+        indok.append(f"az elején: „{k}”")
+    if "cimsorok" in szabaly:
+        if not all(doc.cimsorok().egyezik(c) for c in szabaly["cimsorok"]):
+            return None
+        indok.append("címsorok: " + ", ".join(f"„{c}”" for c in szabaly["cimsorok"]))
+    if "cimsorok_barmelyik" in szabaly:
+        talalt = [e.szoveg for e in doc.cimsorok() if (e.szint or 0) > 0
+                  and _tartalmaz(cim_szoveg(e.szoveg), szabaly["cimsorok_barmelyik"])]
+        if len(talalt) < szabaly.get("legalabb", 1):
+            return None
+        indok.append("címsorok: " + ", ".join(f"„{c}”" for c in talalt[:5]))
+    return "; ".join(indok) or "illeszkedik"
+
+
+def tipus_tartalombol(doc, cfg):
+    """A dokumentumtípus a TARTALOM szerint (config.json tartalom_szerinti_tipusok): (típus, indoklás) vagy (None, None).
+    Fordulókban: előbb minden típus 1. szabálya (a config sorrendjében), aztán minden típus 2. szabálya, ...
+    Így az erősebb jel (pl. a cím) minden típusnál megelőzi a gyengébbet (pl. a címsorokat): ha egy beállítási
+    útmutató bevezetője megemlíti a felhasználói kézikönyvet, attól még a címe dönt.
+    Ha illeszkedik, felülírja az útvonal szerinti típust.
+    Pl. a BIC Word export: Cím4-es 'Process graphic' és 'Description of used resources' fejezet;
+    egy útmutató: a címében 'beállítási útmutató', vagy legalább két címsora 'Konfiguráció', 'Telepítés', ..."""
+    tipusok = [(t, _szabalyai(sz)) for t, sz in cfg.get("tartalom_szerinti_tipusok", {}).items()]
+    for fordulo in range(max((len(sz) for _, sz in tipusok), default=0)):
+        for tipus, szabalyok in tipusok:
+            if fordulo < len(szabalyok):
+                indok = szabaly_indoka(doc, szabalyok[fordulo])
+                if indok:
+                    return tipus, indok
+    return None, None
+
+
+def tipus_fajlhoz(path, relativ, cfg):
+    """(típus, indoklás) úgy, ahogy a feldolgozás is látja: ha a formátumára van tartalom szerinti szabály,
+    beolvassa (a tartalom dönt), különben csak az útvonal (gyors, a fájlt nem nyitja meg)."""
+    ext = Path(path).suffix.lower()
+    if any(KITERJESZTES.get(ext) in sz.get("formatumok", [KITERJESZTES.get(ext)])
+           for szabaly in cfg.get("tartalom_szerinti_tipusok", {}).values() for sz in _szabalyai(szabaly)):
+        doc = Dokumentum(path, cfg, relativ=relativ)
+        return doc.tipus, doc.tipus_indok
+    return doc_type(relativ, cfg), "útvonal / fájlnév szerint"
+
+
+def folyamat_utvonalbol(fajl, cfg):
+    """A folyamat a fájl helyéből (config.json folyamat_mappa): a 'gyoker' mappa alatti 'szint'-edik mappa neve
+    a folyamat, a fölötte lévők a folyamatterület. Pl. gyoker = 'Process Landscape', szint = 2:
+      'Process Landscape/Beszerzés/Számlabefogadás/x.pdf' -> ('Számlabefogadás', 'Beszerzés')
+    Ha a fájl nincs a gyökérmappában: None. Ha benne van, de nincs elég mélyen: a folyamat None."""
+    beall = cfg.get("folyamat_mappa")
+    if not beall:
+        return None
+    mappak = fajl.replace("\\", "/").split("/")[:-1]
+    gyoker = _hajtogat(beall["gyoker"])
+    for i, m in enumerate(mappak):
+        if _hajtogat(m) == gyoker:
+            alatta = mappak[i + 1:]
+            break
+    else:
+        return None
+    szint = beall.get("szint", 1)
+    folyamat = alatta[szint - 1] if len(alatta) >= szint else None
+    terulet = " / ".join(alatta[:szint - 1]) or None
+    return folyamat, terulet
+
+
 def _olvaso(formatum):
     return importlib.import_module(f"eszkoztar.{FORMATUMOK[formatum]['olvaso']}")
 
@@ -88,6 +190,7 @@ class Dokumentum:
         self.formatum = KITERJESZTES[ext]
         ellenoriz(cfg, self.formatum, self.fajl)  # kikapcsolt formátum / hiányzó csomag: érthető hiba
         self.tipus = doc_type(self.fajl, cfg)
+        self.folyamat, self.folyamat_terulet = folyamat_utvonalbol(self.fajl, cfg) or (None, None)
         elemek, meta = _olvaso(self.formatum).olvas(self.path, cfg)
         self.figyelmeztetesek = meta.get("figyelmeztetesek", [])  # pl. kimaradt szkennelt oldal
         self.oldal_ismert = meta.get("oldal_ismert", False)
@@ -131,10 +234,13 @@ class Dokumentum:
                 elif cim is None:
                     cim = e.szoveg
         self.cim = cim or self.path.stem
+        # a tartalom (cím, eleje, címsorok) felülírja az útvonal szerinti típust (pl. BIC export, útmutató)
+        tipus, indok = tipus_tartalombol(self, cfg)
+        self.tipus, self.tipus_indok = (tipus, "tartalom: " + indok) if tipus else (self.tipus, "útvonal / fájlnév szerint")
         self.azonosito = self.fejlec("azonosito")
         self.verzio = self.fejlec("verzio")
         self.gazda = self.fejlec("gazda")
-        if self.tipus == "folyamatleiras":
+        if self.tipus in ("folyamatleiras", "bic_word"):
             self.datum, self.datum_forras = self.fejlec("modositva"), "fejléc"
             if not self.datum:
                 self.datum, self.datum_forras = self.modositva, "fájl metaadat"
@@ -235,5 +341,5 @@ class Dokumentum:
         return [(m, hely, text) for hely, text, _ in self.bekezdesek() for m in rx.finditer(text)]
 
     def azonositas(self):
-        return {"tipus": self.tipus, "cim": self.cim, "azonosito": self.azonosito, "verzio": self.verzio,
+        return {"tipus": self.tipus, "tipus_indok": self.tipus_indok, "cim": self.cim, "azonosito": self.azonosito, "verzio": self.verzio,
                 "gazda": self.gazda, "datum": self.datum, "datum_forras": self.datum_forras}

@@ -1,23 +1,43 @@
-"""Folyamatlépések tudáselem kinyerése.
-
-Egy tudáselem = egy folyamat lépéseinek leírása EGYBEN (nem lépésenként külön tudáselem).
+"""FOLYAMATLÉPÉSEK — a folyamat lépéseinek leírása EGYBEN (nem lépésenként külön tudáselem).
 A végső, kifejtett választ az agent LLM-je írja meg ebből a leírásból.
 
-Forrásonként egy metódus, a tudaselemek.json "forrasok" listájának neveivel:
-  szabalyzat_matrix(doc)  -> csak a tárgyat adja: a mátrix minden sora egy folyamat, amelynek lehetnek lépései
-                             (a tudaselemek.json-ban "csak_targy": értéket nem ad)
-  folyamatleiras(doc)     -> a "Lépések" fejezet tartalma (bekezdések és táblázatsorok, sorrendben)
-
-Tárgy: ugyanaz, mint a folyamatfelelősnél (szabályzat + folyamat), így a két tudáselem összekapcsolható.
-
-Forma: {"lepesek": ["...", "...", ...]} — a fejezet bekezdései / táblázatsorai sorrendben;
-a tudáselem szövege (ertek_szoveg) ugyanez soronként.
+A fájl felépítése (felülről lefelé):
+  1. MI EZ            DEFINICIO     megnevezés, tárgy, forma
+  2. FORRÁSOK         FORRASOK      prioritási sorrendben, szorzóval; az érték az első forrásé, amelyik megadja
+  3. KINYERÉS         a forrásmetódusok, ugyanabban a sorrendben
+  4. ÖSSZEHASONLÍTÁS  azonos(): mikor egyezik két forrás értéke · és a másik tudáselemmel való összevetés szabálya
+  5. HIBALISTA        HIBAK, ELLENORZESEK: mi kerül a hibalistára, milyen szöveggel
 """
 import re
 
 from common import norm
 from extract import Jelolt, Kinyero
+from kinyerok._targyak import FOLYAMAT
 
+# ==================================================================================================
+# 1. MI EZ
+# ==================================================================================================
+DEFINICIO = {
+    "megnevezes": "Folyamatlépések",
+    "birtokos": "lépései",  # a hibaszövegben: „a(z) X folyamat lépései”
+    "leiras": "A folyamat lépéseinek leírása egyben (nem lépésenként külön tudáselem). A végső, kifejtett választ "
+              "az agent LLM-je írja meg ebből.",
+    "targy": FOLYAMAT,  # szabályzat + folyamat (kinyerok/_targyak.py), ugyanaz, mint a folyamatfelelősnél
+    "forma": "{lepesek: [szöveg, ...]} a fejezet sorrendjében; a forrás eredeti szövege soronként is megmarad",
+}
+
+# ==================================================================================================
+# 2. FORRÁSOK — prioritási sorrendben. Az érték az ELSŐ forrásé, amelyik megadja.
+#    szorzo: mennyire bízunk a forrásban (a tudáselem megbízhatósága)
+#    targyat_letrehoz: ennek a forrásnak minden sora egy tudáselem; a többi forrás csak ehhez kapcsolódhat
+#    csak_targy: a forrás csak a tárgyat hozza létre (a folyamat létezik), értéket nem ad
+# ==================================================================================================
+FORRASOK = [
+    {"forras": "szabalyzat_matrix", "targyat_letrehoz": True, "csak_targy": True},  # a folyamat létezik
+    {"forras": "folyamatleiras", "szorzo": 1.0},                    # ELSŐDLEGES értékforrás: „Lépések” fejezet
+]
+
+# --- a kinyeréshez használt nevek ---
 # a folyamatleírás ezen című fejezete tartalmazza a lépéseket (sorszám nélkül, kisbetű/ékezet nem számít)
 LEPES_FEJEZETEK = ["lépések", "folyamat lépései", "folyamatlépések", "folyamat leírása", "tevékenységek"]
 # a folyamatleírás fejlécének címkéje, amely a folyamat nevét adja (config.json metadata_labels kulcsa)
@@ -53,7 +73,9 @@ def _emlitett(szavak, ismert):
 class Folyamatlepesek(Kinyero):
     tipus = "folyamatlepesek"
 
-    # ---------- forrásonkénti kinyerés ----------
+    # ==============================================================================================
+    # 3. KINYERÉS — forrásonként egy metódus, a FORRASOK neveivel és sorrendjében
+    # ==============================================================================================
     def szabalyzat_matrix(self, doc):
         """Csak a tárgyak: a szabályzatban szereplő folyamatok (a lépéseket nem a szabályzat adja)."""
         szab = {"szabalyzat": doc.azonosito or doc.fajl, "szabalyzat_cim": doc.cim}
@@ -61,6 +83,7 @@ class Folyamatlepesek(Kinyero):
                 for sor in doc.tablazat_sorok(MATRIX_OSZLOPOK)]
 
     def folyamatleiras(self, doc):
+        """Folyamatleírás, „Lépések” fejezet: bekezdésenként egy lépés; lépéstáblázatnál soronként."""
         nev = doc.fejlec(FEJLEC_FOLYAMAT)
         if not nev:
             return []
@@ -70,19 +93,30 @@ class Folyamatlepesek(Kinyero):
         # bekezdésenként egy lépés; lépéstáblázatnál soronként (fejléc nélkül, cellák " | "-vel)
         return [Jelolt(targy={"folyamat": nev}, ertek_szoveg="\n".join(fz.sorok()), hely=fz.hely)]
 
-    # ---------- forma ----------
     def ertelmez(self, szoveg):
+        """A jelölt szövege -> {lepesek: [...]} (soronként egy lépés)."""
         return {"lepesek": [s.strip() for s in szoveg.split("\n") if s.strip()]}
 
+    def ellenoriz(self, doc, forras, jeloltek):
+        """Figyelmeztetés a futási riportba (nem a hibalista): a forrásdokumentum hiányossága."""
+        if forras == "folyamatleiras":
+            return [f"nincs „Lépések” fejezet (keresett címek: {', '.join(LEPES_FEJEZETEK)})"
+                    for j in jeloltek if not j.ertek_szoveg]
+        return []
+
+    # ==============================================================================================
+    # 4. ÖSSZEHASONLÍTÁS
+    # ==============================================================================================
     def azonos(self, a, b):
-        """Két leírás azonos, ha a lépések szövege (sorszám, kis/nagybetű, ékezet nélkül) ugyanaz."""
+        """Két leírás azonos, ha a lépések szövege (sorszám, kis/nagybetű, ékezet nélkül) ugyanaz.
+        Ha nem azonos -> „elter” a hibalistán."""
         def kulcs(v):
             return [norm(_SORSZAM.sub("", s)) for s in (v or {}).get("lepesek", [])]
         return kulcs(a) == kulcs(b)
 
-    # ---------- ellenőrzések más tudáselemekkel (tudaselemek.json -> ellenorzesek) ----------
     def szereplok_a_lepesekben(self, vizsgalt, masik, kornyezet):
-        """A lépésekben említett szereplők benne vannak-e a folyamat szereplői között (folyamatszereplők tudáselem).
+        """Összevetés a folyamatszereplők tudáselemmel (ELLENORZESEK -> lepes_szereplo_nem_szereplo): a lépésekben
+        említett szereplők benne vannak-e a folyamat szereplői között.
 
         Melyik szó szereplő? Az, amelyik BÁRMELY folyamat szereplői között előfordul (szerepkör vagy név),
         pl. "Jogi osztály", "Költséghely-gazda". Más szót (pl. "szállító") nem tekintünk szereplőnek.
@@ -107,9 +141,43 @@ class Folyamatlepesek(Kinyero):
         return [{"kulcs": " ".join(sz), "szereplo": ismert[sz], "lepesek": ", ".join(lp), "szereplok": szereplok}
                 for sz, lp in talalt.items()]
 
-    # ---------- ellenőrzés (riportba) ----------
-    def ellenoriz(self, doc, forras, jeloltek):
-        if forras == "folyamatleiras":
-            return [f"nincs „Lépések” fejezet (keresett címek: {', '.join(LEPES_FEJEZETEK)})"
-                    for j in jeloltek if not j.ertek_szoveg]
-        return []
+
+# ==================================================================================================
+# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
+#    Helyőrzők a szövegben: a tárgy mezői ({folyamat}, {szabalyzat}, {szabalyzat_cim}), {targy}, {tipus_birtokos},
+#    {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek}, {elteresek}
+#    A „potolt” itt nem fordulhat elő (egyetlen értékforrás van).
+# ==================================================================================================
+HIBAK = {
+    "hianyzik": {
+        "leiras": "A szabályzatban szereplő folyamathoz nincs folyamatleírás, vagy nincs benne „Lépések” fejezet.",
+        "szoveg": "A(z) „{folyamat}” folyamat ({szabalyzat_cim}, {szabalyzat}) {tipus_birtokos} nincsenek leírva: "
+                  "nincs hozzá folyamatleírás „Lépések” fejezettel.",
+    },
+    "elter": {
+        "leiras": "Több folyamatleírás is leírja a folyamat lépéseit, és eltérnek. A tudáselem a frissebbé.",
+        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} nem egyértelműek: a tudáselem a(z) {forras_fajl} "
+                  "leírása; ettől eltér: {elteresek}.",
+    },
+    "nem_parositott": {
+        "leiras": "A jelölt egyetlen tudáselemhez sem kapcsolható: a folyamat neve egyik szabályzat mátrixában "
+                  "sem szerepel.",
+        "szoveg": "A(z) „{folyamat}” folyamat {tipus_birtokos} ({fajl}) nem kapcsolhatók egyetlen tudáselemhez sem: "
+                  "a folyamat egyik szabályzat felelősségi mátrixában sem szerepel. Vagy hiányzik a szabályzatból, "
+                  "vagy eltér a megnevezés.",
+    },
+}
+
+# Összevetés más tudáselemmel. vizsgalt: 'tudaselem' (a tudáselem értéke) vagy 'jeloltek' (minden jelölt külön);
+# osszevetve: a másik típus, ugyanarra a tárgyra; szabaly: a fenti metódus, amely a hibákat megtalálja.
+# Ha a másik tudáselem hiányzik (NaN), az ellenőrzés kimarad (azt a másik típus 'hianyzik' hibája jelzi).
+ELLENORZESEK = {
+    "lepes_szereplo_nem_szereplo": {
+        "leiras": "A lépésekben említett szereplő nem szerepel a folyamat szereplői között.",
+        "vizsgalt": "jeloltek",
+        "osszevetve": "folyamatszereplok",
+        "szabaly": "szereplok_a_lepesekben",
+        "szoveg": "A(z) „{folyamat}” folyamat lépéseiben ({fajl}, {lepesek}. lépés) szerepel: „{szereplo}”, "
+                  "de nincs a folyamat szereplői között ({szereplok}).",
+    },
+}

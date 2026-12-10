@@ -1,7 +1,7 @@
 """Tudáselemek feloldása: jelöltek -> választott érték + megbízhatóság + hibalista.
 
-A szabályokat a tudaselemek.json írja le (típusok, források prioritási sorrendben, megbízhatóság,
-és típusonként a "hibak": mely eseteket listázzuk a jelöltek és a tudáselem összehasonlításakor).
+A szabályokat típusonként a kinyerő fájl írja le (kinyerok/<típus>.py: források prioritási sorrendben, szorzóval,
+és a "HIBAK": mely eseteket listázzuk a jelöltek és a tudáselem összehasonlításakor); lásd load_registry.
 Ez a modul csak végrehajtja őket. Senkinek nem küld semmit: a hibalistát az LLM és a Power Automate dolgozza fel.
 
 Minden frissítés (extract.py) után lefut, ugyanabban a tranzakcióban:
@@ -28,7 +28,39 @@ HERE = Path(__file__).parent
 REGISTRY_PATH = HERE / "tudaselemek.json"
 
 def load_registry(path=REGISTRY_PATH):
-    return json.load(open(path, encoding="utf-8"))
+    """A tudáselem-definíció összerakva.
+      tudaselemek.json        a bekapcsolt típusok listája + a dokumentumforrások (melyik dokumentumtípus, melyik dátum)
+      kinyerok/<típus>.py     a típus teljes leírása: DEFINICIO (megnevezés, tárgy, forma), FORRASOK (sorrend,
+                              szorzó, tárgyat létrehozó / csak tárgyat adó forrás), HIBAK, ELLENORZESEK
+    Eredmény: reg["forrasok"] a JSON-ból, reg["tipusok"][kód] = a típus leírása (lásd tipus_definicio)."""
+    reg = json.load(open(path, encoding="utf-8"))
+    return {**reg, "tipusok": {kod: tipus_definicio(kod, reg) for kod in reg["tipusok"]}}
+
+
+def tipus_definicio(kod, reg):
+    """Egy típus leírása a kinyerőjéből (kinyerok/<kód>.py). A FORRASOK listából lesz a 'forrasok' (nevek,
+    prioritási sorrendben) és a 'forras_beallitas' (forrásonként: megbizhatosag = szorzo, targyat_letrehoz, csak_targy)."""
+    import importlib
+    try:
+        mod = importlib.import_module(f"kinyerok.{kod}")
+    except ModuleNotFoundError as e:
+        raise RuntimeError(f"A(z) '{kod}' tudáselem-típushoz nincs kinyerő: kinyerok/{kod}.py ({e})") from e
+    hiany = [n for n in ("DEFINICIO", "FORRASOK", "HIBAK") if not hasattr(mod, n)]
+    if hiany:
+        raise RuntimeError(f"kinyerok/{kod}.py: hiányzik: {', '.join(hiany)}")
+    forrasok, beallitas = [], {}
+    for f in mod.FORRASOK:
+        nev = f["forras"]
+        if nev not in reg["forrasok"]:
+            raise RuntimeError(f"kinyerok/{kod}.py, FORRASOK: ismeretlen forrás: '{nev}' "
+                               f"(a tudaselemek.json 'forrasok' része sorolja fel: {', '.join(reg['forrasok'])})")
+        if not f.get("csak_targy") and f.get("szorzo") is None:
+            raise RuntimeError(f"kinyerok/{kod}.py, FORRASOK: a(z) '{nev}' forrásnak nincs szorzója")
+        forrasok.append(nev)
+        beallitas[nev] = {"megbizhatosag": f.get("szorzo"), "targyat_letrehoz": bool(f.get("targyat_letrehoz")),
+                          "csak_targy": bool(f.get("csak_targy"))}
+    return {**mod.DEFINICIO, "forrasok": forrasok, "forras_beallitas": beallitas,
+            "hibak": mod.HIBAK, "ellenorzesek": getattr(mod, "ELLENORZESEK", {})}
 
 
 # ---------- feloldás ----------

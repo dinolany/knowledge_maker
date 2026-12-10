@@ -22,6 +22,26 @@
     "bic_abra": ["Process Landscape/*.xlsx", "Process Landscape/*.vsdx", "Process Landscape/*.html", "Process Landscape/*.htm"],
     "folyamatleiras": ["Process Landscape/*", "FL-*", "*folyamatleiras*", "*folyamatleírás*"]
   },
+  "tartalom_szerinti_tipusok": {
+    "bic_word": { "formatumok": ["docx"], "cimsorok": ["Process graphic", "Description of used resources"] },
+    "felhasznaloi_kezikonyv": [
+      { "cim": ["felhasználói kézikönyv", "felhasználói útmutató", "használati útmutató", "kezelési útmutató", "gyorsútmutató", "gyors útmutató", "user manual", "user guide", "end user guide", "quick guide", "quick reference"],
+        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
+      { "eleje": ["felhasználói kézikönyv", "felhasználói útmutató", "használati útmutató", "kezelési útmutató", "user manual", "user guide"],
+        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
+      { "cimsorok_barmelyik": ["bejelentkezés", "első lépések", "kezdő lépések", "használat", "felhasználói felület", "gyakori kérdések", "login", "getting started", "user interface", "how to", "faq"], "legalabb": 2,
+        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] }
+    ],
+    "beallitasi_utmutato": [
+      { "cim": ["beállítás", "konfigurál", "konfigurációs", "telepítés", "configuration", "setup", "installation", "admin guide", "administrator guide"],
+        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
+      { "eleje": ["beállítási útmutató", "konfigurációs útmutató", "telepítési útmutató", "configuration guide", "setup guide", "installation guide"],
+        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
+      { "cimsorok_barmelyik": ["konfiguráció", "konfigurálás", "beállítások", "paraméter", "telepítés", "előfeltétel", "configuration", "settings", "parameters", "installation", "prerequisites"], "legalabb": 2,
+        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] }
+    ]
+  },
+  "folyamat_mappa": { "gyoker": "Process Landscape", "szint": 2 },
   "forras_mappa": "forras",
   "formatumok": {
     "docx": true,

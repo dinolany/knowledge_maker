@@ -19,7 +19,7 @@ from _kozos import GYOKER as HERE, minta_docs  # noqa: E402
 import extract  # noqa: E402
 import kimenet  # noqa: E402
 import tudas  # noqa: E402
-from kinyerok.folyamatfelelos import parse_persons  # noqa: E402
+from kinyerok._szemelyek import parse_persons  # noqa: E402
 
 DB = None  # main() állítja be: ideiglenes adatbázis a minta-dokumentumokból
 
@@ -33,7 +33,7 @@ CASES = [
     ("folyamatlepesek", "Számlabefogadás", "egyezteti a megrendeléssel"),
     ("folyamatlepesek", "Szállítói törzsadat karbantartása", "négy szem elve"),
     ("folyamatlepesek", "Jogosultságkezelés", None),
-    ("folyamatszereplok", "Szerződéskötés", "Jóváhagyó: Vezérigazgató"),
+    ("folyamatszereplok", "Szerződéskötés", "Résztvevő: Vezérigazgató"),
     ("folyamatszereplok", "Számlabefogadás", "Jóváhagyó: Gazdasági igazgató"),
 ]
 
@@ -202,15 +202,16 @@ def _tesztek():
 
     # harmadik típus: folyamatszereplők
     e = elem(con, "folyamatszereplok", "Szerződéskötés")
-    chk("szereplők", "a szabályzat mátrixából, szerepenként (felelős / jóváhagyó / közreműködő)",
+    chk("szereplők", "van BIC export -> az adja (elsődleges, 100%): a szerepkörök, „résztvevő” szereppel",
         e["ertek"] == [
-            {"szerep": "felelős", "szerepkor": "Jogi osztályvezető", "nev": "Szabó Eszter"},
-            {"szerep": "jóváhagyó", "szerepkor": "Vezérigazgató", "nev": None},
-            {"szerep": "közreműködő", "szerepkor": "Beszerzési csoport", "nev": None}]
-        and e["megbizhatosag"] == 1.0, e)
+            {"szerep": "résztvevő", "szerepkor": "Jogi osztályvezető", "nev": None},
+            {"szerep": "résztvevő", "szerepkor": "Vezérigazgató", "nev": None},
+            {"szerep": "résztvevő", "szerepkor": "Beszerzési csoport", "nev": None}]
+        and e["forras"] == "bic_word" and e["megbizhatosag"] == 1.0 and e["allapot"] == "megbizhato", e)
     e = elem(con, "folyamatszereplok", "Számlabefogadás")
-    chk("szereplők", "a folyamatleírás más szereplőket ír -> a szabályzat nyer + hibalista: elter",
-        "Tóth Gábor" in e["ertek_szoveg"] and [h["eset"] for h in e["hibak"]] == ["elter"], e)
+    chk("szereplők", "nincs BIC export -> a szabályzat adja (pótolt); a folyamatleírás más szerepköröket ír: elter",
+        "Tóth Gábor" in e["ertek_szoveg"] and e["allapot"] == "potolt"
+        and sorted(h["eset"] for h in e["hibak"]) == ["elter", "potolt"], e)
     teljes = {t: elem(con, t, "Szerződéskötés") for t in ("folyamatfelelos", "folyamatlepesek", "folyamatszereplok")}
     chk("teljes példa", "Szerződéskötés: felelős, lépések és szereplők is megvan, megbízható, hiba nélkül",
         all(x and x["allapot"] == "megbizhato" and x["hibak"] == [] for x in teljes.values()),
@@ -219,6 +220,33 @@ def _tesztek():
     chk("szereplők", "azonos(): a szerep nevének írásmódja nem számít, a szereplő és a szerep igen",
         ks.azonos(ks.ertelmez("Felelős: Kiss Dániel"), ks.ertelmez("felelős: Kiss Dániel"))
         and not ks.azonos(ks.ertelmez("Felelős: Kiss Dániel"), ks.ertelmez("Jóváhagyó: Kiss Dániel")), "")
+    chk("szereplők", "azonos(): a szerepkör számít, a személy neve nem",
+        ks.azonos(ks.ertelmez("Felelős: Jogi osztályvezető (Szabó Eszter)"),
+                  ks.ertelmez("Felelős: Jogi osztályvezető (Kiss Dániel)"))
+        and not ks.azonos(ks.ertelmez("Felelős: Jogi osztályvezető"), ks.ertelmez("Felelős: Jogi osztály")), "")
+    chk("szereplők", "azonos(): a „résztvevő” nem eltérés a konkrét szerephez képest; két konkrét szerep igen",
+        ks.azonos(ks.ertelmez("Résztvevő: Vezérigazgató\nRésztvevő: Jogi osztály"),
+                  ks.ertelmez("Jóváhagyó: Vezérigazgató\nKözreműködő: Jogi osztály"))
+        and not ks.azonos(ks.ertelmez("Felelős: Vezérigazgató"), ks.ertelmez("Jóváhagyó: Vezérigazgató")), "")
+    kf = extract.load_kinyerok(reg)["folyamatfelelos"]
+    resztvevok = {"ertek": ks.ertelmez("Résztvevő: Jogi osztályvezető\nRésztvevő: Vezérigazgató")}
+    chk("felelős", "a szereplők között: szerepkör alapján; a „résztvevő” szereplő nem hiba, a hiányzó szerepkör igen",
+        kf.felelos_a_szereplok_kozott({"ertek": kf.ertelmez("Jogi osztályvezető (Szabó Eszter)")}, resztvevok, {}) == []
+        and [h["kulcs"] for h in kf.felelos_a_szereplok_kozott({"ertek": kf.ertelmez("Gazdasági igazgató")},
+                                                              resztvevok, {})] == ["nincs"], "")
+    np = {}
+    for tipus, szoveg in con.execute("SELECT tipus, szoveg FROM tudaselem_hiba WHERE eset='nem_parositott'"):
+        np.setdefault(tipus, []).append(szoveg)
+    chk("hibalista", "nem_parositott minden kinyerőnél: ha a jelöltje egyik tudáselemhez sem kapcsolható "
+        "(Pénztárkezelés: felelős + lépések; Change Management BIC export: szereplők)",
+        any("Pénztárkezelés" in x for x in np.get("folyamatfelelos", []))
+        and any("Pénztárkezelés" in x for x in np.get("folyamatlepesek", []))
+        and any("Change Management" in x for x in np.get("folyamatszereplok", [])), np)
+    chk("keret", "a BIC Word exportot a tartalma alapján ismeri fel (Cím4: Process graphic + Description of used "
+        "resources), a folyamat neve a cím a Process Landscape sorszáma nélkül",
+        con.execute("SELECT dokumentum_tipus FROM forrasdokumentum WHERE fajl LIKE '%3.1.4 Szerz%'").fetchone()[0]
+        == "bic_word" and elem(con, "folyamatszereplok", "Szerződéskötés")["forras_fajl"].endswith("3.1.4 Szerződéskötés.docx"),
+        "")
 
     # ellenőrzések: tudáselem / jelölt összevetése egy másik tudáselemmel (tudaselemek.json -> ellenorzesek)
     e = elem(con, "folyamatlepesek", "Számlabefogadás")
