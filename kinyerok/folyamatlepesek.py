@@ -17,7 +17,7 @@ from difflib import SequenceMatcher
 from common import norm
 from kinyerok._sablon import Jelolt, Kinyero, kicsi, nagy
 from kinyerok._bic import bic_folyamat
-from kinyerok._raci import matrixok
+from kinyerok import _raci
 from kinyerok._targyak import FOLYAMAT
 
 # ==================================================================================================
@@ -41,10 +41,18 @@ DEFINICIO = {
 #    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
 #    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
+#    ELSŐDLEGES a folyamat RACI-ja: ugyanazok a RACI-források, ugyanabban az elsőbbségi sorrendben, mint a Folyamat
+#    RACI tudáselemnél (kinyerok/folyamatraci.py), így a lépések a folyamat kiválasztott RACI-jának sorai. A RACI-n
+#    kívüli forrás (a folyamatleírás „Lépések” fejezete) csak ezután, kisebb megbízhatósággal, és összevetjük a
+#    RACI-val (elteresek). Két RACI egymás közti eltérése nem itt, hanem a Folyamat RACI hibalistáján van.
 FORRASOK = [
-    {"forras": "bic_word", "szorzo": 1.0},        # ELSŐDLEGES: BIC Word export, „Responsibilities in the process”
-    {"forras": "raci", "szorzo": 0.9},            # RACI-mátrix: a sorok a lépések (ami nincs BIC-ben, de van RACI-ja)
-    {"forras": "folyamatleiras", "szorzo": 0.7},  # folyamatleírás, „Lépések” fejezet
+    {"forras": "bic_word", "szorzo": 1.0},                                    # 1. BIC export RACI-ja
+    {"forras": "folyamatleiras_raci", "szorzo": 1.0, "kotelezo": False},      # 2. folyamatleírásba beszúrt RACI
+    {"forras": "raci", "szorzo": 1.0},                                        # 3. RACI dokumentum
+    {"forras": "one_pager", "szorzo": 0.9, "kotelezo": False},                # 4. egyéb dokumentum RACI-ja
+    {"forras": "felhasznaloi_kezikonyv", "szorzo": 0.9, "kotelezo": False},
+    {"forras": "beallitasi_utmutato", "szorzo": 0.9, "kotelezo": False},
+    {"forras": "folyamatleiras", "szorzo": 0.5},  # RACI nélkül: a folyamatleírás „Lépések” fejezete
 ]
 
 # --- a kinyeréshez használt nevek ---
@@ -52,9 +60,7 @@ FORRASOK = [
 LEPES_FEJEZETEK = ["lépések", "folyamat lépései", "folyamatlépések", "folyamat leírása", "tevékenységek"]
 # a folyamatleírás fejlécének címkéje, amely a folyamat nevét adja (config.json metadata_labels kulcsa)
 FEJLEC_FOLYAMAT = "folyamat"
-# BIC Word export: a lépések fejezete (táblázat: lépés | „R - szerepkör”); a fejlécsor első cellája
-BIC_LEPES_FEJEZETEK = ["responsibilities in the process"]
-BIC_FEJLEC = ["process step", "folyamatlépés", "lépés"]
+# a BIC végrehajtó-jelölése („R - Igénylő”) az összevetésnél nem számít (a lépés a BIC RACI-jából jön: kinyerok/_raci.py)
 _RACI = re.compile(r"^\s*[RACI](\s*[,/]\s*[RACI])*\s*[-–:]\s*\S")  # "R - Igénylő", "A, R - Change manager"
 
 _SORSZAM = re.compile(r"^\s*(\d+[.)]|[-–•*])\s*")
@@ -92,34 +98,33 @@ class Folyamatlepesek(Kinyero):
     # 3. KINYERÉS — forrásonként egy metódus, a FORRASOK neveivel és sorrendjében
     # ==============================================================================================
     def bic_word(self, doc):
-        """BIC Word export, „Responsibilities in the process” táblázat: soronként egy lépés, a végrehajtójával
-        („R - Change manager”). Egy sor a jelöltben: "3. Change jóváhagyása (R - Change jóváhagyó)"."""
-        fz = doc.szakasz(*BIC_LEPES_FEJEZETEK)
-        if fz.cim is None:
+        """BIC Word export, STRUKTÚRAKÉNT: a „Responsibilities in the process” RACI-jának lépései (kinyerok/_raci.py
+        bic_raci), egyszerű szövegként, folytonos sorszámmal; a kiosztás („R - Change manager”) a Folyamat RACI és a
+        szereplők része."""
+        r = _raci.bic_raci(doc)
+        if not r:
             return []
-        lepesek = []
-        for t in fz.tablazatok():
-            for r in t.sorok:
-                cellak = [c.strip() for c in r if c and c.strip()]
-                if not cellak or norm(cellak[0]) in (norm(f) for f in BIC_FEJLEC):
-                    continue
-                raci = [c for c in cellak if _RACI.match(c)]
-                szoveg = [c for c in cellak if c not in raci]
-                if szoveg:
-                    lepesek.append(f"{len(lepesek) + 1}. {' '.join(szoveg)}" + (f" ({'; '.join(raci)})" if raci else ""))
+        hely, adat = r
         nev = bic_folyamat(doc)
-        return [Jelolt(targy={"folyamat": nev} if nev else {}, ertek_szoveg="\n".join(lepesek), hely=fz.hely)]
+        return [_raci_jelolt({"folyamat": nev} if nev else {}, hely, adat)]
 
     def raci(self, doc):
-        """RACI-mátrix (kinyerok/_raci.py): soronként egy lépés, a BIC-hez hasonló jelöléssel:
-        "1. Incidens kivizsgálása (A - Információbiztonsági vezető; R - IT üzemeltetés)". A folyamatot a dokumentum
-        mappája dönti el."""
-        for t, sorok in matrixok(doc)[:1]:  # egy dokumentum egy RACI-mátrixa
-            lepesek = [f"{i}. {tev}" + (" (" + "; ".join(f"{', '.join(b)} - {szk}" for szk, b in kiosztas.items()) + ")"
-                                        if kiosztas else "")
-                       for i, (tev, kiosztas) in enumerate(sorok, start=1)]
-            return [Jelolt(targy={}, ertek_szoveg="\n".join(lepesek), hely=t.hely)]
-        return []
+        """RACI-mátrix (kinyerok/_raci.py), STRUKTÚRAKÉNT: a sorok a lépések, egyszerű szövegként, folytonos
+        sorszámmal ("1. Incidens bejelentése"), az eredeti tagolás és a betűk nélkül (azok a Folyamat RACI és a
+        szereplők részei). A folyamatot a dokumentum mappája dönti el."""
+        r = _raci.raci(doc)
+        if not r:
+            return []
+        hely, adat = r
+        return [_raci_jelolt({}, hely, adat)]
+
+    def folyamatleiras_raci(self, doc):
+        """A folyamatleírásba beszúrt RACI-mátrix sorai (ugyanaz a felismerés, mint a RACI dokumentumnál)."""
+        nev = doc.fejlec(FEJLEC_FOLYAMAT)
+        return [Jelolt(**{**j.__dict__, "targy": {"folyamat": nev} if nev else {}}) for j in self.raci(doc)]
+
+    # egyéb dokumentum (one pager, kézikönyv, útmutató): ha van benne RACI-mátrix, annak a sorai
+    one_pager = felhasznaloi_kezikonyv = beallitasi_utmutato = raci
 
     def folyamatleiras(self, doc):
         """Folyamatleírás, „Lépések” fejezet: bekezdésenként egy lépés; lépéstáblázatnál soronként."""
@@ -151,6 +156,8 @@ class Folyamatlepesek(Kinyero):
           a lépés szövege kicsit más (legalább 80%-ban egyezik)  -> kicsi (átfogalmazva)
           ugyanazok a lépések, más sorrendben                   -> kicsi
           egy lépés csak az egyik forrásban van                 -> nagy"""
+        if a.get("forras") == "raci" and b.get("forras") == "raci":
+            return []  # két RACI eltérése a Folyamat RACI hibalistáján van (kinyerok/folyamatraci.py), nem duplán
         la, lb = _lepesek(a), _lepesek(b)
         out, par, b_szabad = [], [], list(range(len(lb)))
         for i, ka in enumerate(la):
@@ -196,6 +203,14 @@ class Folyamatlepesek(Kinyero):
                               for p in masik["ertek"])
         return [self.talalat(" ".join(sz), szereplo=ismert[sz], lepesek=", ".join(lp), szereplok=szereplok)
                 for sz, lp in talalt.items()]
+
+
+def _raci_jelolt(targy, hely, adat):
+    """RACI-ból jött lépések: egyszerű szövegként, folytonos sorszámmal ("1. Incidens bejelentése"), az eredeti
+    tagolás és a betűk nélkül (azok a Folyamat RACI és a szereplők részei); "forras": "raci" jelzi, hogy a
+    folyamat RACI-jából jön (két RACI eltérését nem itt jelezzük)."""
+    lepesek = [f"{i}. {l['lepes']}" for i, l in enumerate(adat["lepesek"], start=1)]
+    return Jelolt(targy=targy, ertek={"lepesek": lepesek, "forras": "raci"}, ertek_szoveg="\n".join(lepesek), hely=hely)
 
 
 def _lepes_kulcs(s):

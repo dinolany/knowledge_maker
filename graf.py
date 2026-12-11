@@ -119,14 +119,16 @@ def build_graph(con, reg=None):
 
     # jelöltek és hibák tudáselemenként
     jeloltek = defaultdict(list)
-    for j in con.execute("SELECT j.tudaselem_kulcs, j.forras, j.ertek_szoveg, j.hely, j.datum, j.megbizhatosag, "
+    for j in con.execute("SELECT j.tudaselem_kulcs, j.tipus, j.forras, j.ertek, j.ertek_szoveg, j.hely, j.datum, j.megbizhatosag, "
                          "d.fajl FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
                          "WHERE j.tudaselem_kulcs IS NOT NULL ORDER BY j.id"):
         if j["ertek_szoveg"]:
             jeloltek[j["tudaselem_kulcs"]].append({
                 "fajl": j["fajl"], "forras": reg["forrasok"].get(j["forras"], {}).get("megnevezes", j["forras"]),
                 "forras_kod": j["forras"], "ertek_szoveg": j["ertek_szoveg"], "hely": j["hely"], "datum": j["datum"],
-                "megbizhatosag": j["megbizhatosag"]})
+                "megbizhatosag": j["megbizhatosag"],
+                # a RACI jelölt adatként is (a panel mátrixként rajzolja ki)
+                **({"raci": json.loads(j["ertek"])} if j["tipus"] == "folyamatraci" and j["ertek"] else {})})
     hibak, egyeb_hibak = defaultdict(list), []
     for h in con.execute("SELECT * FROM tudaselem_hiba ORDER BY id"):
         item = {"eset": h["eset"], "tipus": reg["tipusok"].get(h["tipus"], {}).get("megnevezes", h["tipus"]),
@@ -150,6 +152,8 @@ def build_graph(con, reg=None):
                           forras=reg["forrasok"].get(r["forras"], {}).get("megnevezes", r["forras"]),
                           forras_hely=r["forras_hely"], forras_datum=r["forras_datum"],
                           megbizhatosag=r["megbizhatosag"], darab=_darab(ertek))
+                if tk == "folyamatraci" and isinstance(ertek, dict):
+                    te["raci"] = ertek  # a panel mátrixként rajzolja ki
                 if _elem_lista(ertek):
                     for item in ertek:
                         if te["gyujto"]:  # kontakt / hivatkozás: saját kártya (az entitás maga az elem)
@@ -274,6 +278,17 @@ HTML = r"""<!DOCTYPE html>
   a.link { color:#2563eb; cursor:pointer; text-decoration:none; } a.link:hover { text-decoration:underline; }
   table.adat { border-collapse:collapse; font-size:13px; } table.adat td { padding:2px 8px 2px 0; vertical-align:top; }
   .ertek { white-space:pre-line; margin-top:5px; font-size:13px; }
+  .raciwrap { overflow-x:auto; margin-top:6px; }
+  table.raci { border-collapse:collapse; font-size:12px; }
+  table.raci th, table.raci td { border:1px solid var(--line); padding:3px 6px; }
+  table.raci th.sz { writing-mode:vertical-rl; transform:rotate(180deg); font-weight:600; max-height:150px;
+    white-space:nowrap; text-align:left; padding:6px 3px; background:#f8fafc; }
+  table.raci td.l { min-width:150px; } table.raci td.n { color:var(--muted); text-align:right; }
+  table.raci td.b { text-align:center; font-weight:700; min-width:24px; }
+  .rR { background:#dbeafe; color:#1e40af; } .rA { background:#fee2e2; color:#991b1b; }
+  .rC { background:#fef9c3; color:#854d0e; } .rI { background:#f1f5f9; color:#475569; }
+  table.raci td.elt { outline:2px solid #f97316; outline-offset:-2px; }
+  .racijel { font-size:11px; color:var(--muted); margin-top:4px; }
   svg text { pointer-events:none; }
   .lbl { font-size:11.5px; fill:#1e293b; paint-order:stroke; stroke:#f6f7fbdd; stroke-width:3.5px; }
   .faded { opacity:.1; } .hidden { display:none; }
@@ -305,6 +320,22 @@ const ALLAPOT = {megbizhato: "elsődleges forrásból", potolt: "gyengébb forr�
                  nincs_dokumentum: "nincs forrásdokumentum"};
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const rov = (s, n) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+// RACI-mátrix táblázatként: sorok a lépések, oszlopok a szerepkörök, a cellában a betűk (a legerősebb színe);
+// ref: a választott RACI -> ahol ettől eltér (más betű, más lépés / szerepkör), a cella ki van emelve
+const _rn = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+function raciTabla(r, ref) {
+  if (!r || !r.lepesek) return "";
+  const rl = ref ? Object.fromEntries(ref.lepesek.map(l => [_rn(l.lepes), Object.fromEntries(Object.entries(l.kiosztas).map(([k, v]) => [_rn(k), v]))])) : null;
+  const sor = (l, i) => { const ka = Object.fromEntries(Object.entries(l.kiosztas).map(([k, v]) => [_rn(k), v]));
+    const masik = rl && rl[_rn(l.lepes)];
+    return `<tr><td class=n>${i + 1}.</td><td class="l${rl && !masik ? " elt" : ""}">${esc(l.lepes)}</td>` + r.szerepkorok.map(sz => {
+      const b = ka[_rn(sz)] || "", elt = masik && (masik[_rn(sz)] || "") !== b;
+      const fo = ["A", "R", "C", "I"].find(x => b.includes(x)) || "";
+      return `<td class="b${fo ? " r" + fo : ""}${elt ? " elt" : ""}" title="${esc(sz)}${elt ? " · a választott RACI-ban: " + esc(masik[_rn(sz)] || "–") : ""}">${esc(b)}</td>`; }).join("") + "</tr>"; };
+  return `<div class=raciwrap><table class=raci><tr><th></th><th></th>${r.szerepkorok.map(sz => `<th class=sz title="${esc(sz)}">${esc(sz)}</th>`).join("")}</tr>
+    ${r.lepesek.map(sor).join("")}</table></div>
+    <div class=racijel>R végrehajtja · A jóváhagyja · C konzultál · I tájékoztatják${rl ? " · narancs keret: eltér a választott RACI-tól" : ""}</div>`;
+}
 const fold = s => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const el = (tag, attrs, parent) => { const x = document.createElementNS(NS, tag);
   for (const k in attrs) x.setAttribute(k, attrs[k]); if (parent) parent.appendChild(x); return x; };
@@ -601,13 +632,15 @@ function fnValaszt(id) {
       ${d.figyelmeztetes.length ? "<h3>Figyelmeztetések</h3>" + d.figyelmeztetes.map(w => `<div class=meta>• ${esc(w)}</div>`).join("") : ""}`;
   } else if (tip === "t") { const t = FN.f.tudaselemek.find(x => x.kulcs === kulcs);
     panel.innerHTML = `<div class=meta>tudáselem · ${esc(fnev(FN.f))}</div><h2>${esc(t.megnevezes)}</h2>${allapotChip(t)}
-      ${t.ertek_szoveg ? `<h3>Érték</h3><div class=ertek>${esc(t.ertek_szoveg)}</div>
+      ${t.raci ? `<h3>RACI-mátrix</h3>${raciTabla(t.raci)}` : t.ertek_szoveg ? `<h3>Érték</h3><div class=ertek>${esc(t.ertek_szoveg)}</div>` : ""}
+      ${t.ertek_szoveg ? `
         <h3>Forrás</h3><div class=meta>${esc(t.forras)} · ${esc(t.forras_hely || "")} · ${esc(t.forras_datum || "?")}</div><div class="mono meta">${esc(t.forras_fajl)}</div>` : ""}
       ${t.hianyzo_dok ? `<h3>Miért nincs</h3><div>Nincs hozzá forrásdokumentum: ${esc(t.hianyzo_dok.join(", "))}. A tudáselemet nem is kerestük.</div>` : ""}
       ${t.allapot === "hianyzik" ? `<h3>Miért nincs</h3><div>A forrásdokumentum megvan, de nem található benne (lásd a hibalistát).</div>` : ""}
       ${t.jeloltek.length > 1 ? `<h3>Jelöltek (${t.jeloltek.length})</h3>` + t.jeloltek.map(j => `<div class=te><b>${esc(j.forras)}</b>
         ${j.fajl === t.forras_fajl ? '<span class="allapot megbizhato">választott</span>' : ""}<div class="mono meta">${esc(j.fajl)}</div>
-        <div class=meta>${esc(j.hely || "")} · ${esc(j.datum || "?")}</div><div class=ertek>${esc(rov(j.ertek_szoveg, 300))}</div></div>`).join("") : ""}
+        <div class=meta>${esc(j.hely || "")} · ${esc(j.datum || "?")}</div>${j.raci ? raciTabla(j.raci, j.fajl === t.forras_fajl ? null : t.raci)
+          : `<div class=ertek>${esc(rov(j.ertek_szoveg, 300))}</div>`}</div>`).join("") : ""}
       ${t.hibak.length ? `<h3>Hibalista (${t.hibak.length})</h3>` + t.hibak.map(hibaHtml).join("") : ""}`;
   } else { panel.innerHTML = entitasPanel(E[kulcs]); }
 }

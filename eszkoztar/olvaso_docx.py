@@ -68,6 +68,45 @@ def _cell_text(tc):
     return " ".join(t for t in (_text(p) for p in tc.iter(W + "p")) if t)
 
 
+def _racs_sor(tr):
+    """Egy táblázatsor cellái a táblázat RÁCSÁN: [(rácsoszlop, cella-elem)]. Az egyesített cella (w:gridSpan) annyi
+    rácsoszlopot foglal, amennyit átfog (a szöveg az elsőben, a többi üres), a sor eleji kihagyás (w:gridBefore)
+    eltolja a sort. Így a sokszorosan felosztott / egyesített („atomtagolt”) táblázatban is ugyanaz az oszlop
+    ugyanazt jelenti minden sorban (pl. a RACI szerepkör-oszlopai)."""
+    gb = tr.find(f"{W}trPr/{W}gridBefore")
+    j = int(gb.get(W + "val", "0")) if gb is not None else 0
+    out = []
+    for tc in tr.findall(W + "tc"):
+        out.append((j, tc))
+        j += _span(tc)
+    return out
+
+
+def _tabla(el):
+    """Táblázat -> (sorok a rácson, lefedés, a cellák rácsoszloppal). A függőlegesen egyesített cella (w:vMerge)
+    folytatása üres; a szöveg nélküli sorok kimaradnak. lefedés: soronként minden rácsoszlopra az őt lefedő cella
+    első rácsoszlopa (egyesítés nélkül önmaga)."""
+    racs = [_racs_sor(tr) for tr in el.findall(W + "tr")]
+    szel = max([0] + [j + _span(tc) for r in racs for j, tc in r])
+    sorok, lefed, cellak = [], [], []
+    for r in racs:
+        sor, fed = [""] * szel, list(range(szel))
+        for j, tc in r:
+            sor[j] = _cell_text(tc)
+            for k in range(j, min(szel, j + _span(tc))):
+                fed[k] = j
+        if any(c.strip() for c in sor):
+            sorok.append(sor)
+            lefed.append(fed)
+            cellak.append(r)
+    return sorok, lefed, cellak
+
+
+def _span(tc):
+    gs = tc.find(f"{W}tcPr/{W}gridSpan")
+    return int(gs.get(W + "val", "1")) if gs is not None else 1
+
+
 def _igaz(el):
     return el is not None and el.get(W + "val", "true") not in ("0", "false", "off")
 
@@ -145,13 +184,13 @@ def _elemek(parent, cfg, stilusok, terulet, renderelt, oldal_kezdet=1, linkcel=N
         oldal += elotte
         tores_volt |= bool(elotte or utana)
         if el.tag == W + "tbl":
-            trs = [tr for tr in el.findall(W + "tr") if any(_cell_text(tc).strip() for tc in tr.findall(W + "tc"))]
-            rows = [[_cell_text(tc) for tc in tr.findall(W + "tc")] for tr in trs]
-            linkek = [{**l, "sor": ri, "oszlop": ci} for ri, tr in enumerate(trs)
-                      for ci, tc in enumerate(tr.findall(W + "tc")) for l in _linkek(tc, linkcel)]
+            rows, lefed, cellak = _tabla(el)
+            linkek = [{**l, "sor": ri, "oszlop": ci} for ri, r in enumerate(cellak)
+                      for ci, tc in r for l in _linkek(tc, linkcel)]
             if rows:
                 out.append(Elem("tablazat", "\n".join(" | ".join(r) for r in rows), oldal=oldal, terulet=terulet,
-                                sorok=rows, linkek=linkek or None))
+                                sorok=rows, racs=lefed if any(f != list(range(len(f))) for f in lefed) else None,
+                                linkek=linkek or None))
         else:
             szoveg = _text(el)
             if szoveg:

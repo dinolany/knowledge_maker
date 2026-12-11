@@ -64,12 +64,14 @@ def tipus_definicio(kod, reg):
                                f"(a tudaselemek.json 'forrasok' része sorolja fel: {', '.join(reg['forrasok'])})")
         if f.get("szorzo") is None:
             raise RuntimeError(f"kinyerok/{kod}.py, FORRASOK: a(z) '{nev}' forrásnak nincs szorzója")
-        ismeretlen = set(f) - {"forras", "szorzo"}
+        ismeretlen = set(f) - {"forras", "szorzo", "kotelezo"}
         if ismeretlen:
             raise RuntimeError(f"kinyerok/{kod}.py, FORRASOK: a(z) '{nev}' forrásnál ismeretlen beállítás: "
-                               f"{', '.join(sorted(ismeretlen))} (csak 'forras' és 'szorzo' lehet)")
+                               f"{', '.join(sorted(ismeretlen))} (csak 'forras', 'szorzo' és 'kotelezo' lehet)")
         forrasok.append(nev)
-        beallitas[nev] = {"megbizhatosag": f["szorzo"]}
+        # kotelezo=False: a forrásdokumentumban nem kötelező az adat (pl. RACI a folyamatleírásban): ha nincs benne,
+        # az nem 'hianyzik', a dokumentum hiánya nem dokumentációs hiány, és nem oszlop a dokumentáltsági mátrixban
+        beallitas[nev] = {"megbizhatosag": f["szorzo"], "kotelezo": f.get("kotelezo", True)}
     from kinyerok._sablon import Kinyero, hiba_definiciok  # a hibaesetek a sablon kinyerőből, egységesen
     gyujto = any(isinstance(c, type) and issubclass(c, Kinyero) and c.tipus == kod and c.GYUJTO for c in vars(mod).values())
     return {**mod.DEFINICIO, "forrasok": forrasok, "forras_beallitas": beallitas, "gyujto": gyujto,
@@ -227,22 +229,24 @@ def resolve(con, reg=None):
                         key=lambda c: (order.index(c["forras"]), -_date_key(c["datum"])))
             dok = dokumentumok[folyamat_kulcs(f)]
             megvan = [x for x in order if dok.get(fdef[x]["dokumentum_tipus"])]
+            kotelezo = [x for x in order if fdef[x].get("kotelezo", True)]
             hiany = hianyok[folyamat_kulcs(f)]
-            if not cs and not megvan:  # nincs miben keresni: dokumentációs hiány, nem a tudáselem hibája
-                for x in order:
+            if not cs and not set(megvan) & set(kotelezo):  # nincs miben keresni: dokumentációs hiány, nem a tudáselem hibája
+                for x in ([] if t.get("opcionalis") else kotelezo):  # opcionális típus (pl. RACI): nem hiány
                     if fdef[x]["dokumentum_tipus"] in elvart:
                         hiany[fdef[x]["dokumentum_tipus"]]["nem_kereshetok"].append(tipus_kod)
                 continue
             if not cs:  # van forrásdokumentum, de nincs benne az adat (vagy a kinyerő nem találja)
                 hiba("hianyzik", f"hianyzik|{kulcs}", kulcs, targy, megnev, f["mappa"], [],
-                     forrasok=", ".join(_kis(fdef[x]["megnevezes"]) for x in order),
-                     dokumentumok=", ".join(sorted({d for x in megvan for d in dok[fdef[x]["dokumentum_tipus"]]})))
+                     forrasok=", ".join(_kis(fdef[x]["megnevezes"]) for x in kotelezo),
+                     dokumentumok=", ".join(sorted({d for x in megvan if x in kotelezo
+                                                    for d in dok[fdef[x]["dokumentum_tipus"]]})))
                 continue
             if t.get("gyujto"):  # gyűjtő típus: elemenként egy tudáselem, választás és összevetés nélkül
                 _gyujto_tudaselem(con, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs)
                 continue
             for x in order[:order.index(cs[0]["forras"])]:  # jobb forrás lenne, de a dokumentuma hiányzik
-                if not dok.get(fdef[x]["dokumentum_tipus"]):
+                if x in kotelezo and not dok.get(fdef[x]["dokumentum_tipus"]):
                     hiany[fdef[x]["dokumentum_tipus"]]["gyengebb"].append(tipus_kod)
             best = cs[0]
             allapot = "megbizhato" if best["forras"] == order[0] else "potolt"
@@ -330,6 +334,8 @@ def forras_dokumentumtipusok(reg):
         if t.get("gyujto"):
             continue
         for x in t["forrasok"]:
+            if not t["forras_beallitas"][x].get("kotelezo", True):  # nem kötelező forrás: nem oszlop
+                continue
             fd = reg["forrasok"][x]
             out.setdefault(fd["dokumentum_tipus"], fd["megnevezes"])
     return out

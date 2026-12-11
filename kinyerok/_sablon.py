@@ -51,13 +51,15 @@ SULYOSSAGOK = ("nagy", "kicsi", "info")
 
 @dataclass
 class Jelolt:
-    """Egy kinyert állítás.
+    """Egy kinyert állítás (szövegként, vagy ha a forrás struktúra, kész adatként is).
     targy: amire vonatkozik, a típus definíciójának tárgymezőivel, pl. {"folyamat": "Számlabefogadás"}
     ertek_szoveg: a forrás szövege változtatás nélkül (üres = a forrás említi a tárgyat, de értéket nem ad)
     hely: hol találtuk (pl. "1. táblázat, 5. sor" vagy "fejléc")"""
     targy: dict
     ertek_szoveg: str
     hely: str = ""
+    ertek: object = None  # KÉSZ ADAT: ha a forrás eleve struktúra (pl. RACI-mátrix), a kinyerő a strukturált értéket
+                          # adja, és nincs ertelmez(); az ertek_szoveg ekkor csak a megjelenítéshez kell
 
 
 def nagy(leiras):

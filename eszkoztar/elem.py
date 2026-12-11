@@ -87,6 +87,8 @@ class Elem:
     sorok: list | None = None
     doboz: tuple | None = None
     csoport: str | None = None   # egy szövegdoboz (PPTX) / egy hasáb-blokk (PDF) elemei közös azonosítóval
+    racs: list | None = None     # táblázatnál (DOCX): soronként minden rácsoszlopra az őt lefedő (egyesített) cella
+                                 # első oszlopa; így a szöveg nélküli rácshely is tudja, melyik cellához tartozik
     linkek: list | None = None   # hivatkozások: [{cim, szoveg, (táblázatnál) sor, oszlop}]
     bizonyossag: float | None = None
     azonosito: str | None = None

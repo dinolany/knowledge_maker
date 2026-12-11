@@ -21,11 +21,13 @@ Lépések új típushoz:
                                                           próbafuttatás adatbázis nélkül: jelöltek, folyamatnév, hibák
   5. py extract.py <mappa>                                éles szinkron (az átírt kinyerő miatt mindent újraolvas)
 
-Jelolt(targy={...}, ertek_szoveg="...", hely="...")
+Jelolt(targy={...}, ertek_szoveg="...", hely="...", ertek=None)
   targy: dict a DEFINICIO["targy"]["mezok"] mezőivel; folyamatnál {"folyamat": "a dokumentum szerinti név"}.
          Ha a dokumentum nem nevezi meg a folyamatot, maradhat üres ({}): akkor a dokumentum mappája dönt
          (a folyamat mappájában lévő, egy folyamatról szóló dokumentum ahhoz a folyamathoz tartozik).
   hely:  a Talalat.hely / Elem.hely / Kijeloles.hely, így a hibalistán látszik, honnan jön az érték.
+  ertek: KÉSZ ADAT, ha a forrás eleve struktúra (pl. RACI-mátrix, kinyerok/_raci.py): ekkor nincs ertelmez(), az
+         ertek_szoveg csak a megjelenítés. Szöveges forrásnál None (az ertelmez() csinál adatot a szövegből).
 
 ELEMI ESZKÖZÖK (eszkoztar/, minden formátumra ugyanúgy: DOCX, PDF, szkennelt PDF, PPTX, Visio, HTML, kép):
 

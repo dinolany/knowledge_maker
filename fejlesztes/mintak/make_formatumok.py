@@ -440,27 +440,50 @@ def _xlsx(path, lapok, kimutatasok=(), lap_linkek=None):
 
 
 def xlsx_raci(path):
-    """RACI-mátrix egy BIC-ben meg nem rajzolt folyamathoz (szereplők és lépések forrása), alatta hivatkozásokkal:
-    cellára tett hivatkozás (látható szöveg + tooltip), mailto: hivatkozás egy csoport nevén, HYPERLINK() képlet, és
-    egy munkafüzeten belüli hivatkozás (nem kell)."""
+    """RACI-mátrix egy BIC-ben meg nem rajzolt folyamathoz (szereplők és lépések forrása), a valódi RACI-k
+    nehézségeivel: jelmagyarázat-táblázat előtte (nem mátrix), két soros fejléc („Szerepkörök” egyesített cella, alatta
+    a nevek), sorszám-oszlop („1.1”), kisbetű és zárójel („i”, „(C)”), üres sor a mátrix közepén (folytatás).
+    Alatta hivatkozások: cellára tett (látható szöveg + tooltip), mailto: egy csoport nevén, HYPERLINK() képlet, és
+    egy munkafüzeten belüli (nem kell)."""
     c = lambda ref, v: f'<c r="{ref}" t="inlineStr"><is><t>{v}</t></is></c>'
+    sor = lambda r, *cs: f'<row r="{r}">' + "".join(cs) + "</row>"
     lap = (f'<?xml version="1.0" encoding="UTF-8"?><worksheet {_X}><sheetData>'
-           f'<row r="1">{c("A1", "Tevékenység")}{c("B1", "Információbiztonsági vezető")}{c("C1", "IT üzemeltetés")}'
-           f'{c("D1", "Service Desk")}</row>'
-           f'<row r="2">{c("A2", "Incidens bejelentése")}{c("C2", "I")}{c("D2", "R")}</row>'
-           f'<row r="3">{c("A3", "Incidens kivizsgálása")}{c("B3", "A")}{c("C3", "R")}{c("D3", "I")}</row>'
-           f'<row r="4">{c("A4", "Incidens lezárása")}{c("B4", "A/R")}{c("C4", "C")}{c("D4", "I")}</row>'
-           f'<row r="6">{c("A6", "Kapcsolódó anyagok")}</row>'
-           f'<row r="7">{c("A7", "Incidenskezelési eljárásrend")}{c("B7", "Biztonsági csoport")}'
-           '<c r="C7" t="str"><f>HYPERLINK("https://wiki.pelda.hu/incidens","Incidens wiki")</f><v>Incidens wiki</v></c>'
-           f'{c("D7", "Lásd: Data")}</row>'
-           '</sheetData><hyperlinks>'
-           '<hyperlink ref="A7" r:id="rId1" tooltip="Az incidenskezelés részletes eljárásrendje"/>'
-           '<hyperlink ref="B7" r:id="rId2"/>'
-           '<hyperlink ref="D7" location="Data!A1" display="Lásd: Data"/>'
+           + sor(1, c("A1", "Jelmagyarázat"))
+           + sor(2, c("A2", "R"), c("B2", "Felelős (végrehajtja)"))
+           + sor(3, c("A3", "A"), c("B3", "Jóváhagyó"))
+           + sor(4, c("A4", "C"), c("B4", "Közreműködő"))
+           + sor(5, c("A5", "I"), c("B5", "Tájékoztatandó"))
+           + sor(7, c("A7", "Biztonsági incidenskezelés – RACI"))
+           + sor(8, c("A8", "#"), c("B8", "Tevékenység"), c("C8", "Szerepkörök"))
+           + sor(9, c("C9", "Információbiztonsági vezető"), c("D9", "IT üzemeltetés"), c("E9", "Service Desk"))
+           + sor(10, c("A10", "1.1"), c("B10", "Incidens bejelentése"), c("D10", "i"), c("E10", "R"))
+           + sor(11, c("A11", "1.2"), c("B11", "Incidens kivizsgálása"), c("C11", "A"), c("D11", "R"), c("E11", "I"))
+           + sor(13, c("A13", "1.3"), c("B13", "Incidens lezárása"), c("C13", "A/R"), c("D13", "(C)"), c("E13", "I"))
+           + sor(15, c("A15", "Kapcsolódó anyagok"))
+           + sor(16, c("A16", "Incidenskezelési eljárásrend"), c("B16", "Biztonsági csoport"),
+                 '<c r="C16" t="str"><f>HYPERLINK("https://wiki.pelda.hu/incidens","Incidens wiki")</f><v>Incidens wiki</v></c>',
+                 c("D16", "Lásd: Data"))
+           + '</sheetData><mergeCells><mergeCell ref="C8:E8"/></mergeCells><hyperlinks>'
+           '<hyperlink ref="A16" r:id="rId1" tooltip="Az incidenskezelés részletes eljárásrendje"/>'
+           '<hyperlink ref="B16" r:id="rId2"/>'
+           '<hyperlink ref="D16" location="Data!A1" display="Lásd: Data"/>'
            '</hyperlinks></worksheet>')
     _xlsx(path, [("RACI", lap, None)], lap_linkek={1: {"rId1": "https://pelda.sharepoint.com/sites/it/incidens_eljarasrend.docx",
                                                         "rId2": "mailto:biztonsag@pelda.hu"}})
+
+
+def pdf_raci(path):
+    """RACI-mátrix PDF-ben, RÁCSVONALAK NÉLKÜL (csak a szöveg oszlopai igazítanak), előtte jelmagyarázat-sorok."""
+    x = [72, 250, 360, 470]
+    sorok = [["Tevékenység", "Jogi osztály", "Ügyfélszolgálat", "Compliance csapat"],
+             ["1. Kérelem befogadása", "I", "R", ""],
+             ["2. Kérelem kivizsgálása", "R", "", "A"],
+             ["3. Válasz megküldése", "C", "R", "A"]]
+    tartalom = [_t(72, 790, "Érintetti kérelmek kezelése – RACI", 14, True),
+                _t(72, 765, "R = végrehajtja, A = jóváhagyja, C = konzultál, I = tájékoztatják", 9)]
+    for i, r in enumerate(sorok):
+        tartalom += [_t(x[j], 720 - 22 * i, v, 10, i == 0) for j, v in enumerate(r) if v]
+    pdf_irasa(path, [tartalom])
 
 
 def xlsx_bic_process_matrix(path):

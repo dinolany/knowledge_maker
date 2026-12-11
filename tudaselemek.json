@@ -5,11 +5,18 @@
     "folyamatlepesek",
     "folyamatszereplok",
     "folyamatkontakt",
-    "folyamathivatkozas"
+    "folyamathivatkozas",
+    "folyamatraci"
   ],
   "forrasok": {
     "folyamatleiras": {
       "megnevezes": "Folyamatleírás",
+      "dokumentum_tipus": "folyamatleiras",
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    },
+    "folyamatleiras_raci": {
+      "megnevezes": "Folyamatleírás (RACI-mátrix)",
       "dokumentum_tipus": "folyamatleiras",
       "datum_mezo": "modositva",
       "datum_megnevezes": "utolsó módosítás"

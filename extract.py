@@ -195,7 +195,7 @@ def candidates(doc, reg, kinyerok, hibak=None):
                     "targy_megnevezes": tudas.targy_megnevezes(t, targy),
                     "parositas": nev_kulcs(targy.get("folyamat")) or None,
                     "ertek_szoveg": text,
-                    "ertek": json.dumps(k.ertelmez(text), ensure_ascii=False),
+                    "ertek": json.dumps(j.ertek if j.ertek is not None else k.ertelmez(text), ensure_ascii=False),
                     "datum": doc.datum, "megbizhatosag": f["megbizhatosag"]})
     return out, warns
 

@@ -90,6 +90,9 @@ def write_docx(path, title, meta, body, modified="2025-01-15"):
             else:
                 parts.append(p_link(elotte, szoveg, cel=cel, tooltip=tooltip))
             continue
+        if kind == "xml":  # nyers WordprocessingML (pl. egyesített cellás táblázat)
+            parts.append(content)
+            continue
         if kind == "h1":
             parts.append(p(content, "Heading1"))
         elif kind == "h2":
@@ -273,7 +276,14 @@ FOLYAMATLEIRASOK = [
       ("table", [["Szereplő", "Szerep"],
                  ["Jogi osztályvezető (Szabó Eszter)", "Felelős"],
                  ["Vezérigazgató", "Jóváhagyó"],
-                 ["Beszerzési csoport", "Közreműködő"]])],
+                 ["Beszerzési csoport", "Közreműködő"]]),
+      # beszúrt RACI-mátrix: a BIC export RACI-jától eltér (aláírás: A, nem R; a jogi osztályvezető I) ->
+      # folyamatraci kis_elteres, a tudáselem a BIC-é (elsőbbség: BIC > folyamatleírás > RACI dokumentum > egyéb)
+      ("h1", "3. RACI"),
+      ("table", [["Tevékenység", "Jogi osztályvezető", "Vezérigazgató", "Beszerzési csoport"],
+                 ["Szerződéstervezet elkészítése", "R", "", ""],
+                 ["Szerződés aláírása", "I", "A", ""],
+                 ["Szerződés iktatása", "", "", "R"]])],
      "2025-09-10"),
     # nincs a Process Landscape-ben (a mappáján kívül van, és nincs ilyen folyamat) -> nem_parositott;
     # nincs dátum a fejlécben -> a fájl metaadata
@@ -360,10 +370,11 @@ def main(cel=None, csendes=False):
         write_bic_docx(OUT / fname, cim, felelos, szerepkorok, lepesek)
         csendes or print("  ", OUT / fname)
     # one pagerek (a kontakt forrása): PPTX és PPT-ből generált PDF, a folyamat Csatolmányok mappájában
-    from make_formatumok import pdf_one_pager, pptx_one_pager, xlsx_raci
+    from make_formatumok import pdf_one_pager, pdf_raci, pptx_one_pager, xlsx_raci
     for fname, gyart in ((csatolmanyok("change") + "/Change Management one pager.pptx", pptx_one_pager),
                          # BIC-ben meg nem rajzolt folyamat, csak RACI-ja van: szereplők és lépések a RACI-ból
                          (csatolmanyok("incidens") + "/Biztonsági incidenskezelés RACI.xlsx", xlsx_raci),
+                         (csatolmanyok("erintett") + "/Érintetti kérelmek RACI.pdf", pdf_raci),
                          (csatolmanyok("szamlabefogadas") + "/Szamlabefogadas_one_pager.pdf", pdf_one_pager)):
         gyart(OUT / fname)
         csendes or print("  ", OUT / fname)

@@ -100,7 +100,7 @@ A folyamatlépések típus:
 |---|---|
 | Mi ez | egy folyamat lépéseinek leírása **egyben**, egy tudáselemként. A kifejtett választ a Copilot LLM-je írja meg belőle. |
 | Forma | `{lepesek: [...]}` sorrendben |
-| Források | 1. **BIC Word export**, „Responsibilities in the process” táblázat, **100%**: soronként a lépés és a végrehajtója („3. Change jóváhagyása (R - Change jóváhagyó)”) · 2. folyamatleírás „Lépések” fejezete, **70%** |
+| Források | 1. **BIC Word export**, „Responsibilities in the process” táblázat, **100%**: ez a BIC RACI-ja lista alakban (lépés | „R - Change jóváhagyó”); a lépések egyszerű szövegként, folytonos sorszámmal („3. Change jóváhagyása”), a kiosztás a Folyamat RACI és a szereplők része · 2–4. a többi RACI-forrás, ugyanabban a sorrendben, mint a Folyamat RACI-nál (folyamatleírásba beszúrt RACI-mátrix 100% · RACI dokumentum 100% · egyéb dokumentum RACI-ja 90%). Így a lépések mindig a folyamat kiválasztott RACI-jának sorai · 5. RACI nélkül: a folyamatleírás „Lépések” fejezete, **50%**. Ezt a RACI-val összevetjük, az eltérés a hibalistára kerül. Két RACI egymás közti eltérése nem itt, hanem a Folyamat RACI hibalistáján van. |
 | Hibák | `hianyzik` · `elter` · `kis_elteres` · `tobb_jelolt` · `nem_parositott` (a sablon kinyerőből) |
 
 A folyamatszereplők típus:
@@ -109,7 +109,7 @@ A folyamatszereplők típus:
 |---|---|
 | Mi ez | a folyamat összes szereplője: **szerepkörök** (a személy neve csak kiegészítő információ), mindegyik a szerepével |
 | Forma | `[{szerep, szerepkor, nev}]`; szerep: `felelős` · `jóváhagyó` · `közreműködő` · `tájékoztatandó` · `résztvevő` |
-| Források | 1. **BIC Word export**, „Description of used resources” táblázat, **100%**: minden sor egy szerepkör, `résztvevő` szereppel · 2. folyamatleírás „Szereplők” fejezete, **70%** |
+| Források | 1. **BIC Word export**, **100%**: a „Responsibilities in the process” táblázat (a BIC RACI-ja) szerepkörei, a szerep a betűkből (A jóváhagyó > R végrehajtó > C közreműködő > I tájékoztatandó); a „Description of used resources” táblázat betű nélküli szerepkörei `résztvevő` szereppel · 2. folyamatleírás „Szereplők” fejezete, **70%** |
 | Összehasonlítás | a szerepkörök halmaza számít (a név nem); a szerep csak akkor, ha mindkét forrás konkrét szerepet ad (a `résztvevő` nem eltérés) |
 | Hibák | `hianyzik` · `elter` · `kis_elteres` · `tobb_jelolt` · `nem_parositott` (a sablon kinyerőből) |
 
@@ -145,7 +145,7 @@ A mostani ellenőrzések:
 | folyamatlépések | `lepes_szereplo_nem_szereplo` | minden lépésleírás (jelölt) ↔ a folyamat szereplői | a lépésben említett szereplő nincs a szereplők között. Szereplőnek az számít, aki bármely folyamat szereplője; a ragozott alakot felismeri, az összetett szót nem („jogi osztálynak” = Jogi osztály, de „jogi osztályvezető” ≠ Jogi osztály). |
 | folyamatfelelős | `felelos_nem_szereplo` | a felelős (tudáselem) ↔ a folyamat szereplői | szerepkör alapján: a felelős szerepköre nincs a szereplők között, vagy a szereplőknél megadott felelős más szerepkör |
 
-A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FORRASOK` listájában forrásonként áll (`{"forras": ..., "szorzo": ...}`; más beállítás nincs, a program érthető hibával jelzi).
+A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FORRASOK` listájában forrásonként áll (`{"forras": ..., "szorzo": ...}`). Egyetlen további, választható beállítás: `"kotelezo": False`. Ez azt jelenti, hogy abban a dokumentumban az adat nem kötelező (pl. RACI-mátrix a folyamatleírásban). Ha nincs benne, az nem `hianyzik` hiba, a dokumentum hiánya nem dokumentációs hiány, és a forrás nem oszlop a dokumentáltsági mátrixban. Más beállítást a program érthető hibával jelez.
 
 ## Kinyerés: közös keret + típusonkénti kinyerők
 
@@ -155,11 +155,12 @@ A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FO
 | [extract.py](extract.py) | A keret: a kinyerők betöltése és futtatása, adatbázis, frissítés, `--szerkezet`, `--proba`. |
 | [kinyerok/_sablon.py](kinyerok/_sablon.py) | **A sablon kinyerő**: `Jelolt`, a `Kinyero` alaposztály, és a hibakezelés egységes menete minden kinyerőre (összehasonlítás, hibaesetek, súlyosság). |
 | [kinyerok/folyamatfelelos.py](kinyerok/folyamatfelelos.py) | Folyamatfelelős (folyamatleírás fejléce). |
-| [kinyerok/folyamatlepesek.py](kinyerok/folyamatlepesek.py) | Folyamatlépések (BIC export lépéstáblázata 1.0 · **RACI-mátrix** 0.9: a sorok a lépések · „Lépések” fejezet 0.7). |
-| [kinyerok/folyamatszereplok.py](kinyerok/folyamatszereplok.py) | Folyamatszereplők (BIC export erőforrás-tábla 1.0 · **RACI-mátrix** 0.9: a szerepkör-oszlopok, a szerep a betűkből, A > R > C > I · „Szereplők” fejezet 0.7). |
+| [kinyerok/folyamatlepesek.py](kinyerok/folyamatlepesek.py) | Folyamatlépések, **elsődlegesen a folyamat RACI-jából** (ugyanazok a RACI-források és ugyanaz a sorrend, mint a Folyamat RACI-nál: BIC export 1.0 · folyamatleírásba beszúrt RACI 1.0 · RACI dokumentum 1.0 · egyéb dokumentum RACI-ja 0.9). Struktúraként: a sorok a lépések, egyszerű szövegként, folytonos sorszámmal. Utána a „Lépések” fejezet 0.5, a RACI-val összevetve. |
+| [kinyerok/folyamatszereplok.py](kinyerok/folyamatszereplok.py) | Folyamatszereplők (BIC export RACI-ja + erőforrás-tábla 1.0 · **RACI-mátrix** 1.0, struktúraként: a szerepkör-oszlopok a fejléc sorrendjében, a szerep a betűkből: A jóváhagyó > R végrehajtó > C közreműködő > I tájékoztatandó · „Szereplők” fejezet 0.7). |
 | [kinyerok/folyamatkontakt.py](kinyerok/folyamatkontakt.py) | Folyamatkontakt, **gyűjtő** típus: a folyamat **minden** dokumentumából (one pager, folyamatleírás, BIC export, kézikönyvek, útmutatók, RACI). Horgony az **e-mail-cím** (a szövegben vagy a mailto-hivatkozás mögött; a link címe az érvényes). A megnevezés ugyanabból a sorból / a link szövegéből, a link tooltipjéből, vagy a fölötte lévő sorból ugyanabban a szövegdobozban / hasábban, táblázatban a sor többi cellájából. Egy kontakt = egy tudáselem: fajta (személy / csoport), megnevezés vagy név + szerepkör, e-mail, telefon, dokumentumok. Hibakeresés nincs. Ha nincs e-mail-cím, a „Kontakt” címke alatti sorok. |
 | [kinyerok/folyamathivatkozas.py](kinyerok/folyamathivatkozas.py) | Kapcsolódó hivatkozások, **gyűjtő** típus, ugyanazzal a módszerrel: horgony az **URL** (http, www., SharePoint, `\\szerver\...`, `file:`), a szövegben vagy a link mögött. Egy hivatkozás = egy tudáselem, a kontakttal azonos módszerrel (megnevezés: a sor felirata, a link szövege, a **tooltip**, vagy a fölötte lévő sor): megnevezés, URL, fajta (SharePoint / fájl / weboldal), dokumentumok. Hibakeresés nincs. Ugyanaz a cím egyszer szerepel (kis-nagybetű, `http://`, `www.`, záró `/`, `?…` és `#…` nem számít). |
-| [kinyerok/_raci.py](kinyerok/_raci.py) | Közös rész: RACI-mátrix felismerése bármely táblázatban (Excel, Word, PDF, HTML): a fejlécsor a szerepkörök, a sorok a tevékenységek, a cellákban R / A / C / I (akár „A/R”). A RACI dokumentum: a fájlnévben „RACI” a Process Landscape alatt. |
+| [kinyerok/folyamatraci.py](kinyerok/folyamatraci.py) | **Folyamat RACI**: a folyamat RACI-mátrixa egyben, **adatként** (`{szerepkorok, lepesek: [{lepes, kiosztas: {szerepkör: betűk}}]}`), elsőbbségi sorrendben: 1. BIC Word export „Responsibilities in the process” táblázata (a BIC RACI-ja lista alakban, „R - szerepkör” cellákkal), 1.0 · 2. a folyamatleírásba beszúrt RACI-mátrix (forrás: `folyamatleiras_raci`, „Folyamatleírás (RACI-mátrix)”), 1.0 · 3. a RACI dokumentum, 1.0 · 4. egyéb dokumentum (one pager, felhasználói kézikönyv, beállítási útmutató) RACI-mátrixa, 0.9. A folyamatleírásban és az egyéb dokumentumban a RACI nem kötelező (`kotelezo: False`). Ha egy folyamatnak több RACI-ja van, a tudáselem az elsőbbségi sorrendben elsőé. Ha eltérnek, hibalista: más betű, vagy a betű csak az egyikben van → `kis_elteres`; egy lépés vagy szerepkör csak az egyikben van → `elter`. A RACI nem szöveg, hanem a dokumentumba csomagolt „adatbázis”: a kinyerő a kész struktúrát adja (`Jelolt.ertek`), nincs szöveggé lapítás és újraértelmezés. Opcionális: ahol nincs RACI, az nem dokumentációs hiány. A szereplők és a lépések ugyanebből a struktúrából is jönnek (1.0). |
+| [kinyerok/_raci.py](kinyerok/_raci.py) | Közös rész: RACI-mátrix felismerése (Excel, Word, PDF, HTML): a fejléc a szerepkörök (több soros is), a sorok a tevékenységek, a cellákban R / A / C / I (akár „A/R”, „(c)”). A jelmagyarázat nem mátrix (legalább 2 szerepkör-oszlop kell); a fejléc nélküli, azonos oszlopszámú táblázat (új oldal, üres sor utáni blokk) folytatás; több mátrixból a legnagyobb. Rácsvonal nélküli PDF-ben az oszlopok a különálló betűk helyéből. A RACI dokumentum: a fájlnévben „RACI” a Process Landscape alatt. |
 | [kinyerok/_horgonyok.py](kinyerok/_horgonyok.py) | Közös rész a kontakthoz és a hivatkozáshoz: horgony (e-mail / URL) keresése szövegben és link mögött, megnevezés a környezetből. |
 | [kinyerok/_targyak.py](kinyerok/_targyak.py) · [kinyerok/_szemelyek.py](kinyerok/_szemelyek.py) · [kinyerok/_bic.py](kinyerok/_bic.py) | Közös részek: a folyamat (tárgy) leírása; szerepkör és személy egy cellából; a BIC export folyamatneve. |
 | [kinyerok/_minta.py](kinyerok/_minta.py) | Kidolgozott példa: ezt kell lemásolni új típushoz. |
@@ -219,6 +220,8 @@ e = doc.szakasz("Hatály").bekezdesek().elso()
 A régi bináris `.doc` / `.ppt` / `.xls` / `.vsd` fájlokat nem olvassa (érthető hibával jelzi): ezeket `.docx` / `.pptx` / `.xlsx` / `.vsdx` formátumba kell menteni.
 
 **Ábrák (Visio).** Az alakzat (`alakzat`) és az összekötő (`kapcsolat`) is elem. Az alakzat szövege mellett megvan a sablonja (`alakzat_tipus`: `Process`, `Decision`, …; a magyar név a `stilus`-ban), és a sáv (swimlane), amelyben áll (`sav`, pl. a szerepkör). A kapcsolatnak megvan a két végpontja és a felirata (pl. *igen* / *nem*). HTML-nél a képtérkép kattintható területei (`<area title=…>`) is alakzatként jönnek.
+
+**Word-táblázat egyesített cellákkal.** A cellák a táblázat rácsára kerülnek: a vízszintesen egyesített cella (`gridSpan`) annyi oszlopot foglal, amennyit átfog (a szöveg az elsőben), a sor eleji kihagyás (`gridBefore`) eltolja a sort, a függőlegesen egyesített cella (`vMerge`) folytatása üres. Így a sokszorosan felosztott („atomtagolt”) táblázatban is minden sorban ugyanaz az oszlop ugyanazt jelenti; az `Elem.racs` megmondja, melyik rácsoszlopot melyik (egyesített) cella fedi le.
 
 **Mátrix (Excel, pl. BIC-export).** A munkalap kitöltött területe táblázat (az üres sorok tagolják külön táblázatokra); az egyesített cellák értéke minden érintett cellába bekerül, így a több soros fejléc (pl. objektumtípus az entitások fölött) oszloponként megvan. A dátumformátumú cella `ÉÉÉÉ.HH.NN.` alakban jön, a képletnek az utoljára mentett értéke. A hely cellacím: *„Mátrix” munkalap, D8 cella*. A `t.matrix(fejlec_sorok=2, cimke_oszlopok=2)` minden kitöltött belső cellát egy kapcsolatként ad vissza: `sor` (a sor címkéi, pl. objektumtípus + tevékenység), `oszlop` (a fejléc szintjei, pl. objektumtípus + entitás), `ertek` (a cella, pl. *végrehajtja*), `hely`.
 
@@ -295,7 +298,7 @@ FOLYAMAT ──dokumentuma──► DOKUMENTUM        (a folyamat mappájában v
 Két nézet:
 
 - **Áttekintés:** a folyamatok (szín: a Process Landscape területe, méret: hány tudáselem van meg, szaggatott üres kör: egy sincs, piros keret: hibás) és a közös entitások (sárga, pl. szerepkörök), amelyek több folyamatot összekötnek. Szűrés területre, entitásokra és a hibás folyamatokra; keresés. Kattintás: részletek; dupla kattintás: folyamatnézet.
-- **Folyamatnézet:** egy folyamat oszlopokban: **Dokumentumok → Tudáselemek → Entitások**. A teli vonal mutatja, melyik dokumentumból lett a tudáselem; a szaggatott a további jelölt, a piros az eltérő jelölt. A hiányzó tudáselem is látszik az okával („nincs forrásdokumentum” vagy „nincs benne”). Közvetlen link: `tudasgraf.html#f=6.2.2.3`.
+- **Folyamatnézet:** egy folyamat oszlopokban: **Dokumentumok → Tudáselemek → Entitások**. A teli vonal mutatja, melyik dokumentumból lett a tudáselem; a szaggatott a további jelölt, a piros az eltérő jelölt. A hiányzó tudáselem is látszik az okával („nincs forrásdokumentum” vagy „nincs benne”). Közvetlen link: `tudasgraf.html#f=6.2.2.3`. A **Folyamat RACI** tudáselemre kattintva a panel a RACI-t mátrixként rajzolja ki: sorok a lépések, oszlopok a szerepkörök, a betűk színezve. A további jelöltek (pl. a folyamatleírás RACI-ja) is mátrixként jelennek meg, és narancs keret jelöli a választott RACI-tól eltérő cellákat.
 
 **Automatikus, típusfüggetlen:** a gráf a tudáselemek szerkezetéből rajzol, egy új tudáselem-típus beállítás nélkül megjelenik rajta. Ha a tudáselem értéke elemek listája, minden elem egy entitás; az entitást a `szerepkor` mező azonosítja (ha nincs, a `nev`), **nem a személy**: a név csak kiegészítő adat (`ELEM_AZONOSITO`, `EL_MINOSITO` a graf.py elején).
 
@@ -439,7 +442,7 @@ A tudáselemet csak ott keressük, ahol van miben: a kinyerő `FORRASOK` listáj
 | ugyanaz a szereplő, más szerep (felelős / jóváhagyó …; a „résztvevő” nem számít) | kicsi | `kis_elteres` |
 | az egyik forrásban nincs név, a szerepkör egyezik | nem eltérés | — |
 
-Lépéseknél: átfogalmazott lépés (legalább 80%-ban egyező szöveg) vagy más sorrend → kicsi; csak az egyik forrásban lévő lépés → nagy. A sorszám, az ékezet és a BIC végrehajtó-jelölése („(R - …)”) nem számít.
+Lépéseknél: átfogalmazott lépés (legalább 80%-ban egyező szöveg) vagy más sorrend → kicsi; csak az egyik forrásban lévő lépés → nagy. A sorszám és az ékezet nem számít.
 
 A mátrix azt is megmutatja, hogy egy hiányzó dokumentum hány tudáselemet tesz nem kereshetővé. Hol látszik:
 
