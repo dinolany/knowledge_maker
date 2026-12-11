@@ -8,8 +8,15 @@ Többhasábos / PPT-ből generált PDF: ahol egy sorban nagy vízszintes rés va
 két darab (két szövegdoboz / hasáb); az egymás alatti, egymást vízszintesen fedő darabokból blokk lesz (egy blokk
 = egy 'csoport', mint a PPTX szövegdoboza), és a bekezdések blokkonként, olvasási sorrendben épülnek.
 
+Elforgatott szöveg (pl. egy RACI-mátrix 90°-ban álló oszlopfejlécei): előre nem tudjuk, mi lesz elforgatva, ezért
+minden betűnél a saját iránya számít (a betű mátrixa: a, b = a szöveg irányvektora). A forgatott betűket a saját
+irányukba vetítve olvassuk (forgatott_szoveg): a soron belül az irány mentén, a sorokat a rá merőleges tengely
+szerint. Így bármilyen szögnél (90°, 270°, 180°, ferde) jó a betűsorrend; a pdfplumber szóépítése csak a vízszintes
+szövegre jó (a 90°-os fejlécből „ylátzso igoJ” lenne). Táblázatban cellánként, a táblázaton kívül soronként.
+
 Korlát: a vonal nélküli (csak szóközökkel igazított) táblázat bekezdésekként jelenik meg.
 """
+import math
 import re
 
 from eszkoztar._cimsor import cimsorok_jelolese
@@ -20,6 +27,83 @@ JEL = re.compile(r"^\s*[•\-–▪●*]\s+")
 FELSOROLAS = re.compile(r"^\s*([•\-–▪●*]|\d+[.)]|[a-z]\))\s+")
 RES_MERET = 3.0    # ekkora vízszintes rés (a betűméret többszöröse) egy sorban: két külön szövegdoboz / hasáb
 BLOKK_TAV = 1.2    # ennél nagyobb függőleges távolság (betűméretben) után a darab új blokkot kezd
+
+
+SOR_TUR_FORG = 0.5   # forgatott szövegnél: ennyi betűméreten belül egy sor (a merőleges tengely mentén)
+SZOKOZ_FORG = 0.2    # forgatott szövegnél: ekkora rés (betűméretben) a betűk között szóköz
+
+
+def _irany(c):
+    """A betű szövegiránya egységvektorként (a mátrix a, b eleme); vízszintes: (1, 0)."""
+    a, b = (c.get("matrix") or (1, 0, 0, 1, 0, 0))[:2]
+    h = math.hypot(a, b) or 1
+    return round(a / h, 3), round(b / h, 3)
+
+
+def forgatott(c):
+    """Nem vízszintes (elforgatott) betű-e."""
+    return c.get("upright") is False or _irany(c) != (1.0, 0.0)
+
+
+def forgatott_sorok(chars):
+    """Betűk -> [(szöveg, doboz)] soronként, minden betű a SAJÁT irányában olvasva (irányonként külön sorok).
+    A doboz (x0, top, x1, bottom) oldalkoordinátában. Vízszintes betűkre is jó (akkor a szokásos olvasás)."""
+    csoport = {}
+    for c in chars:
+        if (c.get("text") or "").strip() or c.get("text") == " ":
+            csoport.setdefault(_irany(c), []).append(c)
+    out = []
+    for (dx, dy), cs in csoport.items():
+        def menten(c):  # az origó a szöveg irányában (PDF-koordináta: y felfelé)
+            m = c["matrix"]
+            return m[4] * dx + m[5] * dy
+
+        def keresztben(c):  # a szövegirányra merőlegesen ("felfelé" a szöveg saját keretében)
+            m = c["matrix"]
+            return -m[4] * dy + m[5] * dx
+        sorok = []
+        for c in sorted(cs, key=lambda c: -keresztben(c)):  # az első sor van legfelül (a szöveg keretében)
+            if sorok and abs(sorok[-1][0] - keresztben(c)) <= SOR_TUR_FORG * (c.get("size") or 10):
+                sorok[-1][1].append(c)
+            else:
+                sorok.append((keresztben(c), [c]))
+        for _, sc in sorok:
+            sc.sort(key=menten)
+            szoveg, veg = "", None
+            for c in sc:
+                kiterj = abs(c["x1"] - c["x0"]) * abs(dx) + abs(c["bottom"] - c["top"]) * abs(dy)
+                if veg is not None and menten(c) - veg > SZOKOZ_FORG * (c.get("size") or 10) and not szoveg.endswith(" "):
+                    szoveg += " "
+                szoveg += c["text"]
+                veg = menten(c) + kiterj
+            szoveg = re.sub(r"\s+", " ", szoveg).strip()
+            if szoveg:
+                out.append((szoveg, (min(c["x0"] for c in sc), min(c["top"] for c in sc),
+                                     max(c["x1"] for c in sc), max(c["bottom"] for c in sc))))
+    return out
+
+
+def forgatott_szoveg(chars):
+    """Betűk -> szöveg (a sorok szóközzel), minden betű a saját irányában olvasva (lásd forgatott_sorok)."""
+    return " ".join(s for s, _ in forgatott_sorok(chars))
+
+
+def _benne(c, doboz):
+    x0, t, x1, b = doboz
+    cx, cy = (c["x0"] + c["x1"]) / 2, (c["top"] + c["bottom"]) / 2
+    return x0 <= cx <= x1 and t <= cy <= b
+
+
+def _tabla_sorai(page, t):
+    """A vonalas táblázat cellái; ahol a cellában elforgatott betű van, a cella szövege a betűk saját irányában."""
+    rows = t.extract()
+    forg = [c for c in page.chars if forgatott(c)]
+    if forg:
+        for i, sor in enumerate(t.rows):
+            for j, doboz in enumerate(sor.cells):
+                if doboz and j < len(rows[i]) and any(_benne(c, doboz) for c in forg):
+                    rows[i][j] = forgatott_szoveg([c for c in page.chars if _benne(c, doboz)])
+    return [[(c or "").replace("\n", " ").strip() for c in r] for r in rows]
 
 
 def _felkover(fontname):
@@ -142,7 +226,9 @@ def olvas(path, cfg):
                 cx, cy = (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2
                 return any(x0 <= cx <= x1 and t <= cy <= b for x0, t, x1, b in dobozok)
 
-            szavak = [w for w in page.extract_words(extra_attrs=["size", "fontname"]) if not tablaban(w)]
+            # a szavak csak a vízszintes betűkből; az elforgatott betűk a saját irányukban olvasva, soronként
+            vizszintes = page.filter(lambda o: o.get("object_type") != "char" or not forgatott(o))
+            szavak = [w for w in vizszintes.extract_words(extra_attrs=["size", "fontname"]) if not tablaban(w)]
             sorok = _sorok(szavak)
             h = page.height
             fej = [s for s in sorok if s["bottom"] < h * fej_sav]
@@ -151,8 +237,10 @@ def olvas(path, cfg):
             folyam = []  # (rendezési kulcs, elem): blokkonként, a blokkon belül fentről lefelé
             for i, b in enumerate(_blokkok(torzs), start=1):
                 folyam += [((b["top"], b["x0"], top), e) for top, e in _bekezdesek(b["sorok"], n, f"{n}.{i}")]
+            for szoveg, (x0, top, x1, bottom) in forgatott_sorok([c for c in page.chars if forgatott(c) and not tablaban(c)]):
+                folyam.append(((top, x0, top), Elem("bekezdes", szoveg, oldal=n)))
             for t in tablak:
-                rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in t.extract()]
+                rows = _tabla_sorai(page, t)
                 rows = [r for r in rows if any(r)]
                 if rows:
                     folyam.append(((t.bbox[1], t.bbox[0], t.bbox[1]), Elem("tablazat", "\n".join(" | ".join(r) for r in rows),

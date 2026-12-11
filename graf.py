@@ -64,7 +64,7 @@ def _elem_cimke(item):
 def _elem_tobbi(item):
     """Az azonosítón és a minősítőn kívüli mezők (pl. a személy neve): kiegészítő adat."""
     azon = next((m for m in ELEM_AZONOSITO if item.get(m)), None)
-    return {k: v for k, v in item.items() if v and k != azon and k not in EL_MINOSITO and k not in ("dokumentumok", "link")}
+    return {k: v for k, v in item.items() if v and k != azon and k not in EL_MINOSITO and k not in ("dokumentumok", "link", "forras")}
 
 
 def _elem_lista(ertek):

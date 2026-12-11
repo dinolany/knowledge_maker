@@ -345,11 +345,11 @@ def _tesztek():
             "lepesek": [{"lepes": "Change jegy nyitása", "kiosztas": {"Igénylő": "R"}},
                         {"lepes": "Change jóváhagyása", "kiosztas": {"Change jóváhagyó": "R"}}]}, e and e["ertek"])
     e = elem(con, "folyamatszereplok", "Change Management")
-    chk("szereplők", "BIC: a szerep a RACI betűiből (R: végrehajtó); az erőforrás-tábla betű nélküli szerepköre "
-        "„résztvevő”",
-        e and e["ertek"] == [{"szerep": "végrehajtó", "szerepkor": "Igénylő", "nev": None},
-                             {"szerep": "végrehajtó", "szerepkor": "Change jóváhagyó", "nev": None},
-                             {"szerep": "résztvevő", "szerepkor": "Change manager", "nev": None}], e and e["ertek"])
+    chk("szereplők", "BIC: ha van RACI, CSAK abból (az erőforrás-tábla nem kell, abban rendszer, dokumentum is lehet); "
+        "a szerep a RACI betűiből (R: végrehajtó); \"forras\": \"raci\" jelzi a RACI-ból jött szereplőt",
+        e and e["ertek"] == [{"szerep": "végrehajtó", "szerepkor": "Igénylő", "nev": None, "forras": "raci"},
+                             {"szerep": "végrehajtó", "szerepkor": "Change jóváhagyó", "nev": None, "forras": "raci"}],
+        e and e["ertek"])
     e = elem(con, "folyamatlepesek", "Szerződéskötés")
     chk("lépések", "BIC export + eltérő folyamatleírás -> a BIC nyer, 'elter' a hibalistán",
         e["forras"] == "bic_word" and "elter" in [h["eset"] for h in e["hibak"]], e)
@@ -369,18 +369,20 @@ def _tesztek():
     chk("szereplők", "van BIC export -> az adja (elsődleges, 100%): a szerepkörök a BIC RACI-jából, a betű szerinti "
         "szereppel (R: végrehajtó)",
         e["ertek"] == [
-            {"szerep": "végrehajtó", "szerepkor": "Jogi osztályvezető", "nev": None},
-            {"szerep": "végrehajtó", "szerepkor": "Vezérigazgató", "nev": None},
-            {"szerep": "végrehajtó", "szerepkor": "Beszerzési csoport", "nev": None}]
+            {"szerep": "végrehajtó", "szerepkor": "Jogi osztályvezető", "nev": None, "forras": "raci"},
+            {"szerep": "végrehajtó", "szerepkor": "Vezérigazgató", "nev": None, "forras": "raci"},
+            {"szerep": "végrehajtó", "szerepkor": "Beszerzési csoport", "nev": None, "forras": "raci"}]
         and e["forras"] == "bic_word" and e["megbizhatosag"] == 1.0 and e["allapot"] == "megbizhato", e)
     e = elem(con, "folyamatszereplok", "Számlabefogadás")
-    chk("szereplők", "nincs BIC export -> a folyamatleírás adja (egy jelölt, 70%, nem az elsődleges forrásból), hiba nélkül",
-        "Fekete Lili" in e["ertek_szoveg"] and e["allapot"] == "potolt" and e["megbizhatosag"] == 0.7
+    chk("szereplők", "nincs RACI -> a folyamatleírás „Szereplők” fejezete adja (egy jelölt, 50%, nem az elsődleges "
+        "forrásból), hiba nélkül",
+        "Fekete Lili" in e["ertek_szoveg"] and e["allapot"] == "potolt" and e["megbizhatosag"] == 0.5
         and e["hibak"] == [], e)
     e = elem(con, "folyamatszereplok", "Szerződéskötés")
     chk("hibalista", "BIC + folyamatleírás, ugyanazok a szerepkörök, de más szereppel (BIC RACI: végrehajtó; "
         "folyamatleírás: felelős / jóváhagyó / közreműködő) -> kis_elteres (nem elter)",
-        [h["eset"] for h in e["hibak"]] == ["kis_elteres"] and e["jeloltek"] == 2 and "más a szerepe" in e["hibak"][0]["szoveg"],
+        [h["eset"] for h in e["hibak"]] == ["kis_elteres"] and e["jeloltek"] == 3 and "más a szerepe" in e["hibak"][0]["szoveg"]
+        and "RACI-mátrix" not in e["hibak"][0]["szoveg"],  # a két RACI (BIC, folyamatleírás) eltérése nem itt van
         e["hibak"])
     ks = extract.load_kinyerok(reg)["folyamatszereplok"]
     chk("szereplők", "azonos(): a szerep nevének írásmódja nem számít, a szereplő és a szerep igen",
@@ -487,7 +489,7 @@ def _tesztek():
     chk("szereplők", "Change Management: egyik szabályzat sem ismeri, de a Process Landscape-ben van -> a BIC "
         "exportból tudáselem, egy jelölt, megbízható, 100%, hiba nélkül",
         e and e["forras"] == "bic_word" and e["allapot"] == "megbizhato" and e["megbizhatosag"] == 1.0
-        and "Change manager" in e["ertek_szoveg"] and e["kulcs"] == "folyamatszereplok|6.2.2.3" and e["hibak"] == []
+        and "Change jóváhagyó" in e["ertek_szoveg"] and e["kulcs"] == "folyamatszereplok|6.2.2.3" and e["hibak"] == []
         and not any("Change Management" in x for x in np.get("folyamatszereplok", [])), e)
     chk("keret", "a BIC Word exportot a tartalma alapján ismeri fel (Cím4: Process graphic + Description of used "
         "resources)",
@@ -573,9 +575,9 @@ def _tesztek():
     chk("szereplők", "RACI-mátrix (nincs BIC-ábra), STRUKTÚRAKÉNT: a szerepkör-oszlopok a szereplők, a fejléc "
         "sorrendjében; a szerep a betűkből (A > R > C > I); 1.0-s súllyal",
         e and e["forras"] == "raci" and e["megbizhatosag"] == 1.0
-        and e["ertek"] == [{"szerep": "jóváhagyó", "szerepkor": "Információbiztonsági vezető", "nev": None},
-                           {"szerep": "végrehajtó", "szerepkor": "IT üzemeltetés", "nev": None},
-                           {"szerep": "végrehajtó", "szerepkor": "Service Desk", "nev": None}], e and e["ertek"])
+        and e["ertek"] == [{"szerep": "jóváhagyó", "szerepkor": "Információbiztonsági vezető", "nev": None, "forras": "raci"},
+                           {"szerep": "végrehajtó", "szerepkor": "IT üzemeltetés", "nev": None, "forras": "raci"},
+                           {"szerep": "végrehajtó", "szerepkor": "Service Desk", "nev": None, "forras": "raci"}], e and e["ertek"])
     e = elem(con, "folyamatraci", "Biztonsági incidenskezelés")
     chk("RACI", "Folyamat RACI tudáselem: a mátrix ADATKÉNT (nem szövegből értelmezve): szerepkörök a fejléc "
         "sorrendjében, lépésenként a kiosztás; 1.0",
@@ -621,6 +623,16 @@ def _tesztek():
         and [x["eset"] for x in hl] == ["elter"] and "folyamatleírás (RACI-mátrix)" not in hl[0]["szoveg"]
         and "folyamatleírás (" in hl[0]["szoveg"].lower(), hl)
     kl = extract.load_kinyerok(reg)["folyamatlepesek"]
+    chk("szereplők", "ELSŐDLEGESEN a folyamat RACI-jából: minden folyamatnál ugyanabból a forrásból, mint a Folyamat RACI",
+        all(elem(con, "folyamatszereplok", f)["forras"] == elem(con, "folyamatraci", f)["forras"]
+            for f in ("Szerződéskötés", "Change Management", "Biztonsági incidenskezelés", "Érintetti kérelmek kezelése")),
+        "")
+    ks = extract.load_kinyerok(reg)["folyamatszereplok"]
+    pa, pb = [{"szerep": "végrehajtó", "szerepkor": "X", "nev": None, "forras": "raci"}], \
+             [{"szerep": "jóváhagyó", "szerepkor": "X", "nev": None, "forras": "raci"}]
+    chk("szereplők", "elteresek(): RACI ↔ RACI nem eltérés itt (a Folyamat RACI-é); RACI ↔ szöveges forrás igen",
+        ks.elteresek(pa, pb) == [] and [x["sulyossag"] for x in ks.elteresek(pa, [{**pb[0], "forras": None}])] == ["kicsi"],
+        ks.elteresek(pa, [{**pb[0], "forras": None}]))
     ra, rb = {"lepesek": ["1. X"], "forras": "raci"}, {"lepesek": ["1. Y"], "forras": "raci"}
     chk("lépések", "elteresek(): RACI ↔ RACI nem eltérés itt; RACI ↔ szöveges forrás igen",
         kl.elteresek(ra, rb) == [] and [x["sulyossag"] for x in kl.elteresek(ra, {"lepesek": ["1. Y"]})] == ["nagy", "nagy"],

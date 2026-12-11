@@ -120,11 +120,14 @@ def _pdf_szavakbol(path):
     szomszédos oszlop között félúton); a fejléc a betűs sorok fölötti sor(ok) szavai oszloponként; a tevékenység az
     első oszlophatártól balra eső szöveg. -> [(hely, sorok)] a _matrix() bemenetének alakjában."""
     import pdfplumber
+    from eszkoztar.olvaso_pdf import forgatott, forgatott_szoveg
     out = []
     with pdfplumber.open(path) as pdf:
         for n, page in enumerate(pdf.pages, start=1):
             sorok = []
-            for w in sorted(page.extract_words(), key=lambda w: (round(w["top"]), w["x0"])):
+            forg = [c for c in page.chars if forgatott(c)]  # elforgatott (pl. 90°-os) fejlécek betűi
+            vizszintes = page.filter(lambda o: o.get("object_type") != "char" or not forgatott(o))
+            for w in sorted(vizszintes.extract_words(), key=lambda w: (round(w["top"]), w["x0"])):
                 if sorok and abs(sorok[-1][0] - w["top"]) <= SOR_TUR:
                     sorok[-1][1].append(w)
                 else:
@@ -164,6 +167,14 @@ def _pdf_szavakbol(path):
                     j = oszlop(w)
                     if j is not None:
                         fej[j + 1] = (fej[j + 1] + " " + w["text"]).strip()
+            # elforgatott fejléc (bármilyen szögben): oszloponként a betűs sorok fölötti forgatott betűk, a saját
+            # irányukban olvasva; ha a szerepkör-oszlopok legalább felénél van ilyen, a fejléc ez (a vízszintes sorok
+            # fölötte, pl. a jelmagyarázat, nem fejléc)
+            elso = min(w["top"] for _, w in betu)
+            forg_fej = [forgatott_szoveg([c for c in forg if c["bottom"] <= elso + SOR_TUR and oszlop(c) == j])
+                        for j in range(len(kp))]
+            if sum(1 for x in forg_fej if x) * 2 >= len(kp):
+                fej = [""] + forg_fej
             tabla.append(fej)
             for si in betus_sorok:
                 r = [""] * (len(kp) + 1)

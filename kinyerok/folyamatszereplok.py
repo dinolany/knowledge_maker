@@ -40,10 +40,18 @@ DEFINICIO = {
 #    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
 #    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
+#    ELSŐDLEGES a folyamat RACI-ja: ugyanazok a RACI-források, ugyanabban az elsőbbségi sorrendben, mint a Folyamat
+#    RACI tudáselemnél (kinyerok/folyamatraci.py), így a szereplők a folyamat kiválasztott RACI-jának szerepkör-
+#    oszlopai, a szerep a betűkből. A RACI-n kívüli forrás (folyamatleírás „Szereplők” fejezete) csak ezután, kisebb
+#    megbízhatósággal, és összevetjük a RACI-val. Két RACI egymás közti eltérése a Folyamat RACI hibalistáján van.
 FORRASOK = [
-    {"forras": "bic_word", "szorzo": 1.0},           # ELSŐDLEGES: BIC Word export, „Description of used resources”
-    {"forras": "raci", "szorzo": 1.0},               # RACI-mátrix, struktúraként (a Folyamat RACI tudáselemmel egyezően)
-    {"forras": "folyamatleiras", "szorzo": 0.7},     # folyamatleírás, „Szereplők” fejezet
+    {"forras": "bic_word", "szorzo": 1.0},                                    # 1. BIC export RACI-ja
+    {"forras": "folyamatleiras_raci", "szorzo": 1.0, "kotelezo": False},      # 2. folyamatleírásba beszúrt RACI
+    {"forras": "raci", "szorzo": 1.0},                                        # 3. RACI dokumentum
+    {"forras": "one_pager", "szorzo": 0.9, "kotelezo": False},                # 4. egyéb dokumentum RACI-ja
+    {"forras": "felhasznaloi_kezikonyv", "szorzo": 0.9, "kotelezo": False},
+    {"forras": "beallitasi_utmutato", "szorzo": 0.9, "kotelezo": False},
+    {"forras": "folyamatleiras", "szorzo": 0.5},  # RACI nélkül: a folyamatleírás „Szereplők” fejezete
 ]
 # A szabályzatok (BIR) felelősségi mátrixa egyelőre NEM forrás: a szabályzat folyamatai nem mindig Process Landscape
 # folyamatok.
@@ -71,6 +79,15 @@ def szerep_nev(s):
     return next((nev for elotag, nev in _SZEREP_NEV if n.startswith(elotag)), (s or "").strip().lower())
 
 
+def _raci_jelolt(targy, hely, adat):
+    """RACI-ból jött szereplők: szerepkörönként a legerősebb betű szerinti szerep (A jóváhagyó > R végrehajtó >
+    C közreműködő > I tájékoztatandó), a fejléc sorrendjében; "forras": "raci" jelzi, hogy a folyamat RACI-jából
+    jön (két RACI eltérését nem itt jelezzük)."""
+    ertek = [{**p, "forras": "raci"} for p in _raci.szereplok(adat)]
+    return Jelolt(targy=targy, ertek=ertek, hely=hely,
+                  ertek_szoveg="\n".join(f"{p['szerep'].capitalize()}: {p['szerepkor']}" for p in ertek))
+
+
 class Folyamatszereplok(Kinyero):
     tipus = "folyamatszereplok"
 
@@ -78,15 +95,17 @@ class Folyamatszereplok(Kinyero):
     # 3. KINYERÉS — forrásonként egy metódus, a FORRASOK neveivel és sorrendjében
     # ==============================================================================================
     def bic_word(self, doc):
-        """BIC Word export, STRUKTÚRAKÉNT: a „Responsibilities in the process” RACI-ja (kinyerok/_raci.py bic_raci):
-        szerepkörönként a legerősebb betű szerinti szerep (A > R > C > I); a „Description of used resources”
-        táblázat (Role | leírás) további szerepkörei, akiknek nincs betűjük, „résztvevő”-ként.
+        """BIC Word export, STRUKTÚRAKÉNT: ha van „Responsibilities in the process” RACI (kinyerok/_raci.py
+        bic_raci), CSAK abból: szerepkörönként a legerősebb betű szerinti szerep (A > R > C > I). Ha nincs RACI,
+        a „Description of used resources” táblázat (Role | leírás) szerepkörei, „résztvevő”-ként.
         A folyamat neve a dokumentum címe, a sorszám nélkül ("6.2.2.3.1 Change Management" -> "Change Management")."""
         nev = bic_folyamat(doc)
         if not nev:
             return []
         r = _raci.bic_raci(doc)
-        ertek = _raci.szereplok(r[1]) if r else []
+        if r:
+            return [_raci_jelolt({"folyamat": nev}, *r)]
+        ertek = []
         fz = doc.szakasz(*BIC_SZEREPLO_FEJEZETEK)
         megvan = {norm(p["szerepkor"]) for p in ertek}
         for t in fz.tablazatok():
@@ -97,7 +116,7 @@ class Folyamatszereplok(Kinyero):
                     megvan.add(norm(szerepkor))
         if not ertek:
             return []
-        return [Jelolt(targy={"folyamat": nev}, ertek=ertek, hely=r[0] if r else fz.hely,
+        return [Jelolt(targy={"folyamat": nev}, ertek=ertek, hely=fz.hely,
                        ertek_szoveg="\n".join(f"{p['szerep'].capitalize()}: {p['szerepkor']}" for p in ertek))]
 
     def raci(self, doc):
@@ -105,12 +124,15 @@ class Folyamatszereplok(Kinyero):
         szerepkör egy szereplő, a szerepe a legerősebb betűje szerint (A jóváhagyó > R végrehajtó > C közreműködő >
         I tájékoztatandó). A folyamatot a dokumentum mappája dönti el."""
         r = _raci.raci(doc)
-        if not r:
-            return []
-        hely, adat = r
-        ertek = _raci.szereplok(adat)
-        return [Jelolt(targy={}, ertek=ertek, hely=hely,
-                       ertek_szoveg="\n".join(f"{p['szerep'].capitalize()}: {p['szerepkor']}" for p in ertek))]
+        return [_raci_jelolt({}, *r)] if r else []
+
+    def folyamatleiras_raci(self, doc):
+        """A folyamatleírásba beszúrt RACI-mátrix szerepkör-oszlopai (ugyanaz a felismerés, mint a RACI dokumentumnál)."""
+        nev = doc.fejlec(FEJLEC_FOLYAMAT)
+        return [Jelolt(**{**j.__dict__, "targy": {"folyamat": nev} if nev else {}}) for j in self.raci(doc)]
+
+    # egyéb dokumentum (one pager, kézikönyv, útmutató): ha van benne RACI-mátrix, annak a szerepkör-oszlopai
+    one_pager = felhasznaloi_kezikonyv = beallitasi_utmutato = raci
 
     def folyamatleiras(self, doc):
         """Folyamatleírás, „Szereplők” fejezet: táblázat (Szereplő | Szerep) vagy 'Szerep: szereplő' bekezdések."""
@@ -157,6 +179,8 @@ class Folyamatszereplok(Kinyero):
           egy szereplő se szerepkörrel, se névvel nincs meg a másik forrásban                 -> nagy
         A szerep (felelős / jóváhagyó / ...) csak akkor számít, ha mindkét forrás megadja: a BIC export
         „résztvevő”-je nem mond ellent a konkrét szerepnek. Ha az egyik forrás nem ad nevet, az nem eltérés."""
+        if a and b and all(p.get("forras") == "raci" for p in a + b):
+            return []  # két RACI eltérése a Folyamat RACI hibalistáján van (kinyerok/folyamatraci.py), nem duplán
         return szemely_elteresek(a, b, szerep=True)
 
 

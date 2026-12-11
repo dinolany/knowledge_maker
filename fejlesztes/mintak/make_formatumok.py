@@ -3,6 +3,7 @@ oldaltöréssel / élőfejjel / listával / borítólappal. A forrásmappába ne
 
   py fejlesztes/mintak/make_formatumok.py
 """
+import math
 import zipfile
 from pathlib import Path
 
@@ -29,6 +30,12 @@ def _pdf_szoveg(s):
 
 def _t(x, y, s, meret=10, felkover=False):
     return f"BT /{'F2' if felkover else 'F1'} {meret} Tf {x} {y} Td {_pdf_szoveg(s)} Tj ET"
+
+
+def _tf(x, y, s, meret=10, felkover=False, szog=90):
+    """Elforgatott szöveg (szog fokban, az óramutatóval ellentétesen): 90 = alulról felfelé, 270 = felülről lefelé."""
+    c, si = round(math.cos(math.radians(szog)), 6), round(math.sin(math.radians(szog)), 6)
+    return f"BT /{'F2' if felkover else 'F1'} {meret} Tf {c} {si} {-si} {c} {x} {y} Tm {_pdf_szoveg(s)} Tj ET"
 
 
 def _vonal(x1, y1, x2, y2):
@@ -484,6 +491,34 @@ def pdf_raci(path):
     for i, r in enumerate(sorok):
         tartalom += [_t(x[j], 720 - 22 * i, v, 10, i == 0) for j, v in enumerate(r) if v]
     pdf_irasa(path, [tartalom])
+
+
+def pdf_raci_forgatott(path, racs=True, szogek=(90, 90, 270, 90), tordelt=False):
+    """RACI-mátrix PDF-ben, ELFORGATOTT oszlopfejlécekkel (keskeny szerepkör-oszlopok, a fejléc 90° / 270°-ban);
+    racs: rácsvonalakkal (vonalas táblázat) vagy anélkül; tordelt: a két szavas fejléc két forgatott sorban."""
+    szerepek = ["Jogi osztály", "Ügyfélszolgálat", "Compliance csapat", "IT üzemeltetés"]
+    lepesek = [("1. Kérelem befogadása", ["I", "R", "", ""]), ("2. Kérelem kivizsgálása", ["R", "", "A", "C"]),
+               ("3. Válasz megküldése", ["C", "R", "A", ""])]
+    x0, w, top, fejm, sm = 272, 24, 740, 110, 18
+    t = [_t(72, 790, "Érintetti kérelmek – RACI", 14, True),
+         _t(72, 765, "R = végrehajtja, A = jóváhagyja, C = konzultál, I = tájékoztatják", 9)]
+    xs = [72, x0] + [x0 + w * (i + 1) for i in range(len(szerepek))]
+    ys = [top, top - fejm] + [top - fejm - sm * (i + 1) for i in range(len(lepesek))]
+    if racs:
+        t += [_vonal(xs[0], y, xs[-1], y) for y in ys] + [_vonal(x, ys[0], x, ys[-1]) for x in xs]
+    t.append(_t(76, top - fejm + 5, "Tevékenység", 10, True))
+    for i, (sz, g) in enumerate(zip(szerepek, szogek)):
+        cx = x0 + w * i + w / 2
+        sorok = sz.split(" ", 1) if tordelt and " " in sz else [sz]
+        for k, s in enumerate(sorok):
+            off = (k - (len(sorok) - 1) / 2) * 10
+            t.append(_tf(cx + 3 + off, top - fejm + 4, s, 9, True, 90) if g == 90
+                     else _tf(cx - 3 - off, top - 4, s, 9, True, 270))
+    for r, (l, betuk) in enumerate(lepesek):
+        y = top - fejm - sm * (r + 1) + 5
+        t.append(_t(76, y, l, 10))
+        t += [_t(x0 + w * i + 9, y, b, 10) for i, b in enumerate(betuk) if b]
+    pdf_irasa(path, [t])
 
 
 def xlsx_bic_process_matrix(path):

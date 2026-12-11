@@ -328,8 +328,56 @@ def main():
             not fm.hasznalhato(rossz, "kep") and any("tesseract" in x for x in fm.hianyzik(rossz, "kep")),
             fm.hianyzik(rossz, "kep"))
 
+    _forgatott_pdf()
+
     print(f"\n{total - fails}/{total} sikeres")
     sys.exit(1 if fails else 0)
+
+
+def _forgatott_pdf():
+    """PDF: elforgatott szöveg (pl. a RACI 90°-os oszlopfejlécei) a betűk saját irányában olvasva."""
+    if not hasznalhato(CFG, "pdf"):
+        print("KIHAGYVA [pdf forgatott]: a formátum ezen a gépen nem használható / ki van kapcsolva")
+        return
+    import math
+    import tempfile
+    from eszkoztar.olvaso_pdf import forgatott_sorok
+    from kinyerok import _raci
+    import make_formatumok as mf
+
+    def betuk(szoveg, szog, x, y, meret=10, sortav=12):
+        """Mesterséges betűk: a sorok egymás alatt (a szöveg saját keretében), szog fokban elforgatva."""
+        c, s = math.cos(math.radians(szog)), math.sin(math.radians(szog))
+        out = []
+        for k, sor in enumerate(szoveg.split("\n")):
+            for i, ch in enumerate(sor):
+                u, v = i * 6, -k * sortav  # a szöveg keretében: u a sor mentén, v felfelé
+                ex, ey = x + u * c - v * s, y + u * s + v * c
+                xs, ys = [ex, ex + 6 * c, ex - meret * s, ex + 6 * c - meret * s], [ey, ey + 6 * s, ey + meret * c, ey + 6 * s + meret * c]
+                out.append({"text": ch, "matrix": (c, s, -s, c, ex, ey), "size": meret, "upright": abs(s) < 1e-6 and c > 0,
+                            "x0": min(xs), "x1": max(xs), "top": 842 - max(ys), "bottom": 842 - min(ys)})
+        return out
+    eset = {szog: [x for x, _ in forgatott_sorok(betuk("Compliance csapat\nIT üzemeltetés", szog, 300, 400))]
+            for szog in (0, 90, 270, 180, 45)}
+    chk("pdf", "elforgatott szöveg BÁRMILYEN szögben (0°, 90°, 270°, 180°, 45°), több sorban is: a betűk a saját "
+        "irányukban, a sorok olvasási sorrendben",
+        all(v == ["Compliance csapat", "IT üzemeltetés"] for v in eset.values()), eset)
+    with tempfile.TemporaryDirectory() as tmp:
+        for nev, racs, szogek, tordelt in (("rácsos, 90° és 270°", True, (90, 90, 270, 90), False),
+                                           ("rácsvonal nélkül, 90° és 270°, két sorba tördelve", False, (90, 270, 90, 90), True),
+                                           ("rácsos, mind 270°, két sorba tördelve", True, (270,) * 4, True)):
+            p = Path(tmp) / "raci.pdf"
+            mf.pdf_raci_forgatott(p, racs=racs, szogek=szogek, tordelt=tordelt)
+            r = _raci.raci(Dokumentum(p, CFG))
+            chk("pdf", f"RACI elforgatott oszlopfejlécekkel ({nev}): a szerepkörök olvashatók, a betűk a helyükön",
+                r and r[1]["szerepkorok"] == ["Jogi osztály", "Ügyfélszolgálat", "Compliance csapat", "IT üzemeltetés"]
+                and r[1]["lepesek"][1] == {"lepes": "Kérelem kivizsgálása", "kiosztas": {
+                    "Jogi osztály": "R", "Compliance csapat": "A", "IT üzemeltetés": "C"}}, r)
+        p = Path(tmp) / "raci.pdf"
+        mf.pdf_raci_forgatott(p, racs=False)
+        sz = [e.szoveg for e in Dokumentum(p, CFG).elemek() if e.tipus == "bekezdes"]
+        chk("pdf", "a táblázaton kívüli elforgatott szöveg is olvasható (nem „ylátzso igoJ”)",
+            "Jogi osztály" in sz and not any("igoJ" in x for x in sz), sz)
 
 
 def _hiba(path, cfg=None):
