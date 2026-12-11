@@ -152,6 +152,9 @@ def build_graph(con, reg=None):
                           megbizhatosag=r["megbizhatosag"], darab=_darab(ertek))
                 if _elem_lista(ertek):
                     for item in ertek:
+                        if te["gyujto"]:  # kontakt / hivatkozás: saját kártya (az entitás maga az elem)
+                            _kartya(elemek, item, fk, tdef, tipus_szin[tk], te)
+                            continue
                         ek = _elem_kulcs(item)
                         e = elemek.setdefault(ek, {"id": ek, "label": _elem_cimke(item), "kapcsolatok": []})
                         minosito = next((item[m] for m in EL_MINOSITO if item.get(m)), None)
@@ -197,11 +200,37 @@ def _folyamat_tudaselemei(fk, tipusok, reg, sorok):
     return out
 
 
+KARTYA_CIMKE = ("nev", "megnevezes", "email", "url")  # a kártya címe: az első kitöltött
+KARTYA_REJTETT = ("dokumentumok", "elofordulasok", "_kulcs", "_megb", "cimke", "tooltip", "link")
+# a kártya fejében: ami a kontaktot / hivatkozást azonosítja, minden folyamatban ugyanaz. Minden más (megnevezés,
+# szerepkör, címke, forrás, megbízhatóság) folyamatonként külön: más folyamatban más szerepben („sapkában”) lehet.
+KARTYA_KOZOS = ("nev", "email", "telefon", "url", "fajta")
+
+
+def _kartya(elemek, item, fk, tdef, szin, te):
+    """Gyűjtő típus eleme (kontakt, hivatkozás) mint entitás-kártya: az adatai, a megbízhatósága, és folyamatonként
+    hol fordul elő (dokumentum, hely, milyen címkével / felirattal, linkként vagy szövegként)."""
+    ek = "e:" + norm(tdef["megnevezes"]) + " " + item["_kulcs"]
+    e = elemek.setdefault(ek, {"id": ek, "label": next((str(item[m]) for m in KARTYA_CIMKE if item.get(m)), "?"),
+                               "kartya": tdef["megnevezes"], "kapcsolatok": []})
+    adatok = {k: v for k, v in item.items() if v and k not in KARTYA_REJTETT and k not in KARTYA_KOZOS}
+    e.setdefault("kozos", {})
+    for k in KARTYA_KOZOS:
+        if item.get(k) and not e["kozos"].get(k):
+            e["kozos"][k] = item[k]
+    te["elemek"].append({"id": ek, "minosito": None, "tobbi": {}, "dokumentumok": item.get("dokumentumok") or []})
+    e["kapcsolatok"].append({"folyamat": fk, "tipus": tdef["megnevezes"], "szin": szin, "minosito": None, "tobbi": {},
+                             "adatok": adatok, "megbizhatosag": item.get("_megb"), "link": bool(item.get("link")),
+                             "dokumentumok": item.get("dokumentumok") or [],
+                             "elofordulasok": item.get("elofordulasok") or []})
+
+
 def _gyujto_doboz(rs):
     """A gyűjtő típus elemenkénti tudáselemei egy dobozként: érték = az elemek listája (elemenként a megbízhatósággal),
     szöveg = soronként egy elem (megbízhatósággal), megbízhatóság = a legjobb elemé."""
     elso = rs[0]
-    ertek = [json.loads(r["ertek"]) for r in rs if r["ertek"]]
+    ertek = [{**json.loads(r["ertek"]), "_kulcs": r["kulcs"].split("|", 2)[2], "_megb": r["megbizhatosag"]}
+             for r in rs if r["ertek"]]
     szoveg = "\n".join(f"{r['ertek_szoveg']} ({round((r['megbizhatosag'] or 0) * 100)}%)" for r in rs)
     return {**{k: elso[k] for k in elso.keys()}, "ertek": json.dumps(ertek, ensure_ascii=False),
             "ertek_szoveg": szoveg, "megbizhatosag": max(r["megbizhatosag"] or 0 for r in rs)}
@@ -243,6 +272,7 @@ HTML = r"""<!DOCTYPE html>
   .stat b { font-size:20px; display:block; }
   .lista { list-style:none; padding:0; margin:0; } .lista li { padding:5px 0; border-bottom:1px solid #f1f5f9; }
   a.link { color:#2563eb; cursor:pointer; text-decoration:none; } a.link:hover { text-decoration:underline; }
+  table.adat { border-collapse:collapse; font-size:13px; } table.adat td { padding:2px 8px 2px 0; vertical-align:top; }
   .ertek { white-space:pre-line; margin-top:5px; font-size:13px; }
   svg text { pointer-events:none; }
   .lbl { font-size:11.5px; fill:#1e293b; paint-order:stroke; stroke:#f6f7fbdd; stroke-width:3.5px; }
@@ -415,7 +445,26 @@ function folyamatPanel(f) {
       ${t.hianyzo_dok ? `<div class=meta>hiányzik: ${esc(t.hianyzo_dok.join(", "))}</div>` : ""}
       ${t.hibak.map(hibaHtml).join("")}</div>`).join("")}`;
 }
+const MEZO_NEV = {fajta: "fajta", megnevezes: "megnevezés", nev: "név", szerepkor: "szerepkör", email: "e-mail",
+                 telefon: "telefon", url: "cím", cimke: "címke"};
+function kartyaPanel(e) {  // kontakt / hivatkozás: maga az entitás egy kártya
+  // fejben a közös, azonosító adatok; folyamatonként külön a szerep (megnevezés, szerepkör), a címkék, a forrás és a
+  // megbízhatóság: más folyamatban más szerepben lehet
+  const ertek = (m, v) => m === "url" ? `<a href="${esc(v)}" target=_blank>${esc(v)}</a>` : m === "email" ? `<a href="mailto:${esc(v)}">${esc(v)}</a>` : esc(v);
+  const tabla = o => Object.keys(o).length ? `<table class=adat>${Object.entries(o).map(([m, v]) => `<tr><td class=meta>${esc(MEZO_NEV[m] || m)}</td><td>${ertek(m, v)}</td></tr>`).join("")}</table>` : "";
+  const fk = [...new Set(e.kapcsolatok.map(k => k.folyamat))];
+  return `<div class=meta>${esc(e.kartya.toLowerCase())}</div><h2>${esc(e.label)}</h2>
+    <div class=meta>${fk.length} folyamatban szerepel</div>
+    ${tabla(e.kozos || {})}
+    <h3>Folyamatonként</h3>${e.kapcsolatok.map(k => `<div class=te>
+      <a class=link onclick="folyamatNezet('${k.folyamat}')"><b>${esc(fnev(F[k.folyamat]))}</b></a>
+      <div class=meta>megbízhatóság: <b>${Math.round((k.megbizhatosag || 0) * 100)}%</b> · ${k.link ? "link mögött" : "csak szövegként (link nélkül)"}</div>
+      ${tabla(k.adatok || {})}
+      <ul class=lista>${(k.elofordulasok || []).map(o => `<li><b>${esc(o.dokumentum.split("/").pop())}</b>${o.hely ? ` <span class=meta>· ${esc(o.hely)}</span>` : ""}
+        <br><span class=meta>${o.cimke || o.megnevezes ? `címke: „${esc(o.cimke || o.megnevezes)}” · ` : "címke nélkül · "}${o.tooltip ? `tooltip: „${esc(o.tooltip)}” · ` : ""}${o.link ? "link" : "szöveg"}</span></li>`).join("")}</ul></div>`).join("")}`;
+}
 function entitasPanel(e) {
+  if (e.kartya) return kartyaPanel(e);
   const by = {}; e.kapcsolatok.forEach(k => (by[k.folyamat] = by[k.folyamat] || []).push(k));
   const szemelyek = [...new Set(e.kapcsolatok.map(k => Object.values(k.tobbi || {}).join(" ")).filter(Boolean))];
   return `<div class=meta>entitás (közös elem)</div><h2>${esc(e.label)}</h2>
@@ -506,7 +555,7 @@ function folyamatNezet(fk) {
                         : t.allapot === "nincs_dokumentum" ? "hiányzik: " + rov((t.hianyzo_dok || []).join(", "), 30) : "a forrásdokumentumban nem található";
     kartya("t:" + t.kulcs, X.te, y0(1) + i * (TH + GAP), TW, TH, {csik: t.szin, dash: van ? "" : "5 4", fill: van ? "#fff" : "#fafafa",
       stroke: t.hibak.length ? "var(--hiba)" : "#e2e8f0", sw: t.hibak.length ? 1.6 : 1, jel: JEL[t.allapot], hiba: t.hibak.length || 0,
-      sorok: [t.megnevezes, masodik, van ? rov(t.gyujto ? t.jeloltek.length + " dokumentumban" : t.forras + (t.forras_datum ? " · " + t.forras_datum : ""), 44) : ""], title: t.ertek_szoveg || ALLAPOT[t.allapot] }); });
+      sorok: [t.megnevezes, masodik, van ? rov(t.gyujto ? new Set(t.jeloltek.map(j => j.fajl)).size + " dokumentumban" : t.forras + (t.forras_datum ? " · " + t.forras_datum : ""), 44) : ""], title: t.ertek_szoveg || ALLAPOT[t.allapot] }); });
   entIds.forEach((id, i) => { const e = E[id], n = new Set(e.kapcsolatok.map(k => k.folyamat)).size;
     kartya("e:" + id, X.ent, y0(2) + i * (EH + GAP), EW, EH, {fill: "#fffbeb", stroke: "#fcd34d", csik: "var(--entitas)",
       sorok: [rov(e.label, 28)], jel: n > 1 ? {t: `${n} folyamat`, bg: "#fef3c7", fg: "#92400e", w: 66} : null, title: e.label }); });
@@ -515,7 +564,9 @@ function folyamatNezet(fk) {
     const p = el("path", {d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`, fill: "none", "marker-end": "url(#nyil)", ...attrs}, eg);
     if (cimke) el("title", {}, p).textContent = cimke; return p; };
   f.tudaselemek.forEach(t => { const tk = FN.kartyak["t:" + t.kulcs], elter = t.hibak.some(h => h.eset === "elter");
+    const voltDok = new Set();
     t.jeloltek.forEach(j => { const dk = FN.kartyak["d:" + j.fajl]; if (!dk) return;
+      if (t.gyujto) { if (voltDok.has(j.fajl)) return; voltDok.add(j.fajl); }  // gyűjtő: dokumentumonként egy él
       const valasztott = t.gyujto || j.fajl === t.forras_fajl;  // gyűjtő típus: minden dokumentumból jön adat
       const p = gorbe(dk, tk, {stroke: valasztott ? t.szin : (elter ? "var(--hiba)" : "#94a3b8"), "stroke-width": valasztott ? 2.6 : 1.4,
         "stroke-dasharray": valasztott ? "" : "6 4", opacity: valasztott ? .95 : .8},

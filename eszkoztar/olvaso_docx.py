@@ -30,16 +30,17 @@ def _text(el):
 
 
 _MEZO_LINK = re.compile(r'HYPERLINK\s+"([^"]+)"')
+_MEZO_TOOLTIP = re.compile(r'\\o\s+"([^"]*)"')  # HYPERLINK "cél" \o "tooltip"
 
 
 def _linkek(el, linkcel):
-    """A bekezdés hivatkozásai: [{cim, szoveg}]: a w:hyperlink elemek (a cél a kapcsolatokból) és a HYPERLINK
-    mezőkódok (pl. HYPERLINK "mailto:x@y.hu")."""
+    """A bekezdés hivatkozásai: [{cim, szoveg, tooltip}]: a w:hyperlink elemek (a cél a kapcsolatokból, a tooltip a
+    w:tooltip) és a HYPERLINK mezőkódok (pl. HYPERLINK "mailto:x@y.hu" \\o "tooltip")."""
     out = []
     for h in el.iter(W + "hyperlink"):
         cel = linkcel.get(h.get(R + "id"))
         if cel:
-            out.append({"cim": cel, "szoveg": _text(h)})
+            out.append({"cim": cel, "szoveg": _text(h), "tooltip": (h.get(W + "tooltip") or "").strip() or None})
     # mezőkód: begin -> instrText (HYPERLINK "cél") -> separate -> a látható szöveg -> end
     kod, latszo, allapot = "", [], None
     for n in el.iter():
@@ -52,7 +53,9 @@ def _linkek(el, linkcel):
             elif t == "end" and allapot:
                 m = _MEZO_LINK.search(kod)
                 if m:
-                    out.append({"cim": m.group(1), "szoveg": "".join(latszo).strip()})
+                    t = _MEZO_TOOLTIP.search(kod)
+                    out.append({"cim": m.group(1), "szoveg": "".join(latszo).strip(),
+                                "tooltip": (t.group(1).strip() or None) if t else None})
                 allapot = None
         elif n.tag == W + "instrText" and allapot == "kod":
             kod += n.text or ""

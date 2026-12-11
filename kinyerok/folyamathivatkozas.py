@@ -28,7 +28,7 @@ DEFINICIO = {
     "leiras": "A folyamat dokumentumaiban lévő hivatkozások (weboldal, SharePoint, fájl, alkalmazás), a megnevezésükkel; "
               "mindegyik a dokumentumaival.",
     "targy": FOLYAMAT,
-    "forma": "{megnevezes, url, fajta, link, dokumentumok} (egy hivatkozás = egy tudáselem); fajta: SharePoint | "
+    "forma": "{megnevezes, url, fajta, link, tooltip, dokumentumok, elofordulasok} (egy hivatkozás = egy tudáselem); fajta: SharePoint | "
              "fájl | weboldal; link: az URL hiperhivatkozás mögött volt (megbízhatóság: MEGBIZHATOSAG). "
              " A jelölt szövege soronként egy hivatkozás: „megnevezés – URL [link]”.",
 }
@@ -61,7 +61,8 @@ MEGBIZHATOSAG = {
 
 class Folyamathivatkozas(Kinyero):
     tipus = "folyamathivatkozas"
-    GYUJTO = True  # a tudáselem a folyamat összes dokumentumának hivatkozásai egyben
+    GYUJTO = True  # egy elem = egy tudáselem, a folyamat összes dokumentumából
+    ELOFORDULAS_MEZOK = ("megnevezes", "tooltip", "link")  # előfordulásonként: felirat, tooltip, link vagy szöveg
 
     # ==============================================================================================
     # 3. KINYERÉS — minden forrásnál ugyanaz: URL mint horgony
@@ -69,10 +70,13 @@ class Folyamathivatkozas(Kinyero):
     def hivatkozasok(self, doc):
         """A dokumentum hivatkozásai: minden URL (a szövegben, vagy http(s) / fájl hivatkozás mögött; a mailto: a
         kontakthoz tartozik) a megnevezésével. Egy jelölt a dokumentumra, soronként egy hivatkozás."""
-        tetelek = hg.dokumentum_tetelek(doc, HORGONY)
-        sorok = list(dict.fromkeys(" – ".join(x for x in (m, c) if x) + (f" {hg.LINK_JEL}" if link else "")
-                                   for m, c, _, _, link in tetelek))
-        return [Jelolt(targy={}, ertek_szoveg="\n".join(sorok), hely=tetelek[0][3])] if sorok else []
+        out, latott = [], set()
+        for m, c, _, hely, link, tooltip in hg.dokumentum_tetelek(doc, HORGONY):  # előfordulásonként egy jelölt
+            sor = " – ".join(x for x in (m, c) if x) + hg.jelek(link, tooltip)
+            if (sor, hely) not in latott:
+                latott.add((sor, hely))
+                out.append(Jelolt(targy={}, ertek_szoveg=sor, hely=hely))
+        return out
 
     one_pager = folyamatleiras = bic_word = felhasznaloi_kezikonyv = beallitasi_utmutato = raci = bic_abra = hivatkozasok
 
@@ -80,13 +84,13 @@ class Folyamathivatkozas(Kinyero):
         """Soronként „megnevezés – URL” -> [{megnevezes, url, fajta}]."""
         out = []
         for sor in (szoveg or "").split("\n"):
-            sor, link = hg.link_jel(sor)
+            sor, link, tooltip = hg.link_jel(sor)
             m = hg.URL.search(sor)
             if not m:
                 continue
             url = m.group(0).rstrip(".,;:)]}>'\"")
             megnev = hg.tisztit(sor[:m.start()], HORGONY) or None
-            out.append({"megnevezes": megnev, "url": url, "fajta": _fajta(url), "link": link})
+            out.append({"megnevezes": megnev, "url": url, "fajta": _fajta(url), "link": link, "tooltip": tooltip})
         return out
 
     # ==============================================================================================

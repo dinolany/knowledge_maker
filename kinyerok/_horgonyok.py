@@ -51,28 +51,40 @@ def web(cim):
 
 
 LINK_JEL = "[link]"  # a jelölt szövegében: ez a cím link mögött volt (mailto: / hiperhivatkozás), nem csak szöveg
+_TOOLTIP_JEL = re.compile(r"\s*\[tooltip: (.*?)\]\s*$")  # a jelölt szövegében: a link tooltipje
+
+
+def jelek(link, tooltip):
+    """A jelölt sorának vége: [link] és / vagy [tooltip: ...]."""
+    return (f" {LINK_JEL}" if link else "") + (f" [tooltip: {tooltip}]" if tooltip else "")
 
 
 def link_jel(sor):
-    """(sor a jel nélkül, link volt-e)"""
-    return (sor.replace(LINK_JEL, "").rstrip(), True) if LINK_JEL in sor else (sor, False)
+    """(sor a jelek nélkül, link volt-e, tooltip vagy None)"""
+    m = _TOOLTIP_JEL.search(sor)
+    tooltip = m.group(1).strip() if m else None
+    sor = sor[:m.start()] if m else sor
+    return (sor.replace(LINK_JEL, "").rstrip(), True, tooltip) if LINK_JEL in sor else (sor, False, tooltip)
 
 
 def talalatok(e, h):
-    """Az elem horgonyai sorrendben: [(cím, előtte, utána, link)]; link: a cím hivatkozás mögött is ott van. A link címe az érvényes, ha a látható szöveg mást mutat
+    """Az elem horgonyai sorrendben: [(cím, előtte, utána, link)]; link: a hivatkozás ({cim, szoveg, tooltip}), ha a
+    cím hivatkozás mögött is ott van, különben None. A link címe az érvényes, ha a látható szöveg mást mutat
     (pl. 'Kontakt_kiss@...' -> 'kiss@...'); csak a link mögött lévő horgonynál az 'előtte' a link látható szövege."""
-    linkek = [(c, l.get("szoveg") or "") for l in e.linkek or [] if "sor" not in l for c in [h.link_cim(l["cim"])] if c]
+    linkek = [(c, l) for l in e.linkek or [] if "sor" not in l for c in [h.link_cim(l["cim"])] if c]
     out, eleje = [], 0
     for m in h.minta.finditer(e.szoveg):
         cim = h.szovegbol(m.group(0))
-        link = next((lc for lc, _ in linkek if cim.lower().endswith(lc.lower()) or lc.lower().endswith(cim.lower())), None)
-        out.append((link or cim, e.szoveg[eleje:m.start()], e.szoveg[m.end():], link is not None))
+        lc, link = next(((lc, l) for lc, l in linkek if cim.lower().endswith(lc.lower()) or lc.lower().endswith(cim.lower())),
+                        (None, None))
+        out.append((lc or cim, e.szoveg[eleje:m.start()], e.szoveg[m.end():], link))
         eleje = m.end()
-    for lc, latszo in linkek:
+    for lc, link in linkek:
+        latszo = link.get("szoveg") or ""
         if not any(c == lc for c, _, _, _ in out):
             if not latszo.strip() or norm(latszo) in {norm(x) for x in ALTALANOS_LINKSZOVEG}:
                 latszo = e.szoveg.replace(latszo, " ") if latszo.strip() else e.szoveg  # a sor többi része
-            out.append((lc, latszo, "", True))
+            out.append((lc, latszo, "", link))
     if len(out) > 1:  # több horgony egy sorban: a horgony utáni rész a következőé
         out = [(c, elotte, "", link) for c, elotte, _, link in out]
     return out
@@ -116,7 +128,9 @@ def _csak_telefon(e, h):
 
 
 def bekezdes_tetelek(e, h, tel=False):
-    """Egy bekezdés horgonyai -> [(megnevezés, cím, telefon, link)]. tel=True: telefonszám is (ugyanabból a sorból, vagy a
+    """Egy bekezdés horgonyai -> [(megnevezés, cím, telefon, link)]; link: a hivatkozás dict vagy None.
+    A megnevezés sorrendje: ugyanabban a sorban (előtte / utána, vagy a link beszédes szövege) -> a link tooltipje ->
+    fölötte, ugyanabban az egységben. tel=True: telefonszám is (ugyanabból a sorból, vagy a
     közvetlenül alatta / fölötte lévő, csak telefonszámos sorból)."""
     out = []
     cimek = talalatok(e, h)
@@ -125,6 +139,8 @@ def bekezdes_tetelek(e, h, tel=False):
         if not megnev and not mondat:
             megnev, mondat = megnevezes(utana, h)
         t = telefon(elotte + " " + utana) if tel else None
+        if not megnev and link and link.get("tooltip"):  # a link tooltipje (képernyőtipp)
+            megnev, mondat = megnevezes(link["tooltip"], h)
         if not megnev and not mondat and len(cimek) == 1:  # fölötte, ugyanabban az egységben
             for f in list(e.elotte())[::-1][:FELFELE_MAX if e.csoport is not None else 1]:
                 if f.tipus == "tablazat" or (e.csoport is not None and f.csoport != e.csoport) or talalatok(f, h):
@@ -151,23 +167,30 @@ def tabla_tetelek(e, h, tel=False):
     """Táblázat: soronként a horgonyok (a cellákban vagy a cella hivatkozásában); a megnevezés a sor többi cellája."""
     out = []
     for ri, sor in enumerate(e.sorok):
-        linkek = [c for l in e.linkek or [] if l.get("sor") == ri for c in [h.link_cim(l["cim"])] if c]
-        cimek = list(dict.fromkeys([h.szovegbol(m.group(0)) for c in sor for m in h.minta.finditer(c)] + linkek))
-        lk = {x.lower() for x in linkek}
+        linkek = {c.lower(): l for l in e.linkek or [] if l.get("sor") == ri for c in [h.link_cim(l["cim"])] if c}
+        cimek = list(dict.fromkeys([h.szovegbol(m.group(0)) for c in sor for m in h.minta.finditer(c)]
+                                   + [h.link_cim(l["cim"]) for l in linkek.values()]))
         if not cimek:
             continue
         nevek = [n for n in (megnevezes(c, h)[0] for c in sor) if n]
         t = next((x for x in (telefon(c) for c in sor) if x), None) if tel else None
-        out += [("; ".join(nevek) if len(cimek) == 1 else None, c, t, c.lower() in lk) for c in cimek]
+        for c in cimek:
+            link = linkek.get(c.lower())
+            megnev = "; ".join(nevek) if len(cimek) == 1 and nevek else None
+            if not megnev and link and link.get("tooltip"):
+                megnev = megnevezes(link["tooltip"], h)[0]
+            out.append((megnev, c, t, link))
     return out
 
 
 def dokumentum_tetelek(doc, h, tel=False):
-    """A dokumentum törzsének összes horgonya: [(megnevezés, cím, telefon, hely, link)], ismétlés nélkül."""
+    """A dokumentum törzsének összes horgonya: [(megnevezés, cím, telefon, hely, link, tooltip)], ismétlés nélkül;
+    link: hivatkozás mögött is ott volt-e (bool) · tooltip: a link tooltipje, ha van."""
     out, latott = [], set()
     for e in doc.elemek():
         for megnev, cim, t, link in (tabla_tetelek(e, h, tel) if e.tipus == "tablazat" else bekezdes_tetelek(e, h, tel)):
-            if (megnev, cim, t, link) not in latott:
-                latott.add((megnev, cim, t, link))
-                out.append((megnev, cim, t, e.hely, link))
+            tetel = (megnev, cim, t, e.hely, link is not None, (link or {}).get("tooltip"))
+            if tetel not in latott:
+                latott.add(tetel)
+                out.append(tetel)
     return out

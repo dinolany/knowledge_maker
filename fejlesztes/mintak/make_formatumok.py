@@ -235,10 +235,12 @@ def pptx_irasa(path, diak, linkek=None):
 
 
 def _sp_linkkel(sorok):
-    """Szövegdoboz, amelynek soraiban hivatkozás is lehet: [[(szöveg, rId vagy None), ...], ...]."""
+    """Szövegdoboz, amelynek soraiban hivatkozás is lehet: [[(szöveg, rId vagy None[, tooltip]), ...], ...]."""
+    def hl(rid, tt=None):
+        return (f'<a:hlinkClick r:id="{rid}"' + (f' tooltip="{tt}"' if tt else "") + "/>") if rid else ""
     ps = "".join("<a:p>" + "".join(
-        f'<a:r><a:rPr lang="hu-HU" sz="1200">' + (f'<a:hlinkClick r:id="{rid}"/>' if rid else "") + f"</a:rPr><a:t>{t}</a:t></a:r>"
-        for t, rid in sor) + "</a:p>" for sor in sorok)
+        f'<a:r><a:rPr lang="hu-HU" sz="1200">' + hl(*x[1:]) + f"</a:rPr><a:t>{x[0]}</a:t></a:r>"
+        for x in sor) + "</a:p>" for sor in sorok)
     return (f'<p:sp><p:nvSpPr><p:cNvPr id="3" name="y"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
             f'<p:spPr/><p:txBody><a:bodyPr/>{ps}</p:txBody></p:sp>')
 
@@ -257,7 +259,7 @@ def pptx_one_pager(path):
         # csoport: a megnevezés fölötte, a látható cím a link mögötti címtől eltér (Kontakt_ előtag)
         _sp_linkkel([[("Change Advisory Board", None)], [("Kontakt_cab@pelda.hu", "rId7")]]),
         # csoport: a cím csak a link mögött van, a látható szöveg a megnevezés
-        _sp_linkkel([[("Hibabejelentés: ", None), ("Service Desk", "rId8")]]),
+        _sp_linkkel([[("Hibabejelentés: ", None), ("Service Desk", "rId8", "IT Service Desk – hibabejelentés")]]),
     ])], {1: {"rId7": "mailto:cab@pelda.hu", "rId8": "mailto:servicedesk@pelda.hu?subject=Change"}})
 
 

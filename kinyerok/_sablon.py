@@ -140,22 +140,26 @@ class Kinyero:
 
     def elem_szoveg(self, elem):
         """Gyűjtő típusnál egy elem (egy tudáselem) szövege a listákban. Felülírható."""
-        return " – ".join(str(v) for k, v in elem.items() if v and k != "dokumentumok")
+        return " – ".join(str(v) for k, v in elem.items() if v and k not in ("dokumentumok", "elofordulasok"))
 
     def elem_megbizhatosag(self, elem, szorzo):
         """Gyűjtő típusnál egy elem (egy tudáselem) megbízhatósága; szorzo: a legjobb forrásáé (FORRASOK). Felülírható."""
         return szorzo
 
+    ELOFORDULAS_MEZOK = ()  # gyűjtő típus: ezek a mezők előfordulásonként is megmaradnak (pl. az eredeti címke)
+
     def egyesit(self, jeloltek):
-        """Gyűjtő típus (rögzített): [(érték: elemlista, dokumentum), ...] a FORRASOK sorrendjében -> egy elemlista.
-        Ugyanaz az elem (elem_kulcs) egyszer szerepel, a "dokumentumok" listájában az összes dokumentummal; ha egy
-        mezője üres, egy későbbi dokumentum kitöltheti (pl. a telefonszám csak a másikban van)."""
+        """Gyűjtő típus (rögzített): [(érték: elemlista, dokumentum, hely), ...] a FORRASOK sorrendjében -> egy
+        elemlista. Ugyanaz az elem (elem_kulcs) egyszer szerepel; ha egy mezője üres, egy későbbi előfordulás kitöltheti
+        (pl. a telefonszám csak a másik dokumentumban van). Minden elemhez:
+          dokumentumok   az összes dokumentum, ahol szerepel
+          elofordulasok  [{dokumentum, hely, + ELOFORDULAS_MEZOK}]: hol pontosan, és ott milyen címkével / formában"""
         out, hol = [], {}
-        for ertek, dok in jeloltek:
+        for ertek, dok, hely in jeloltek:
             for elem in ertek or []:
                 k = self.elem_kulcs(elem)
                 if k not in hol:
-                    hol[k] = {**elem, "dokumentumok": []}
+                    hol[k] = {**elem, "dokumentumok": [], "elofordulasok": []}
                     out.append(hol[k])
                 x = hol[k]
                 for m, v in elem.items():
@@ -163,6 +167,9 @@ class Kinyero:
                         x[m] = v
                 if dok not in x["dokumentumok"]:
                     x["dokumentumok"].append(dok)
+                elo = {"dokumentum": dok, "hely": hely, **{m: elem.get(m) for m in self.ELOFORDULAS_MEZOK}}
+                if elo not in x["elofordulasok"]:
+                    x["elofordulasok"].append(elo)
         return out
 
     def talalat(self, kulcs, sulyossag=None, **helyorzok):

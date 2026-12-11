@@ -71,7 +71,8 @@ class Elem:
     alakzat_tipus  a sablon (master) neve, pl. 'Process', 'Decision', 'Swimlane' (a magyar név a 'stilus'-ban)
     sav            alakzatnál: a sáv (swimlane) felirata, amelyben áll, pl. a szerepkör
     csoport    ami összetartozik: PPTX-nél egy szövegdoboz, PDF-nél egy hasáb-blokk (None: nem ismert, pl. DOCX)
-    linkek     a szövegben lévő hivatkozások (PPTX, PDF): [{"cim": "mailto:x@y.hu", "szoveg": a látható szöveg}];
+    linkek     a szövegben lévő hivatkozások (PPTX, PDF): [{"cim": "mailto:x@y.hu", "szoveg": a látható szöveg, "tooltip": a link
+               elemleírása (képernyőtipp), ha van}];
                táblázatnál a cella is ("sor", "oszlop", 0-tól)
     forras, cel    kapcsolatnál: a két összekötött alakzat (Elem)"""
     tipus: str

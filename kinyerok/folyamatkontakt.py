@@ -31,7 +31,7 @@ DEFINICIO = {
     "leiras": "Akihez vagy amely csoporthoz a folyamattal kapcsolatban fordulni lehet: megnevezés, e-mail, telefon; "
               "a folyamat összes dokumentumából, mindegyik a dokumentumaival.",
     "targy": FOLYAMAT,
-    "forma": "{fajta, megnevezes, nev, szerepkor, email, telefon, link, dokumentumok} (egy kontakt = egy tudáselem); "
+    "forma": "{fajta, megnevezes, nev, szerepkor, email, telefon, link, cimke, tooltip, dokumentumok, elofordulasok} (egy kontakt = egy tudáselem); "
              "fajta: személy (van személynév) | csoport (csak megnevezés, pl. „IT Service Desk”) | None (csak "
              "e-mail-cím); link: az e-mail-cím mailto: hivatkozás mögött volt (megbízhatóság: MEGBIZHATOSAG). "
              " A jelölt szövege soronként egy kontakt: „megnevezés – e-mail, telefon "
@@ -85,7 +85,8 @@ _BELSO = {norm(c): mezo for mezo, cs in BELSO_CIMKEK.items() for c in cs}
 
 class Folyamatkontakt(Kinyero):
     tipus = "folyamatkontakt"
-    GYUJTO = True  # a tudáselem a folyamat összes dokumentumának kontaktjai egyben
+    GYUJTO = True  # egy elem = egy tudáselem, a folyamat összes dokumentumából
+    ELOFORDULAS_MEZOK = ("cimke", "tooltip", "link")  # előfordulásonként: címke, a link tooltipje, link vagy szöveg
 
     # ==============================================================================================
     # 3. KINYERÉS — minden forrásnál ugyanaz: e-mail-cím mint horgony
@@ -95,15 +96,16 @@ class Folyamatkontakt(Kinyero):
         telefonszámával (kinyerok/_horgonyok.py). Ha a dokumentumban nincs e-mail-cím, és PPTX / PDF (pl. one pager):
         a „Kontakt” címke alatti sorok. Egy jelölt a dokumentumra, soronként egy kontakt („megnevezés – e-mail, tel”)."""
         tetelek = hg.dokumentum_tetelek(doc, HORGONY, tel=True)
-        sorok = [" – ".join(x for x in (m, c) if x) + (f", {t}" if t else "") + (f" {hg.LINK_JEL}" if link else "")
-                 for m, c, t, _, link in tetelek]
-        hely = tetelek[0][3] if tetelek else None
-        if not sorok and doc.formatum in ("pptx", "pdf"):
+        out, latott = [], set()
+        for m, c, t, hely, link, tooltip in tetelek:  # előfordulásonként egy jelölt, a saját helyével
+            sor = " – ".join(x for x in (m, c) if x) + (f", {t}" if t else "") + hg.jelek(link, tooltip)
+            if (sor, hely) not in latott:
+                latott.add((sor, hely))
+                out.append(Jelolt(targy={}, ertek_szoveg=sor, hely=hely))
+        if not out and doc.formatum in ("pptx", "pdf"):
             for t in doc.elemek().cimkes_blokkok(KONTAKT_CIMKEK, belso=list(_BELSO), legfeljebb=LEGFELJEBB_SOR):
-                hely = hely or t.hely
-                sorok += [s for s in t.ertek.split("\n") if s.strip() and s not in sorok]
-        sorok = list(dict.fromkeys(sorok))
-        return [Jelolt(targy={}, ertek_szoveg="\n".join(sorok), hely=hely)] if sorok else []
+                out.append(Jelolt(targy={}, ertek_szoveg=t.ertek, hely=t.hely))
+        return out
 
     one_pager = folyamatleiras = bic_word = felhasznaloi_kezikonyv = beallitasi_utmutato = raci = bic_abra = kontaktok
 
@@ -113,17 +115,22 @@ class Folyamatkontakt(Kinyero):
         fajta: személy, ha van személynév; csoport, ha csak megnevezés; None, ha csak e-mail-cím."""
         out, akt = [], None
         for sor in (szoveg or "").split("\n"):
-            sor, link = hg.link_jel(sor)
+            sor, link, tooltip = hg.link_jel(sor)
             adat = _sor_adatai(sor)
+            m = EMAIL.search(sor)
+            if m:  # az eredeti címke: ami az e-mail-cím előtt állt (pl. „Kontakt_”, „Számlázási csoport”)
+                adat["cimke"] = sor[:m.start()].strip(" –—-,;:") or None
             if not adat:
                 continue
-            if akt is None or any(akt.get(k) for k in adat):
+            if akt is None or any(akt.get(k) for k in adat if k not in ("cimke", "tooltip")):
                 akt = {"fajta": None, "megnevezes": None, "nev": None, "szerepkor": None, "email": None, "telefon": None,
-                       "link": False}
+                       "link": False, "cimke": None, "tooltip": None}
                 out.append(akt)
             akt.update(adat)
             if link and adat.get("email"):
                 akt["link"] = True
+            if tooltip and adat.get("email"):
+                akt["tooltip"] = tooltip
         for k in out:  # név nélkül a megnevezés nem szerepkör, hanem a kontakt (csoport) neve
             if not k["nev"] and k["szerepkor"]:
                 k["megnevezes"], k["szerepkor"] = k["szerepkor"], None

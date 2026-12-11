@@ -442,8 +442,10 @@ def _tesztek():
     def kt(fajta, megnevezes=None, nev=None, szerepkor=None, email=None, telefon=None, link=False):
         return {"fajta": fajta, "megnevezes": megnevezes, "nev": nev, "szerepkor": szerepkor, "email": email, "telefon": telefon,
                 "link": link}
+    def tiszta(x):
+        return {k: v for k, v in x.items() if k not in ("dokumentumok", "elofordulasok", "cimke", "tooltip")}
     def doksi_nelkul(es):
-        return [{k: v for k, v in x["ertek"].items() if k != "dokumentumok"} for x in es]
+        return [tiszta(x["ertek"]) for x in es]
     es = elemek(con, "folyamatkontakt", "Change Management")
     chk("kontakt", "PPTX: e-mail-cím a szövegben és a link mögött; a megnevezés ugyanabban a sorban vagy fölötte, "
         "ugyanabban a szövegdobozban; a link címe az érvényes („Kontakt_cab@…” -> cab@…); csoport is lehet kontakt; "
@@ -472,11 +474,19 @@ def _tesztek():
         and not any("befogad" in x["ertek_szoveg"] or "SAP" in x["ertek_szoveg"] for x in es), doksi_nelkul(es))
     kk = extract.load_kinyerok(reg)["folyamatkontakt"]
     chk("kontakt", "ertelmez(): 'Név, e-mail, telefon' egy sorban · 'Név:' / 'Beosztás:' sorok · csak e-mail-cím",
-        kk.ertelmez("Kiss Péter, kiss.peter@pelda.hu, +36 20 111 2222") == [
+        [tiszta(x) for x in kk.ertelmez("Kiss Péter, kiss.peter@pelda.hu, +36 20 111 2222")] == [
             kt("személy", nev="Kiss Péter", email="kiss.peter@pelda.hu", telefon="+36 20 111 2222")]
-        and kk.ertelmez("Név: Kiss Péter\nBeosztás: IT vezető\nNév: Tóth Anna") == [
+        and [tiszta(x) for x in kk.ertelmez("Név: Kiss Péter\nBeosztás: IT vezető\nNév: Tóth Anna")] == [
             kt("személy", nev="Kiss Péter", szerepkor="IT vezető"), kt("személy", nev="Tóth Anna")]
-        and kk.ertelmez("info@pelda.hu") == [kt(None, email="info@pelda.hu")], kk.ertelmez("Név: Kiss Péter"))
+        and [tiszta(x) for x in kk.ertelmez("info@pelda.hu")] == [kt(None, email="info@pelda.hu")],
+        kk.ertelmez("Név: Kiss Péter"))
+    lili = next(x["ertek"] for x in elemek(con, "folyamatkontakt", "Számlabefogadás")
+                if x["ertek"]["email"] == "fekete.lili@pelda.hu")
+    chk("kontakt", "előfordulások: dokumentumonként hol (hely) és milyen címkével, linkként vagy szövegként",
+        [(o["dokumentum"].rsplit("/", 1)[-1], o["hely"], o["cimke"], o["link"]) for o in lili["elofordulasok"]] == [
+            ("Szamlabefogadas_one_pager.pdf", "1. oldal, fejléc", "Fekete Lili – Pénzügyi igazgató", False),
+            ("FL-PU-02_Szamlabefogadas_folyamatleiras.docx", "„3. Kapcsolódó információk” fejezet", "Fekete Lili", False)],
+        lili["elofordulasok"])
     es = elemek(con, "folyamathivatkozas", "Számlabefogadás")
     chk("hivatkozás", "GYŰJTŐ típus, ugyanaz a módszer: URL a szövegben, Word-hivatkozás mögött és HYPERLINK mezőkódban; "
         "a megnevezés a link szövege, vagy ('itt', 'megnyitás' linkszövegnél) a sor többi része",
@@ -485,10 +495,20 @@ def _tesztek():
              "url": "https://pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx", "fajta": "SharePoint", "link": False},
             {"megnevezes": "Szállítói portál", "url": "https://portal.pelda.hu/szallitok", "fajta": "weboldal", "link": True},
             {"megnevezes": "Jóváhagyási útmutató", "url": "https://wiki.pelda.hu/jovahagyas", "fajta": "weboldal",
-             "link": True}],
+             "link": True},
+            {"megnevezes": "Számlázási kézikönyv", "url": "https://pelda.sharepoint.com/sites/penzugy/kezikonyv",
+             "fajta": "SharePoint", "link": True}],
         doksi_nelkul(es))
+    kk_ = next(x["ertek"] for x in es if x["ertek"]["url"].endswith("/kezikonyv"))
+    sd = next(x["ertek"] for x in elemek(con, "folyamatkontakt", "Change Management")
+              if x["ertek"]["email"] == "servicedesk@pelda.hu")
+    chk("hivatkozás", "tooltip: a link elemleírása megmarad (DOCX w:tooltip, PPTX hlinkClick tooltip); ha a link szövege "
+        "maga az URL, a tooltip lesz a megnevezés; a kontaktnál is ugyanígy",
+        kk_["megnevezes"] == "Számlázási kézikönyv" and kk_["elofordulasok"][0]["tooltip"] == "Számlázási kézikönyv"
+        and sd["megnevezes"] == "Service Desk" and sd["elofordulasok"][0]["tooltip"] == "IT Service Desk – hibabejelentés",
+        (kk_, sd))
     chk("hivatkozás", "megbízhatóság a találat módjától (nem a forrástól): hiperhivatkozás mögött 100%, URL-szöveg 80%",
-        [x["megbizhatosag"] for x in es] == [0.8, 1.0, 1.0], [x["megbizhatosag"] for x in es])
+        [x["megbizhatosag"] for x in es] == [0.8, 1.0, 1.0, 1.0], [x["megbizhatosag"] for x in es])
     mk = {x["ertek"]["email"]: x["megbizhatosag"]
           for f in ("Change Management", "Számlabefogadás") for x in elemek(con, "folyamatkontakt", f)}
     chk("kontakt", "megbízhatóság a találat módjától (nem a forrástól): mailto: link mögött 100% (bármelyik "

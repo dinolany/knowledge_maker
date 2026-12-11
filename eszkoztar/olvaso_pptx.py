@@ -31,7 +31,7 @@ def _rels(z, resz):
 
 
 def _linkek(p, rels):
-    """A bekezdés hivatkozásai: [{cim, szoveg}] (a szöveghez kötött hivatkozás, pl. mailto:)."""
+    """A bekezdés hivatkozásai: [{cim, szoveg, tooltip}] (a szöveghez kötött hivatkozás, pl. mailto:)."""
     out = []
     for r in p.iter(A + "r"):
         h = r.find(f"{A}rPr/{A}hlinkClick")
@@ -41,7 +41,7 @@ def _linkek(p, rels):
             if out and out[-1]["cim"] == cel:
                 out[-1]["szoveg"] = (out[-1]["szoveg"] + " " + szoveg).strip()
             else:
-                out.append({"cim": cel, "szoveg": szoveg})
+                out.append({"cim": cel, "szoveg": szoveg, "tooltip": (h.get("tooltip") or "").strip() or None})
     return out
 
 

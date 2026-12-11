@@ -63,14 +63,16 @@ CORE = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dcterms:modified xsi:type="dcterms:W3CDTF">{modified}T09:00:00Z</dcterms:modified></cp:coreProperties>"""
 
 
-def p_link(elotte, szoveg, rid=None, cel=None):
-    """Bekezdés hivatkozással: rid -> w:hyperlink (a cél a kapcsolatokban), különben HYPERLINK mezőkód a céllal."""
+def p_link(elotte, szoveg, rid=None, cel=None, tooltip=None):
+    """Bekezdés hivatkozással: rid -> w:hyperlink (a cél a kapcsolatokban), különben HYPERLINK mezőkód a céllal.
+    tooltip: a link elemleírása (w:tooltip, illetve a mezőkód \\o kapcsolója)."""
     r = f'<w:r><w:t xml:space="preserve">{escape(elotte)}</w:t></w:r>' if elotte else ""
     t = f'<w:r><w:t xml:space="preserve">{escape(szoveg)}</w:t></w:r>'
     if rid:
-        return f'<w:p>{r}<w:hyperlink r:id="{rid}">{t}</w:hyperlink></w:p>'
+        tt = f' w:tooltip="{escape(tooltip)}"' if tooltip else ""
+        return f'<w:p>{r}<w:hyperlink r:id="{rid}"{tt}>{t}</w:hyperlink></w:p>'
     return (f'<w:p>{r}<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK '
-            f'"{escape(cel)}" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{t}'
+            f'"{escape(cel)}"' + (f' \\o "{escape(tooltip)}"' if tooltip else "") + ' </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{t}'
             '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
 
 
@@ -78,14 +80,15 @@ def write_docx(path, title, meta, body, modified="2025-01-15"):
     parts = [p(title, "Title")] + [p(f"{k}: {v}") for k, v in meta]
     linkek = {}
     for kind, content in body:
-        if kind in ("link", "mezolink"):  # (előtte, link szövege, cél)
-            elotte, szoveg, cel = content
+        if kind in ("link", "mezolink"):  # (előtte, link szövege, cél[, tooltip])
+            elotte, szoveg, cel, *tt = content
+            tooltip = tt[0] if tt else None
             if kind == "link":
                 rid = f"rIdL{len(linkek) + 1}"
                 linkek[rid] = cel
-                parts.append(p_link(elotte, szoveg, rid=rid))
+                parts.append(p_link(elotte, szoveg, rid=rid, tooltip=tooltip))
             else:
-                parts.append(p_link(elotte, szoveg, cel=cel))
+                parts.append(p_link(elotte, szoveg, cel=cel, tooltip=tooltip))
             continue
         if kind == "h1":
             parts.append(p(content, "Heading1"))
@@ -244,7 +247,10 @@ FOLYAMATLEIRASOK = [
       ("link", ("Hibás számla bejelentése: ", "Számlázási csoport", "mailto:szamlazas@pelda.hu")),
       ("p", "A rögzítés lépései itt érhetők el: https://pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx"),
       ("link", ("", "Szállítói portál", "https://portal.pelda.hu/szallitok")),
-      ("mezolink", ("Jóváhagyási útmutató: ", "megnyitás", "https://wiki.pelda.hu/jovahagyas"))],
+      ("mezolink", ("Jóváhagyási útmutató: ", "megnyitás", "https://wiki.pelda.hu/jovahagyas")),
+      # a link látható szövege maga az URL; a megnevezés csak a tooltipben van
+      ("link", ("", "https://pelda.sharepoint.com/sites/penzugy/kezikonyv", "https://pelda.sharepoint.com/sites/penzugy/kezikonyv",
+                "Számlázási kézikönyv"))],
      "2024-06-03"),
     # ugyanannak a folyamatnak egy régebbi leírása, más felelőssel -> két jelölt, eltérnek: 'elter'
     (csatolmanyok("szamlabefogadas") + "/Részletes leírás/Számlabefogadás folyamatleírás 2022.docx",

@@ -108,7 +108,7 @@ def _linkek_hozza(page, elemek):
             if None in (x0, top, x1, bottom) or not (x0 - 2 <= cx <= x1 + 2 and top - 2 <= cy <= bottom + 2):
                 continue
             szoveg = " ".join(w["text"] for w in page.crop((h["x0"], h["top"], h["x1"], h["bottom"])).extract_words())
-            l = {"cim": cim, "szoveg": szoveg}
+            l = {"cim": cim, "szoveg": szoveg, "tooltip": (str(h.get("contents") or "").strip() or None)}
             if e.tipus == "tablazat":  # a cella: a táblázat sorai / oszlopai a doboz arányában (közelítés)
                 l["sor"] = min(len(e.sorok) - 1, int((cy - top) / max(1, bottom - top) * len(e.sorok)))
             e.linkek = (e.linkek or []) + [l]

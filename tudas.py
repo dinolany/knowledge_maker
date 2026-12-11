@@ -289,7 +289,7 @@ def _gyujto_tudaselem(con, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev
     """Gyűjtő típus (kinyerok/_sablon.py GYUJTO): EGY ELEM = EGY TUDÁSELEM (pl. egy kontakt, egy hivatkozás).
     Az elemek a folyamat összes jelöltjéből jönnek (egyesit(): ugyanaz az elem egyszer, a dokumentumaival);
     kulcs: "<típus>|<folyamat>|<elem_kulcs>". Forrás: az első dokumentum, amelyben az elem szerepel."""
-    for elem in kinyero.egyesit([(c["ertek"], c["fajl"]) for c in cs]):
+    for elem in kinyero.egyesit([(c["ertek"], c["fajl"], c["hely"]) for c in cs]):
         ek = f"{kulcs}|{kinyero.elem_kulcs(elem)}"
         if ek in tudaselemek:
             continue
@@ -306,7 +306,7 @@ def _gyujto_tudaselem(con, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (ek, tipus_kod, json.dumps(targy, ensure_ascii=False), megnev,
                      json.dumps(elem, ensure_ascii=False), szoveg, best["forras"], best["fajl"], best["hely"],
-                     best["datum"], tudaselemek[ek]["megbizhatosag"], "megbizhato", len(sajat)))
+                     best["datum"], tudaselemek[ek]["megbizhatosag"], "megbizhato", len(elem["elofordulasok"])))
 
 
 DOKUMENTUMTIPUS_NEV = {"bic_word": "BIC Word export", "folyamatleiras": "Folyamatleírás", "one_pager": "One pager",
