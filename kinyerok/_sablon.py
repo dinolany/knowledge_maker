@@ -14,6 +14,10 @@ Mit ír meg a kinyerő (a sablon menetébe illeszkedik):
                   Alapból: ha a két érték nem egyenlő, egy nagy eltérés („eltérő tartalom”).
   OSSZEHASONLITAS = False   ha a típusnál a jelöltek összevetésének nincs értelme: több jelöltnél nincs
                   elter / kis_elteres, csak tobb_jelolt (info).
+  GYUJTO = True   GYŰJTŐ típus (pl. kontaktok, hivatkozások): a tudáselem nem egy választott jelölt, hanem az ÖSSZES
+                  jelölt (minden dokumentum) elemeinek egyesítése; az érték elemlista, minden elem a "dokumentumok"
+                  listájával (melyik dokumentumokban szerepel). Nincs választás, összevetés, elter / tobb_jelolt / potolt.
+  elem_kulcs(x)   gyűjtő típusnál: mikor ugyanaz két elem (alap: a teljes elem); pl. kontaktnál az e-mail-cím.
   HIBAK           (nem kötelező) az alapszöveg felülírása esetenként: {"elter": {"leiras": ..., "szoveg": ...}};
                   egy eset kikapcsolása: {"kis_elteres": None}; a választható eset bekapcsolása: {"potolt": {}}.
   ELLENORZESEK    összevetés más tudáselemmel; a szabály-metódus self.talalat(...) listát ad vissza.
@@ -29,6 +33,7 @@ AZ EGYSÉGES MENET (tudas.resolve hajtja végre, folyamatonként és típusonké
       csak kicsi eltérés               -> kis_elteres                                    (kicsi)
       van nagy eltérés                 -> elter                                          (nagy)
       a hibaszöveg {elteresek} része jelöltenként felsorolja, PONTOSAN mi nem egyezik, súlyossággal
+      GYUJTO = True                    -> a tudáselem az összes jelölt elemeinek egyesítése (egyesit()), hiba nélkül
   a jelölt egyik folyamathoz sem köthető -> nem_parositott                               (nagy)
   (választható) a tudáselem nem az első forrásból jön -> potolt                         (info)
   ELLENORZESEK: a szabály talalat()-jai, mindegyik a saját súlyosságával (alap: az ellenőrzés "sulyossag"-a,
@@ -38,6 +43,7 @@ Súlyosság: nagy (javítani kell) · kicsi (érdemes ránézni) · info (tájé
 
 Új típushoz: másold le a kinyerok/_minta.py-t (kidolgozott példa), ne ezt a fájlt.
 """
+import json
 from dataclasses import dataclass
 
 SULYOSSAGOK = ("nagy", "kicsi", "info")
@@ -73,7 +79,8 @@ class Kinyero:
     ellenoriz (figyelmeztetések a futási riportba), OSSZEHASONLITAS."""
     tipus = None
     OSSZEHASONLITAS = True  # False: a jelölteket nem vetjük össze, több jelöltnél csak tobb_jelolt (info)
-    ROGZITETT = ("osszevet", "azonos", "talalat")  # a sablon menete: a kinyerő nem írhatja felül
+    GYUJTO = False          # True: a tudáselem az összes jelölt elemeinek egyesítése (pl. kontaktok, hivatkozások)
+    ROGZITETT = ("osszevet", "azonos", "talalat", "egyesit")  # a sablon menete: a kinyerő nem írhatja felül
 
     def __init__(self, definicio, reg):
         self.definicio, self.reg = definicio, reg
@@ -126,6 +133,37 @@ class Kinyero:
         else:
             eset, suly = "tobb_jelolt", "info"
         return {"eset": eset, "sulyossag": suly, "elteresek": diffs}
+
+    def elem_kulcs(self, elem):
+        """Gyűjtő típusnál: mikor ugyanaz két listaelem (alap: minden mezője egyezik). Felülírható."""
+        return json.dumps(elem, sort_keys=True, ensure_ascii=False)
+
+    def elem_szoveg(self, elem):
+        """Gyűjtő típusnál egy elem (egy tudáselem) szövege a listákban. Felülírható."""
+        return " – ".join(str(v) for k, v in elem.items() if v and k != "dokumentumok")
+
+    def elem_megbizhatosag(self, elem, szorzo):
+        """Gyűjtő típusnál egy elem (egy tudáselem) megbízhatósága; szorzo: a legjobb forrásáé (FORRASOK). Felülírható."""
+        return szorzo
+
+    def egyesit(self, jeloltek):
+        """Gyűjtő típus (rögzített): [(érték: elemlista, dokumentum), ...] a FORRASOK sorrendjében -> egy elemlista.
+        Ugyanaz az elem (elem_kulcs) egyszer szerepel, a "dokumentumok" listájában az összes dokumentummal; ha egy
+        mezője üres, egy későbbi dokumentum kitöltheti (pl. a telefonszám csak a másikban van)."""
+        out, hol = [], {}
+        for ertek, dok in jeloltek:
+            for elem in ertek or []:
+                k = self.elem_kulcs(elem)
+                if k not in hol:
+                    hol[k] = {**elem, "dokumentumok": []}
+                    out.append(hol[k])
+                x = hol[k]
+                for m, v in elem.items():
+                    if v and not x.get(m):
+                        x[m] = v
+                if dok not in x["dokumentumok"]:
+                    x["dokumentumok"].append(dok)
+        return out
 
     def talalat(self, kulcs, sulyossag=None, **helyorzok):
         """Egy ellenőrzés (ELLENORZESEK) egy hibája, egységes alakban (rögzített).

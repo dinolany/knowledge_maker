@@ -70,8 +70,9 @@ def tipus_definicio(kod, reg):
                                f"{', '.join(sorted(ismeretlen))} (csak 'forras' és 'szorzo' lehet)")
         forrasok.append(nev)
         beallitas[nev] = {"megbizhatosag": f["szorzo"]}
-    from kinyerok._sablon import hiba_definiciok  # a hibaesetek a sablon kinyerőből, egységesen
-    return {**mod.DEFINICIO, "forrasok": forrasok, "forras_beallitas": beallitas,
+    from kinyerok._sablon import Kinyero, hiba_definiciok  # a hibaesetek a sablon kinyerőből, egységesen
+    gyujto = any(isinstance(c, type) and issubclass(c, Kinyero) and c.tipus == kod and c.GYUJTO for c in vars(mod).values())
+    return {**mod.DEFINICIO, "forrasok": forrasok, "forras_beallitas": beallitas, "gyujto": gyujto,
             "hibak": hiba_definiciok(kod, getattr(mod, "HIBAK", {})), "ellenorzesek": getattr(mod, "ELLENORZESEK", {})}
 
 
@@ -174,6 +175,7 @@ def resolve(con, reg=None):
         if f:
             dokumentumok[folyamat_kulcs(f)][dtipus].add(fajl)
     hianyok = defaultdict(lambda: defaultdict(lambda: {"nem_kereshetok": [], "gyengebb": []}))
+    elvart = set(forras_dokumentumtipusok(reg))  # a mátrix oszlopai (a nem gyűjtő típusok forrásai)
     hibak = {}
     tudaselemek = {}  # kulcs -> a feloldott tudáselem (az ellenőrzésekhez)
 
@@ -228,12 +230,16 @@ def resolve(con, reg=None):
             hiany = hianyok[folyamat_kulcs(f)]
             if not cs and not megvan:  # nincs miben keresni: dokumentációs hiány, nem a tudáselem hibája
                 for x in order:
-                    hiany[fdef[x]["dokumentum_tipus"]]["nem_kereshetok"].append(tipus_kod)
+                    if fdef[x]["dokumentum_tipus"] in elvart:
+                        hiany[fdef[x]["dokumentum_tipus"]]["nem_kereshetok"].append(tipus_kod)
                 continue
             if not cs:  # van forrásdokumentum, de nincs benne az adat (vagy a kinyerő nem találja)
                 hiba("hianyzik", f"hianyzik|{kulcs}", kulcs, targy, megnev, f["mappa"], [],
                      forrasok=", ".join(_kis(fdef[x]["megnevezes"]) for x in order),
                      dokumentumok=", ".join(sorted({d for x in megvan for d in dok[fdef[x]["dokumentum_tipus"]]})))
+                continue
+            if t.get("gyujto"):  # gyűjtő típus: elemenként egy tudáselem, választás és összevetés nélkül
+                _gyujto_tudaselem(con, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs)
                 continue
             for x in order[:order.index(cs[0]["forras"])]:  # jobb forrás lenne, de a dokumentuma hiányzik
                 if not dok.get(fdef[x]["dokumentum_tipus"]):
@@ -279,6 +285,30 @@ def resolve(con, reg=None):
     _dokumentaltsag(con, reg, folyamatlista, dokumentumok, hianyok)
 
 
+def _gyujto_tudaselem(con, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs):
+    """Gyűjtő típus (kinyerok/_sablon.py GYUJTO): EGY ELEM = EGY TUDÁSELEM (pl. egy kontakt, egy hivatkozás).
+    Az elemek a folyamat összes jelöltjéből jönnek (egyesit(): ugyanaz az elem egyszer, a dokumentumaival);
+    kulcs: "<típus>|<folyamat>|<elem_kulcs>". Forrás: az első dokumentum, amelyben az elem szerepel."""
+    for elem in kinyero.egyesit([(c["ertek"], c["fajl"]) for c in cs]):
+        ek = f"{kulcs}|{kinyero.elem_kulcs(elem)}"
+        if ek in tudaselemek:
+            continue
+        sajat = [c for c in cs if c["fajl"] in elem["dokumentumok"]] or cs
+        best = sajat[0]
+        szoveg = kinyero.elem_szoveg(elem)
+        tudaselemek[ek] = {
+            "kulcs": ek, "tipus": tipus_kod, "targy": targy, "megnevezes": megnev, "ertek": elem,
+            "ertek_szoveg": szoveg, "forras": best["forras"], "fajl": best["fajl"], "hely": best["hely"],
+            "datum": best["datum"], "jeloltek": sajat,
+            "megbizhatosag": kinyero.elem_megbizhatosag(elem, max(c["megbizhatosag"] or 0 for c in sajat))}
+        con.execute("INSERT INTO tudaselem (kulcs, tipus, targy, targy_megnevezes, ertek, ertek_szoveg, forras, "
+                    "forras_fajl, forras_hely, forras_datum, megbizhatosag, allapot, jeloltek) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (ek, tipus_kod, json.dumps(targy, ensure_ascii=False), megnev,
+                     json.dumps(elem, ensure_ascii=False), szoveg, best["forras"], best["fajl"], best["hely"],
+                     best["datum"], tudaselemek[ek]["megbizhatosag"], "megbizhato", len(sajat)))
+
+
 DOKUMENTUMTIPUS_NEV = {"bic_word": "BIC Word export", "folyamatleiras": "Folyamatleírás", "one_pager": "One pager",
                        "bic_abra": "BIC-ábra", "raci": "RACI", "felhasznaloi_kezikonyv": "Felhasználói kézikönyv",
                        "beallitasi_utmutato": "Beállítási útmutató", "szabalyzat": "Szabályzat"}
@@ -292,9 +322,13 @@ def dokumentumtipus_nev(reg, d):
 
 
 def forras_dokumentumtipusok(reg):
-    """A kinyerők forrásdokumentum-típusai (a mátrix oszlopai): {dokumentumtípus: megnevezés}, a FORRASOK sorrendjében."""
+    """A kinyerők forrásdokumentum-típusai (a mátrix oszlopai): {dokumentumtípus: megnevezés}, a FORRASOK sorrendjében.
+    A gyűjtő típusok (pl. kontaktok: a folyamat minden dokumentumából) forrásai nem oszlopok: egyik dokumentum
+    hiánya sem teszi őket nem kereshetővé."""
     out = {}
     for t in reg["tipusok"].values():
+        if t.get("gyujto"):
+            continue
         for x in t["forrasok"]:
             fd = reg["forrasok"][x]
             out.setdefault(fd["dokumentum_tipus"], fd["megnevezes"])

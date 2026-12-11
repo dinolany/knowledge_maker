@@ -70,6 +70,9 @@ class Elem:
     azonosito      az alakzat azonosítója a rajzon
     alakzat_tipus  a sablon (master) neve, pl. 'Process', 'Decision', 'Swimlane' (a magyar név a 'stilus'-ban)
     sav            alakzatnál: a sáv (swimlane) felirata, amelyben áll, pl. a szerepkör
+    csoport    ami összetartozik: PPTX-nél egy szövegdoboz, PDF-nél egy hasáb-blokk (None: nem ismert, pl. DOCX)
+    linkek     a szövegben lévő hivatkozások (PPTX, PDF): [{"cim": "mailto:x@y.hu", "szoveg": a látható szöveg}];
+               táblázatnál a cella is ("sor", "oszlop", 0-tól)
     forras, cel    kapcsolatnál: a két összekötött alakzat (Elem)"""
     tipus: str
     szoveg: str = ""
@@ -82,6 +85,8 @@ class Elem:
     lista: int | None = None
     sorok: list | None = None
     doboz: tuple | None = None
+    csoport: str | None = None   # egy szövegdoboz (PPTX) / egy hasáb-blokk (PDF) elemei közös azonosítóval
+    linkek: list | None = None   # hivatkozások: [{cim, szoveg, (táblázatnál) sor, oszlop}]
     bizonyossag: float | None = None
     azonosito: str | None = None
     alakzat_tipus: str = ""
@@ -438,6 +443,42 @@ class Kijeloles:
     def cimkes_ertek(self, *cimkek):
         """Az első 'Címke: érték' találat (lásd cimkes_ertekek), vagy None."""
         return next(iter(self.cimkes_ertekek(*cimkek)), None)
+
+    def cimkes_blokkok(self, *cimkek, belso=(), legfeljebb=10):
+        """'Címke' + az alatta lévő TÖBB sor (pl. Kontakt: név, e-mail, telefon), soronként: [Talalat], az érték a
+        sorok '\n'-nel. Amit összegyűjt a címke után:
+          - a címke sorában a ':' utáni rész (ha van)
+          - a következő bekezdések UGYANABBAN a csoportban (PPTX: szövegdoboz, PDF: hasáb-blokk); ha a címke egyedül
+            áll a csoportjában (külön dobozban), a következő csoport bekezdései
+          - csoport nélkül (DOCX) a következő bekezdések
+        Megáll: címsornál, táblázatnál, egy másik 'Címke: érték' sornál (kivéve a 'belso' címkéket, pl. 'E-mail:',
+        'Tel:'), és 'legfeljebb' sor után. Táblázatban: a címke melletti / alatti cella (mint cimkes_ertekek)."""
+        keres, belso = _cimkek(cimkek), set(_cimkek(belso))
+        out = []
+        for e in self._e:
+            if e.tipus == "tablazat":
+                out += [t for t in self._uj([e]).cimkes_ertekek(*cimkek)]
+                continue
+            cimke, _, ertek = e.szoveg.partition(":")
+            if norm(cimke if ertek or e.szoveg.rstrip().endswith(":") else e.szoveg) not in keres:
+                continue
+            sorok = [ertek.strip()] if ertek.strip() else []
+            csoport, elso = e.csoport, True
+            for k in e.utana():
+                if len(sorok) >= legfeljebb or k.tipus != "bekezdes" or k.terulet != e.terulet:
+                    break
+                if k.csoport != csoport:
+                    if not (elso and not sorok and csoport is not None):
+                        break
+                    csoport = k.csoport  # a címke külön dobozban: az érték a következő doboz
+                c = k.szoveg.split(":", 1)[0]
+                if CIMKE.match(k.szoveg) and norm(c) not in belso:
+                    break
+                sorok.append(k.szoveg.strip())
+                elso = False
+            if sorok:
+                out.append(Talalat("\n".join(sorok), e, e.hely))
+        return out
 
     def minta(self, minta, csoport=None, flags=re.IGNORECASE):
         """Reguláris kifejezés minden találata: [Talalat]. Az érték a 'csoport' (alapból az első csoport,

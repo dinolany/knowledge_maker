@@ -80,6 +80,54 @@ def pdf_szabalyzat(path):
     path.write_bytes(bytes(out))
 
 
+def pdf_irasa(path, oldalak, linkek=None):
+    """Egyszerű szöveges PDF: oldalanként a tartalom (a _t / _vonal parancsok listája), A4, Helvetica.
+    linkek: {oldal index: [((x0, y0, x1, y1), "mailto:...")]} hivatkozás-annotációk (PDF-koordinátában)."""
+    linkek = linkek or {}
+    kids = " ".join(f"{5 + 2 * i} 0 R" for i in range(len(oldalak)))
+    objs = {1: "<< /Type /Catalog /Pages 2 0 R >>", 2: f"<< /Type /Pages /Kids [{kids}] /Count {len(oldalak)} >>",
+            3: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            4: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"}
+    for i, tartalom in enumerate(oldalak):
+        page_id = 5 + 2 * i
+        annots = "".join(f"<< /Type /Annot /Subtype /Link /Rect [{x0} {y0} {x1} {y1}] /Border [0 0 0] "
+                         f"/A << /S /URI /URI ({uri}) >> >>" for (x0, y0, x1, y1), uri in linkek.get(i, []))
+        objs[page_id] = ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                         f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {page_id + 1} 0 R"
+                         + (f" /Annots [{annots}]" if annots else "") + " >>")
+        objs[page_id + 1] = "\n".join(tartalom).encode("latin-1")
+    out, offs = bytearray(b"%PDF-1.4\n"), {}
+    for i in sorted(objs):
+        offs[i] = len(out)
+        o = objs[i]
+        if isinstance(o, bytes):
+            out += f"{i} 0 obj\n<< /Length {len(o)} >>\nstream\n".encode() + o + b"\nendstream\nendobj\n"
+        else:
+            out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offs[i]:010d} 00000 n \n".encode() for i in sorted(objs))
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R /Info << /ModDate (D:20250301120000) >> >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(bytes(out))
+
+
+def pdf_one_pager(path):
+    """PPT-ből generált PDF one pager: két hasáb egymás mellett (balra az összefoglaló, jobbra a kontakt), így az
+    egy magasságban lévő sorok nem olvadhatnak össze."""
+    bal = ["A folyamat a beérkezett szállítói számlák befogadását,",
+           "vizsgálatát és rögzítését írja le a kifizetésig.",
+           "A számla a pénzügyi rendszerbe kerül, ahol a",
+           "költséghely-gazda jóváhagyja."]
+    tartalom = [_t(40, 790, "Számlabefogadás – One pager", 18, True),
+                _t(40, 740, "Összefoglaló", 12, True), _t(330, 740, "Kontakt:", 12, True),
+                *[_t(40, 722 - 14 * i, s) for i, s in enumerate(bal)],
+                _t(330, 722, "Fekete Lili – Pénzügyi igazgató"),
+                _t(330, 708, "fekete.lili@pelda.hu | +36 30 123 4567"),
+                _t(330, 680, "Számlázási csoport"),  # csoport: az e-mail-cím csak a link mögött van
+                _t(330, 640, "Rendszer: SAP", 10)]
+    pdf_irasa(path, [tartalom], {0: [((328, 676, 430, 690), "mailto:szamlazas@pelda.hu")]})
+
+
 # ---------- kép és szkennelt PDF (Pillow, valódi betűkészlettel) ----------
 
 def _kep(sorok, meret=(1240, 1754)):
@@ -162,6 +210,55 @@ def pptx_kepzes(path):
         z.writestr("ppt/slides/_rels/slide3.xml.rels", rels + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
                    'officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide3.xml"/></Relationships>')
         z.writestr("ppt/notesSlides/notesSlide3.xml", jegyzet)
+
+
+def pptx_irasa(path, diak, linkek=None):
+    """Egyszerű PPTX a megadott diákkal (a _dia(...) kimenetei). linkek: {dia sorszáma: {rId: "mailto:..."}}."""
+    linkek = linkek or {}
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr("ppt/presentation.xml", f'<?xml version="1.0" encoding="UTF-8"?><p:presentation {_P} {_R}><p:sldIdLst>'
+                   + "".join(f'<p:sldId id="{256 + i}" r:id="rId{i}"/>' for i in range(1, len(diak) + 1))
+                   + "</p:sldIdLst></p:presentation>")
+        z.writestr("ppt/_rels/presentation.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns='
+                   '"http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(
+                       f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+                       f'slide" Target="slides/slide{i}.xml"/>' for i in range(1, len(diak) + 1)) + "</Relationships>")
+        for i, d in enumerate(diak, start=1):
+            z.writestr(f"ppt/slides/slide{i}.xml", d)
+            if linkek.get(i):
+                z.writestr(f"ppt/slides/_rels/slide{i}.xml.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships '
+                           'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(
+                               f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/'
+                               f'relationships/hyperlink" Target="{cel}" TargetMode="External"/>'
+                               for rid, cel in linkek[i].items()) + "</Relationships>")
+
+
+def _sp_linkkel(sorok):
+    """Szövegdoboz, amelynek soraiban hivatkozás is lehet: [[(szöveg, rId vagy None), ...], ...]."""
+    ps = "".join("<a:p>" + "".join(
+        f'<a:r><a:rPr lang="hu-HU" sz="1200">' + (f'<a:hlinkClick r:id="{rid}"/>' if rid else "") + f"</a:rPr><a:t>{t}</a:t></a:r>"
+        for t, rid in sor) + "</a:p>" for sor in sorok)
+    return (f'<p:sp><p:nvSpPr><p:cNvPr id="3" name="y"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+            f'<p:spPr/><p:txBody><a:bodyPr/>{ps}</p:txBody></p:sp>')
+
+
+def pptx_one_pager(path):
+    """One pager PPTX: a „Kontakt” címke KÜLÖN szövegdobozban, a kontaktok a következő dobozban, soronként
+    (név (szerepkör), e-mail, telefon); utána egy másik doboz, ami már nem kontakt."""
+    pptx_irasa(path, [_dia([
+        _sp("title", [("Change Management – One pager", 0, 2800)]),
+        _sp(None, [("Összefoglaló", 0, 1600),
+                   ("A változtatások igénylésének, jóváhagyásának és bevezetésének folyamata.", 0, 1200)]),
+        _sp(None, [("Kontakt", 0, 1600)]),
+        _sp(None, [("Kovács Béla (Change manager)", 0, 1200), ("E-mail: kovacs.bela@pelda.hu", 0, 1200),
+                   ("Tel: +36 1 234 5678", 0, 1200), ("Nagy Éva", 0, 1200), ("nagy.eva@pelda.hu", 0, 1200)]),
+        _sp(None, [("Kulcsrendszer: ServiceNow", 0, 1200)]),
+        # csoport: a megnevezés fölötte, a látható cím a link mögötti címtől eltér (Kontakt_ előtag)
+        _sp_linkkel([[("Change Advisory Board", None)], [("Kontakt_cab@pelda.hu", "rId7")]]),
+        # csoport: a cím csak a link mögött van, a látható szöveg a megnevezés
+        _sp_linkkel([[("Hibabejelentés: ", None), ("Service Desk", "rId8")]]),
+    ])], {1: {"rId7": "mailto:cab@pelda.hu", "rId8": "mailto:servicedesk@pelda.hu?subject=Change"}})
 
 
 # ---------- DOCX: oldaltörés, élőfej/élőláb, lista, borítólap (tartalomvezérlő), saját címsorstílus ----------
@@ -368,6 +465,8 @@ def main():
     pdf_szkennelt(OUT / "SZ-TESZT-03_szkennelt.pdf")
     kep_feljegyzes(OUT / "feljegyzes.png")
     pptx_kepzes(OUT / "kepzes.pptx")
+    pptx_one_pager(OUT / "Change Management one pager.pptx")
+    pdf_one_pager(OUT / "Szamlabefogadas_one_pager.pdf")
     docx_oldaltores(OUT / "SZ-TESZT-02_Adatkezelesi_tajekoztato.docx")
     print(f"{OUT}: " + ", ".join(sorted(f.name for f in OUT.iterdir())))
 

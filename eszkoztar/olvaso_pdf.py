@@ -4,6 +4,10 @@ Az oldal tetején / alján lévő sáv élőfej / élőláb (config.json pdf.elo
 Szkennelt oldal (nincs rajta szöveg): OCR (eszkoztar/olvaso_kep.py), ha a "kep" formátum be van kapcsolva és
 elérhető; különben az oldal kimarad, és a riport jelzi.
 
+Többhasábos / PPT-ből generált PDF: ahol egy sorban nagy vízszintes rés van (RES_MERET × betűméret), ott a sor
+két darab (két szövegdoboz / hasáb); az egymás alatti, egymást vízszintesen fedő darabokból blokk lesz (egy blokk
+= egy 'csoport', mint a PPTX szövegdoboza), és a bekezdések blokkonként, olvasási sorrendben épülnek.
+
 Korlát: a vonal nélküli (csak szóközökkel igazított) táblázat bekezdésekként jelenik meg.
 """
 import re
@@ -14,6 +18,8 @@ from eszkoztar.formatumok import hasznalhato
 
 JEL = re.compile(r"^\s*[•\-–▪●*]\s+")
 FELSOROLAS = re.compile(r"^\s*([•\-–▪●*]|\d+[.)]|[a-z]\))\s+")
+RES_MERET = 3.0    # ekkora vízszintes rés (a betűméret többszöröse) egy sorban: két külön szövegdoboz / hasáb
+BLOKK_TAV = 1.2    # ennél nagyobb függőleges távolság (betűméretben) után a darab új blokkot kezd
 
 
 def _felkover(fontname):
@@ -32,14 +38,38 @@ def _sorok(szavak):
             sorok.append({"top": w["top"], "szavak": [w]})
     out = []
     for s in sorok:
-        ws = sorted(s["szavak"], key=lambda w: w["x0"])
-        out.append({"szoveg": " ".join(w["text"] for w in ws), "top": min(w["top"] for w in ws),
-                    "bottom": max(w["bottom"] for w in ws), "x0": ws[0]["x0"], "x1": ws[-1]["x1"], "meret": max(w["size"] for w in ws),
-                    "felkover": all(_felkover(w["fontname"]) for w in ws), "betutipus": ws[0]["fontname"]})
+        darabok, akt = [], []
+        for w in sorted(s["szavak"], key=lambda w: w["x0"]):  # nagy résnél új darab (másik szövegdoboz / hasáb)
+            if akt and w["x0"] - akt[-1]["x1"] > RES_MERET * max(w["size"], akt[-1]["size"]):
+                darabok.append(akt)
+                akt = []
+            akt.append(w)
+        darabok.append(akt)
+        for ws in darabok:
+            out.append({"szoveg": " ".join(w["text"] for w in ws), "top": min(w["top"] for w in ws),
+                        "bottom": max(w["bottom"] for w in ws), "x0": ws[0]["x0"], "x1": ws[-1]["x1"],
+                        "meret": max(w["size"] for w in ws),
+                        "felkover": all(_felkover(w["fontname"]) for w in ws), "betutipus": ws[0]["fontname"]})
     return out
 
 
-def _bekezdesek(sorok, oldal):
+def _blokkok(sorok):
+    """Sordarabok -> blokkok (egy szövegdoboz / hasáb): a darab ahhoz a blokkhoz kerül, amelynek az alja közvetlenül
+    fölötte van, és vízszintesen fedik egymást. A blokkok olvasási sorrendben (fentről lefelé, balról jobbra)."""
+    blokkok = []
+    for s in sorted(sorok, key=lambda s: (s["top"], s["x0"])):
+        jo = [b for b in blokkok if -0.5 * s["meret"] <= s["top"] - b["bottom"] <= BLOKK_TAV * s["meret"]
+              and min(b["x1"], s["x1"]) - max(b["x0"], s["x0"]) > 0]
+        b = min(jo, key=lambda b: s["top"] - b["bottom"]) if jo else None
+        if b is None:
+            b = {"sorok": [], "top": s["top"], "x0": s["x0"], "x1": s["x1"], "bottom": s["bottom"]}
+            blokkok.append(b)
+        b["sorok"].append(s)
+        b["x0"], b["x1"], b["bottom"] = min(b["x0"], s["x0"]), max(b["x1"], s["x1"]), max(b["bottom"], s["bottom"])
+    return sorted(blokkok, key=lambda b: (b["top"], b["x0"]))
+
+
+def _bekezdesek(sorok, oldal, csoport=None):
     """Egymás alatti, azonos méretű és vastagságú, sűrűn szedett sorok egy bekezdés. Új bekezdést kezd:
     a felsorolásjel, a 'Címke: érték' sor, és ha az előző sor rövid volt (nem ért ki a sor végéig)."""
     out, akt = [], None
@@ -53,13 +83,36 @@ def _bekezdesek(sorok, oldal):
             out.append(akt)
         else:
             akt["sorok"].append(s["szoveg"])
-            akt["bottom"], akt["utolso_x1"] = s["bottom"], s["x1"]
+            akt["bottom"], akt["utolso_x1"], akt["x1"] = s["bottom"], s["x1"], max(akt["x1"], s["x1"])
     for b in out:  # a felsorolásjel nem része a szövegnek (mint a Wordben); a sorszám igen
         if b["lista"] is not None:
             b["sorok"][0] = JEL.sub("", b["sorok"][0])
     return [(b["top"], Elem("bekezdes", " ".join(b["sorok"]), oldal=oldal, stilus=b["betutipus"],
                             betumeret=round(b["meret"], 1), felkover=b["felkover"], lista=b["lista"],
-                            doboz=(b["x0"], b["top"], None, b["bottom"]))) for b in out]
+                            doboz=(b["x0"], b["top"], b["x1"], b["bottom"]), csoport=csoport)) for b in out]
+
+
+def _linkek_hozza(page, elemek):
+    """A link-annotációk (pl. mailto:) a bekezdéshez / táblázatcellához, amelynek a területén vannak."""
+    try:
+        linkek = page.hyperlinks
+    except Exception:  # sérült annotáció: a linkek kimaradnak, a szöveg megmarad
+        return
+    for h in linkek:
+        cim = h.get("uri")
+        if not cim:
+            continue
+        cx, cy = (h["x0"] + h["x1"]) / 2, (h["top"] + h["bottom"]) / 2
+        for e in elemek:
+            x0, top, x1, bottom = e.doboz or (None,) * 4
+            if None in (x0, top, x1, bottom) or not (x0 - 2 <= cx <= x1 + 2 and top - 2 <= cy <= bottom + 2):
+                continue
+            szoveg = " ".join(w["text"] for w in page.crop((h["x0"], h["top"], h["x1"], h["bottom"])).extract_words())
+            l = {"cim": cim, "szoveg": szoveg}
+            if e.tipus == "tablazat":  # a cella: a táblázat sorai / oszlopai a doboz arányában (közelítés)
+                l["sor"] = min(len(e.sorok) - 1, int((cy - top) / max(1, bottom - top) * len(e.sorok)))
+            e.linkek = (e.linkek or []) + [l]
+            break
 
 
 def _modositva(meta):
@@ -95,13 +148,16 @@ def olvas(path, cfg):
             fej = [s for s in sorok if s["bottom"] < h * fej_sav]
             lab = [s for s in sorok if s["top"] > h * (1 - lab_sav)]
             torzs = [s for s in sorok if s not in fej and s not in lab]
-            folyam = _bekezdesek(torzs, n)
+            folyam = []  # (rendezési kulcs, elem): blokkonként, a blokkon belül fentről lefelé
+            for i, b in enumerate(_blokkok(torzs), start=1):
+                folyam += [((b["top"], b["x0"], top), e) for top, e in _bekezdesek(b["sorok"], n, f"{n}.{i}")]
             for t in tablak:
                 rows = [[(c or "").replace("\n", " ").strip() for c in r] for r in t.extract()]
                 rows = [r for r in rows if any(r)]
                 if rows:
-                    folyam.append((t.bbox[1], Elem("tablazat", "\n".join(" | ".join(r) for r in rows), oldal=n,
-                                                   sorok=rows, doboz=t.bbox)))
+                    folyam.append(((t.bbox[1], t.bbox[0], t.bbox[1]), Elem("tablazat", "\n".join(" | ".join(r) for r in rows),
+                                                                         oldal=n, sorok=rows, doboz=t.bbox)))
+            _linkek_hozza(page, [e for _, e in folyam])
             elemek += [e for _, e in sorted(folyam, key=lambda x: x[0])]
             for terulet, ss in (("elofej", fej), ("elolab", lab)):
                 elemek += [Elem("bekezdes", s["szoveg"], oldal=n, terulet=terulet, betumeret=round(s["meret"], 1),

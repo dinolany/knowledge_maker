@@ -244,7 +244,7 @@ class Dokumentum:
         self.azonosito = self.fejlec("azonosito")
         self.verzio = self.fejlec("verzio")
         self.gazda = self.fejlec("gazda")
-        if self.tipus in ("folyamatleiras", "bic_word"):
+        if self.tipus != "szabalyzat":  # folyamatdokumentum: a módosítás dátuma (fejléc, vagy a fájl metaadata)
             self.datum, self.datum_forras = self.fejlec("modositva"), "fejléc"
             if not self.datum:
                 self.datum, self.datum_forras = self.modositva, "fájl metaadat"

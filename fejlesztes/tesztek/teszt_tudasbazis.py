@@ -62,6 +62,19 @@ def elem(con, tipus, folyamat):
     return e
 
 
+def elemek(con, tipus, folyamat):
+    """Gyűjtő típus: a folyamat tudáselemei (elemenként egy), a kinyerés sorrendjében, értelmezett értékkel."""
+    con.row_factory = sqlite3.Row
+    out = []
+    for r in con.execute("SELECT * FROM tudaselem WHERE tipus=? AND json_extract(targy, '$.folyamat')=? ORDER BY rowid",
+                         (tipus, folyamat)):
+        e = dict(r)
+        e["ertek"] = json.loads(e["ertek"]) if e["ertek"] else None
+        e["hibak"] = tudas.hibak_of(con, e["kulcs"])
+        out.append(e)
+    return out
+
+
 def _dok_sor(con, folyamat):
     r = con.execute("SELECT hianyzo FROM dokumentaltsag WHERE folyamat=?", (folyamat,)).fetchone()
     return json.loads(r[0]) if r else []
@@ -145,7 +158,9 @@ def _tesztek():
         and tudas.hibak_of(con, "folyamatfelelos|3.1.6") == []
         and nem_kereshetok(con, "Keretszerződések felülvizsgálata") ==
         {"folyamatfelelos": ["folyamatleiras"], "folyamatlepesek": ["bic_word", "folyamatleiras"],
-         "folyamatszereplok": ["bic_word", "folyamatleiras"]}, nem_kereshetok(con, "Keretszerződések felülvizsgálata"))
+         "folyamatszereplok": ["bic_word", "folyamatleiras"], "folyamatkontakt": ["bic_word", "folyamatleiras"],
+         "folyamathivatkozas": ["bic_word", "folyamatleiras"]},
+        nem_kereshetok(con, "Keretszerződések felülvizsgálata"))
     chk("dokumentaltsag", "a jobb forrás dokumentuma hiányzik -> 'csak gyengébb forrásból' (Számlabefogadás: "
         "nincs BIC export, a lépések és szereplők a folyamatleírásból)",
         gyengebbek(con, "Számlabefogadás") == {"bic_word": ["folyamatlepesek", "folyamatszereplok"]},
@@ -285,7 +300,7 @@ def _tesztek():
     chk("lépések", "BIC export + eltérő folyamatleírás -> a BIC nyer, 'elter' a hibalistán",
         e["forras"] == "bic_word" and "elter" in [h["eset"] for h in e["hibak"]], e)
     chk("lépések", "ugyanaz a folyamat, mint a többi típusnál (kulcs a típus nélkül = a folyamat sorszáma)",
-        {k.split("|", 1)[1] for (k,) in con.execute("SELECT kulcs FROM tudaselem")}
+        {k.split("|")[1] for (k,) in con.execute("SELECT kulcs FROM tudaselem")}
         <= {r[0] for r in con.execute("SELECT azonosito FROM folyamat")}, "")
     kl = extract.load_kinyerok(reg)["folyamatlepesek"]
     chk("lépések", "azonos(): a sorszámozás és az ékezet nem számít, a tartalom igen",
@@ -326,8 +341,11 @@ def _tesztek():
     chk("sablon", "minden kinyerő a sablon menetét használja (osszevet / azonos / talalat nincs felülírva), és "
         "minden típusnál ugyanazok az alap hibaesetek, ugyanazzal a súlyossággal",
         all(getattr(type(x), m) is getattr(_sablon.Kinyero, m) for x in k.values() for m in _sablon.Kinyero.ROGZITETT)
-        and all({e: d["sulyossag"] for e, d in t["hibak"].items() if e in _sablon.ALAP_HIBAK}
-                == {e: d["sulyossag"] for e, d in _sablon.ALAP_HIBAK.items()} for t in reg["tipusok"].values()),
+        and all(d["sulyossag"] == _sablon.ALAP_HIBAK[e]["sulyossag"] for t in reg["tipusok"].values()
+                for e, d in t["hibak"].items() if e in _sablon.ALAP_HIBAK)
+        and all(set(_sablon.ALAP_HIBAK) - {"hianyzik"} <= set(t["hibak"]) for t in reg["tipusok"].values()
+                if not t.get("gyujto"))
+        and all(t["hibak"] == {} for t in reg["tipusok"].values() if t.get("gyujto")),
         {kod: {e: d["sulyossag"] for e, d in t["hibak"].items()} for kod, t in reg["tipusok"].items()})
     chk("sablon", "osszevet(): nincs eltérés -> tobb_jelolt (info); csak kicsi -> kis_elteres; van nagy -> elter",
         [(r["eset"], r["sulyossag"]) for r in (
@@ -419,6 +437,74 @@ def _tesztek():
         "resources)",
         con.execute("SELECT dokumentum_tipus FROM forrasdokumentum WHERE fajl LIKE '%3.1.4.1 Szerz%'").fetchone()[0]
         == "bic_word", "")
+
+    # negyedik típus: folyamatkontakt (one pager; PPTX és PPT-ből generált PDF). Horgony: az e-mail-cím.
+    def kt(fajta, megnevezes=None, nev=None, szerepkor=None, email=None, telefon=None, link=False):
+        return {"fajta": fajta, "megnevezes": megnevezes, "nev": nev, "szerepkor": szerepkor, "email": email, "telefon": telefon,
+                "link": link}
+    def doksi_nelkul(es):
+        return [{k: v for k, v in x["ertek"].items() if k != "dokumentumok"} for x in es]
+    es = elemek(con, "folyamatkontakt", "Change Management")
+    chk("kontakt", "PPTX: e-mail-cím a szövegben és a link mögött; a megnevezés ugyanabban a sorban vagy fölötte, "
+        "ugyanabban a szövegdobozban; a link címe az érvényes („Kontakt_cab@…” -> cab@…); csoport is lehet kontakt; "
+        "EGY KONTAKT = EGY TUDÁSELEM",
+        {x["forras"] for x in es} == {"one_pager"} and doksi_nelkul(es) == [
+            kt("személy", nev="Kovács Béla", szerepkor="Change manager", email="kovacs.bela@pelda.hu", telefon="+36 1 234 5678"),
+            kt("személy", nev="Nagy Éva", email="nagy.eva@pelda.hu"),
+            kt("csoport", megnevezes="Change Advisory Board", email="cab@pelda.hu", link=True),
+            kt("csoport", megnevezes="Service Desk", email="servicedesk@pelda.hu", link=True)]
+        and [x["kulcs"] for x in es][0] == "folyamatkontakt|6.2.2.3|kovacs bela pelda hu"
+        and not any("ServiceNow" in x["ertek_szoveg"] for x in es), doksi_nelkul(es))
+    es = elemek(con, "folyamatkontakt", "Számlabefogadás")
+    dokk = {x["ertek"]["email"]: sorted(d.rsplit("/", 1)[-1] for d in x["ertek"]["dokumentumok"]) for x in es}
+    chk("kontakt", "GYŰJTŐ típus: a folyamat minden dokumentumából; ugyanaz a kontakt (e-mail-cím) egyszer, az összes "
+        "dokumentumával; a Word-hivatkozás (mailto:) mögötti cím is; hibakeresés nincs",
+        dokk == {"fekete.lili@pelda.hu": ["FL-PU-02_Szamlabefogadas_folyamatleiras.docx", "Szamlabefogadas_one_pager.pdf"],
+                 "szamlazas@pelda.hu": ["FL-PU-02_Szamlabefogadas_folyamatleiras.docx", "Szamlabefogadas_one_pager.pdf"]}
+        and {x["allapot"] for x in es} == {"megbizhato"} and not any(x["hibak"] for x in es)
+        and not con.execute("SELECT 1 FROM tudaselem_hiba WHERE tipus IN ('folyamatkontakt', 'folyamathivatkozas')").fetchone(),
+        dokk)
+    chk("kontakt", "PPT-ből generált, kéthasábos PDF: a kontakt hasábja nem keveredik az összefoglalóval; a link-annotáció "
+        "mögötti cím is (a látható szöveg a csoport neve)",
+        doksi_nelkul(es) == [kt("személy", nev="Fekete Lili", szerepkor="Pénzügyi igazgató", email="fekete.lili@pelda.hu",
+                                telefon="+36 30 123 4567"),
+                             kt("csoport", megnevezes="Számlázási csoport", email="szamlazas@pelda.hu", link=True)]
+        and not any("befogad" in x["ertek_szoveg"] or "SAP" in x["ertek_szoveg"] for x in es), doksi_nelkul(es))
+    kk = extract.load_kinyerok(reg)["folyamatkontakt"]
+    chk("kontakt", "ertelmez(): 'Név, e-mail, telefon' egy sorban · 'Név:' / 'Beosztás:' sorok · csak e-mail-cím",
+        kk.ertelmez("Kiss Péter, kiss.peter@pelda.hu, +36 20 111 2222") == [
+            kt("személy", nev="Kiss Péter", email="kiss.peter@pelda.hu", telefon="+36 20 111 2222")]
+        and kk.ertelmez("Név: Kiss Péter\nBeosztás: IT vezető\nNév: Tóth Anna") == [
+            kt("személy", nev="Kiss Péter", szerepkor="IT vezető"), kt("személy", nev="Tóth Anna")]
+        and kk.ertelmez("info@pelda.hu") == [kt(None, email="info@pelda.hu")], kk.ertelmez("Név: Kiss Péter"))
+    es = elemek(con, "folyamathivatkozas", "Számlabefogadás")
+    chk("hivatkozás", "GYŰJTŐ típus, ugyanaz a módszer: URL a szövegben, Word-hivatkozás mögött és HYPERLINK mezőkódban; "
+        "a megnevezés a link szövege, vagy ('itt', 'megnyitás' linkszövegnél) a sor többi része",
+        doksi_nelkul(es) == [
+            {"megnevezes": "A rögzítés lépései itt érhetők el",
+             "url": "https://pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx", "fajta": "SharePoint", "link": False},
+            {"megnevezes": "Szállítói portál", "url": "https://portal.pelda.hu/szallitok", "fajta": "weboldal", "link": True},
+            {"megnevezes": "Jóváhagyási útmutató", "url": "https://wiki.pelda.hu/jovahagyas", "fajta": "weboldal",
+             "link": True}],
+        doksi_nelkul(es))
+    chk("hivatkozás", "megbízhatóság a találat módjától (nem a forrástól): hiperhivatkozás mögött 100%, URL-szöveg 80%",
+        [x["megbizhatosag"] for x in es] == [0.8, 1.0, 1.0], [x["megbizhatosag"] for x in es])
+    mk = {x["ertek"]["email"]: x["megbizhatosag"]
+          for f in ("Change Management", "Számlabefogadás") for x in elemek(con, "folyamatkontakt", f)}
+    chk("kontakt", "megbízhatóság a találat módjától (nem a forrástól): mailto: link mögött 100% (bármelyik "
+        "dokumentumban); e-mail-cím csak szövegként 80%; e-mail-cím nélkül (pl. „Kontakt: team leader”) 50%",
+        mk == {"kovacs.bela@pelda.hu": 0.8, "nagy.eva@pelda.hu": 0.8, "cab@pelda.hu": 1.0, "servicedesk@pelda.hu": 1.0,
+               "fekete.lili@pelda.hu": 0.8, "szamlazas@pelda.hu": 1.0}
+        and [kk.elem_megbizhatosag(x, 0.9) for x in kk.ertelmez("Team leader")] == [0.5], mk)
+    chk("hivatkozás", "a hiányzó hivatkozás nem hiba (HIBAK: hianyzik = None)",
+        not con.execute("SELECT 1 FROM tudaselem_hiba WHERE tipus='folyamathivatkozas' AND eset='hianyzik'").fetchone(), "")
+    kh = extract.load_kinyerok(reg)["folyamathivatkozas"]
+    chk("hivatkozás", "elem_kulcs(): ugyanaz a hivatkozás kis/nagybetű, lekérdezés, záró / és www nélkül",
+        kh.elem_kulcs({"url": "https://www.Pelda.hu/A/?x=1"}) == kh.elem_kulcs({"url": "http://pelda.hu/a/"}), "")
+    egy = kk.ertelmez("Service Desk – servicedesk@pelda.hu")
+    chk("kontakt", "elteresek(): az e-mail-cím párosít; ugyanaz a cím más megnevezéssel -> kicsi; hiányzó kontakt -> nagy",
+        [x["sulyossag"] for x in kk.elteresek(egy, kk.ertelmez("IT Service Desk – servicedesk@pelda.hu"))] == ["kicsi"]
+        and [x["sulyossag"] for x in kk.elteresek(egy, kk.ertelmez("Service Desk – sd@pelda.hu"))] == ["nagy", "nagy"], "")
 
     # ellenőrzések: tudáselem / jelölt összevetése egy másik tudáselemmel (tudaselemek.json -> ellenorzesek)
     e = elem(con, "folyamatlepesek", "Számlabefogadás")

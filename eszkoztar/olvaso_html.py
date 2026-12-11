@@ -27,6 +27,7 @@ class _Olvaso(HTMLParser):
         self.elemek, self.buf, self.kihagy, self.lista = [], [], 0, 0
         self.terulet, self.cimke, self.tabla, self.cella, self.cim, self.fejben = [], None, [], None, [], False
         self.felkover = 0
+        self.a_href, self.a_szoveg, self.linkek, self.cella_linkek = None, [], [], []  # <a href>: Elem.linkek
 
     # ---------- segédek ----------
     def _ter(self):
@@ -39,10 +40,12 @@ class _Olvaso(HTMLParser):
             felkover = vastag >= len(szoveg.replace(" ", "")) * 0.9
             if self.cimke and self.cimke[0] == "h":
                 self.elemek.append(Elem("cimsor", szoveg, szint=int(self.cimke[1]), terulet=self._ter(),
-                                        felkover=felkover))
+                                        felkover=felkover, linkek=self.linkek or None))
             else:
                 self.elemek.append(Elem("bekezdes", szoveg, terulet=self._ter(), felkover=felkover,
-                                        lista=self.lista - 1 if self.cimke == "li" and self.lista else None))
+                                        lista=self.lista - 1 if self.cimke == "li" and self.lista else None,
+                                        linkek=self.linkek or None))
+            self.linkek = []
         self.buf = []
 
     # ---------- HTMLParser ----------
@@ -58,6 +61,8 @@ class _Olvaso(HTMLParser):
         if tag == "title":
             self.cim, self.cimke = [], "title"
             return
+        if tag == "a" and a.get("href"):
+            self.a_href, self.a_szoveg = a["href"].strip(), []
         if self.cella is not None:  # cellán belül minden szöveg a cellába kerül
             if tag in ("br", "p", "div", "li"):
                 self.cella.append(" ")
@@ -116,6 +121,14 @@ class _Olvaso(HTMLParser):
             return
         if self.fejben:
             return
+        if tag == "a" and self.a_href:
+            link = {"cim": self.a_href, "szoveg": re.sub(r"\s+", " ", "".join(self.a_szoveg)).strip()}
+            if self.cella is not None and self.tabla and self.tabla[-1] is not None:
+                self.cella_linkek.append({**link, "sor": len(self.tabla[-1]) - 1, "oszlop": len(self.tabla[-1][-1])})
+            else:
+                self.linkek.append(link)
+            self.a_href = None
+            return
         if self.cella is not None:
             if tag == "table" and self.tabla and self.tabla[-1] is None:
                 self.tabla.pop()
@@ -124,10 +137,14 @@ class _Olvaso(HTMLParser):
                 self.cella = None
             return
         if tag == "table" and self.tabla:
-            rows = [r for r in self.tabla.pop() if any(c for c in r)]
+            nyers = self.tabla.pop()
+            megmarad = [i for i, r in enumerate(nyers) if any(c for c in r)]
+            rows = [nyers[i] for i in megmarad]
+            linkek = [{**l, "sor": megmarad.index(l["sor"])} for l in self.cella_linkek if l["sor"] in megmarad]
+            self.cella_linkek = []
             if rows:
                 self.elemek.append(Elem("tablazat", "\n".join(" | ".join(r) for r in rows), terulet=self._ter(),
-                                        sorok=rows))
+                                        sorok=rows, linkek=linkek or None))
             return
         if tag in ("header", "footer") and self.terulet:
             self._flush()
@@ -147,6 +164,8 @@ class _Olvaso(HTMLParser):
     def handle_data(self, data):
         if self.kihagy:
             return
+        if self.a_href is not None:
+            self.a_szoveg.append(data)
         if self.cimke == "title":
             self.cim.append(data)
         elif self.fejben:

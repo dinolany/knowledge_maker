@@ -28,7 +28,8 @@ RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>"""
 DOC_RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"""
-NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
 
 
 def _style(sid, name, size, bold=True):
@@ -62,9 +63,30 @@ CORE = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dcterms:modified xsi:type="dcterms:W3CDTF">{modified}T09:00:00Z</dcterms:modified></cp:coreProperties>"""
 
 
+def p_link(elotte, szoveg, rid=None, cel=None):
+    """Bekezdés hivatkozással: rid -> w:hyperlink (a cél a kapcsolatokban), különben HYPERLINK mezőkód a céllal."""
+    r = f'<w:r><w:t xml:space="preserve">{escape(elotte)}</w:t></w:r>' if elotte else ""
+    t = f'<w:r><w:t xml:space="preserve">{escape(szoveg)}</w:t></w:r>'
+    if rid:
+        return f'<w:p>{r}<w:hyperlink r:id="{rid}">{t}</w:hyperlink></w:p>'
+    return (f'<w:p>{r}<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK '
+            f'"{escape(cel)}" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{t}'
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
+
+
 def write_docx(path, title, meta, body, modified="2025-01-15"):
     parts = [p(title, "Title")] + [p(f"{k}: {v}") for k, v in meta]
+    linkek = {}
     for kind, content in body:
+        if kind in ("link", "mezolink"):  # (előtte, link szövege, cél)
+            elotte, szoveg, cel = content
+            if kind == "link":
+                rid = f"rIdL{len(linkek) + 1}"
+                linkek[rid] = cel
+                parts.append(p_link(elotte, szoveg, rid=rid))
+            else:
+                parts.append(p_link(elotte, szoveg, cel=cel))
+            continue
         if kind == "h1":
             parts.append(p(content, "Heading1"))
         elif kind == "h2":
@@ -79,7 +101,9 @@ def write_docx(path, title, meta, body, modified="2025-01-15"):
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", CT)
         z.writestr("_rels/.rels", RELS)
-        z.writestr("word/_rels/document.xml.rels", DOC_RELS)
+        z.writestr("word/_rels/document.xml.rels", DOC_RELS.replace("</Relationships>", "".join(
+            f'<Relationship Id="{rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+            f'hyperlink" Target="{escape(cel)}" TargetMode="External"/>' for rid, cel in linkek.items()) + "</Relationships>"))
         z.writestr("word/styles.xml", STYLES)
         z.writestr("word/document.xml", doc)
         z.writestr("docProps/core.xml", CORE.format(modified=modified))
@@ -213,7 +237,14 @@ FOLYAMATLEIRASOK = [
       ("table", [["Szereplő", "Szerep"],
                  ["Pénzügyi csoportvezető (Fekete Lili)", "Felelős"],
                  ["Költséghely-gazda", "Jóváhagyó"],
-                 ["Pénzügyi csoport", "Közreműködő"]])],
+                 ["Pénzügyi csoport", "Közreműködő"]]),
+      # kontakt és hivatkozások (gyűjtő típusok): a one pageren is szereplő kontakt egyszer, két dokumentummal
+      ("h1", "3. Kapcsolódó információk"),
+      ("p", "Kérdés esetén: Fekete Lili, fekete.lili@pelda.hu"),
+      ("link", ("Hibás számla bejelentése: ", "Számlázási csoport", "mailto:szamlazas@pelda.hu")),
+      ("p", "A rögzítés lépései itt érhetők el: https://pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx"),
+      ("link", ("", "Szállítói portál", "https://portal.pelda.hu/szallitok")),
+      ("mezolink", ("Jóváhagyási útmutató: ", "megnyitás", "https://wiki.pelda.hu/jovahagyas"))],
      "2024-06-03"),
     # ugyanannak a folyamatnak egy régebbi leírása, más felelőssel -> két jelölt, eltérnek: 'elter'
     (csatolmanyok("szamlabefogadas") + "/Részletes leírás/Számlabefogadás folyamatleírás 2022.docx",
@@ -321,6 +352,12 @@ def main(cel=None, csendes=False):
         csendes or print("  ", OUT / fname)
     for fname, cim, felelos, szerepkorok, lepesek in BIC_EXPORTOK:
         write_bic_docx(OUT / fname, cim, felelos, szerepkorok, lepesek)
+        csendes or print("  ", OUT / fname)
+    # one pagerek (a kontakt forrása): PPTX és PPT-ből generált PDF, a folyamat Csatolmányok mappájában
+    from make_formatumok import pdf_one_pager, pptx_one_pager
+    for fname, gyart in ((csatolmanyok("change") + "/Change Management one pager.pptx", pptx_one_pager),
+                         (csatolmanyok("szamlabefogadas") + "/Szamlabefogadas_one_pager.pdf", pdf_one_pager)):
+        gyart(OUT / fname)
         csendes or print("  ", OUT / fname)
     return OUT
 

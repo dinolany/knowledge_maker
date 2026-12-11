@@ -1,0 +1,221 @@
+"""FOLYAMATKONTAKT — akihez (vagy amely csoporthoz) a folyamattal kapcsolatban fordulni lehet.
+
+GYŰJTŐ típus (kinyerok/_sablon.py GYUJTO): a folyamat MINDEN dokumentumából (one pager, folyamatleírás, BIC export,
+útmutatók, RACI, ábra) összegyűjti a kontaktokat; a tudáselem az összes egyben, mindegyik a dokumentumaival.
+A kontakt nem feltétlenül személy: lehet csoport / funkcionális postafiók is (pl. „IT Service Desk”).
+A horgony az E-MAIL-CÍM (a szövegben, vagy a mailto: hivatkozás mögött), a megnevezése a mellette / fölötte lévő
+szöveg ugyanabban az egységben (kinyerok/_horgonyok.py).
+
+A fájl felépítése (felülről lefelé):
+  1. MI EZ            DEFINICIO     megnevezés, tárgy, forma
+  2. FORRÁSOK         FORRASOK      a folyamat dokumentumtípusai (gyűjtő típusnál a sorrend csak a "forras" mezőt adja)
+  3. KINYERÉS         a forrásmetódusok (itt mind ugyanaz), ertelmez()
+  4. ÖSSZEHASONLÍTÁS  GYUJTO = True, elem_kulcs(): mikor ugyanaz két kontakt (e-mail-cím); elteresek()
+  5. HIBALISTA        HIBAK: minden eset kikapcsolva (egy kontakt = egy tudáselem, nincs hibakeresés)
+A hibakezelés menete a sablon kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
+"""
+import re
+
+from common import norm
+from kinyerok import _horgonyok as hg
+from kinyerok._sablon import Jelolt, Kinyero, kicsi, nagy
+from kinyerok._szemelyek import _looks_like_name
+from kinyerok._targyak import FOLYAMAT
+
+# ==================================================================================================
+# 1. MI EZ
+# ==================================================================================================
+DEFINICIO = {
+    "megnevezes": "Folyamatkontakt",
+    "birtokos": "kontaktja",  # a hibaszövegben: „a(z) X folyamat kontaktja”
+    "leiras": "Akihez vagy amely csoporthoz a folyamattal kapcsolatban fordulni lehet: megnevezés, e-mail, telefon; "
+              "a folyamat összes dokumentumából, mindegyik a dokumentumaival.",
+    "targy": FOLYAMAT,
+    "forma": "{fajta, megnevezes, nev, szerepkor, email, telefon, link, dokumentumok} (egy kontakt = egy tudáselem); "
+             "fajta: személy (van személynév) | csoport (csak megnevezés, pl. „IT Service Desk”) | None (csak "
+             "e-mail-cím); link: az e-mail-cím mailto: hivatkozás mögött volt (megbízhatóság: MEGBIZHATOSAG). "
+             " A jelölt szövege soronként egy kontakt: „megnevezés – e-mail, telefon "
+             "[link]”.",
+}
+
+# ==================================================================================================
+# 2. FORRÁSOK — a folyamat összes dokumentumtípusa. Gyűjtő típus: mindegyikből gyűjt, nincs választás; a sorrend
+#    csak azt adja meg, melyik dokumentum a tudáselem "forras"-a (az első, amelyikben van kontakt).
+# ==================================================================================================
+FORRASOK = [
+    {"forras": "one_pager", "szorzo": 0.9},
+    {"forras": "folyamatleiras", "szorzo": 0.8},
+    {"forras": "bic_word", "szorzo": 0.8},
+    {"forras": "felhasznaloi_kezikonyv", "szorzo": 0.7},
+    {"forras": "beallitasi_utmutato", "szorzo": 0.7},
+    {"forras": "raci", "szorzo": 0.7},
+    {"forras": "bic_abra", "szorzo": 0.7},
+]
+
+# --- megbízhatóság: NEM a forrástól függ, hanem attól, hogyan találtuk a kontaktot ---
+MEGBIZHATOSAG = {
+    "link": 1.0,      # az e-mail-cím mailto: hivatkozás mögött van (bármelyik dokumentumban)
+    "szoveg": 0.8,    # e-mail-cím, de csak szövegként (link nélkül)
+    "cimke": 0.5,     # nincs e-mail-cím, csak felsorolva, pl. „Kontakt: team leader”
+}
+
+# --- a kinyeréshez használt nevek ---
+# a kontakt rész címkéje (a megnevezésből levágjuk; fölötte keresve itt megállunk; tartalék: a címke alatti sorok)
+KONTAKT_CIMKEK = ["kontakt", "kontaktok", "kontakt személy", "kontaktszemély", "kontakt adatok", "kapcsolattartó",
+                  "kapcsolattartók", "elérhetőség", "elérhetőségek", "contact", "contacts", "contact person"]
+# a kontakt blokkon belüli címkék: ezeknél nem ér véget a blokk
+BELSO_CIMKEK = {
+    "nev": ["név", "name"],
+    "szerepkor": ["beosztás", "pozíció", "szerepkör", "munkakör", "position", "role", "title"],
+    "email": ["e-mail", "email", "e-mail cím", "mail"],
+    "telefon": ["tel", "tel.", "telefon", "telefonszám", "mobil", "mobile", "phone"],
+}
+# ha a megnevezésben ilyen szó van, az csoport (szervezeti egység, postafiók), nem személynév
+CSOPORT_SZAVAK = ["desk", "servicedesk", "helpdesk", "service", "support", "board", "team", "csapat", "csoport",
+                  "osztály", "főosztály", "részleg", "iroda", "központ", "igazgatóság", "bizottság", "ügyfélszolgálat",
+                  "titkárság", "group", "center", "centre", "office", "unit", "department", "admin", "info"]
+LEGFELJEBB_SOR = 12
+
+EMAIL, TELEFON = hg.EMAIL, hg.TELEFON
+HORGONY = hg.Horgony(EMAIL, hg.mailto, KONTAKT_CIMKEK + ["e-mail", "email", "mail"])
+_ELVALASZTO = re.compile(r"\s+[–—-]\s+|\s*[,;|/]\s*")
+_ZAROJEL = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
+_BELSO = {norm(c): mezo for mezo, cs in BELSO_CIMKEK.items() for c in cs}
+
+
+class Folyamatkontakt(Kinyero):
+    tipus = "folyamatkontakt"
+    GYUJTO = True  # a tudáselem a folyamat összes dokumentumának kontaktjai egyben
+
+    # ==============================================================================================
+    # 3. KINYERÉS — minden forrásnál ugyanaz: e-mail-cím mint horgony
+    # ==============================================================================================
+    def kontaktok(self, doc):
+        """A dokumentum kontaktjai: minden e-mail-cím (szövegben vagy mailto: hivatkozás mögött) a megnevezésével és
+        telefonszámával (kinyerok/_horgonyok.py). Ha a dokumentumban nincs e-mail-cím, és PPTX / PDF (pl. one pager):
+        a „Kontakt” címke alatti sorok. Egy jelölt a dokumentumra, soronként egy kontakt („megnevezés – e-mail, tel”)."""
+        tetelek = hg.dokumentum_tetelek(doc, HORGONY, tel=True)
+        sorok = [" – ".join(x for x in (m, c) if x) + (f", {t}" if t else "") + (f" {hg.LINK_JEL}" if link else "")
+                 for m, c, t, _, link in tetelek]
+        hely = tetelek[0][3] if tetelek else None
+        if not sorok and doc.formatum in ("pptx", "pdf"):
+            for t in doc.elemek().cimkes_blokkok(KONTAKT_CIMKEK, belso=list(_BELSO), legfeljebb=LEGFELJEBB_SOR):
+                hely = hely or t.hely
+                sorok += [s for s in t.ertek.split("\n") if s.strip() and s not in sorok]
+        sorok = list(dict.fromkeys(sorok))
+        return [Jelolt(targy={}, ertek_szoveg="\n".join(sorok), hely=hely)] if sorok else []
+
+    one_pager = folyamatleiras = bic_word = felhasznaloi_kezikonyv = beallitasi_utmutato = raci = bic_abra = kontaktok
+
+    def ertelmez(self, szoveg):
+        """A kontakt sorai -> [{fajta, megnevezes, nev, szerepkor, email, telefon}]. Egy kontakt több sorban is lehet
+        (név, alatta e-mail, telefon); új kontakt kezdődik, ha egy már kitöltött adat (pl. e-mail) újra jön.
+        fajta: személy, ha van személynév; csoport, ha csak megnevezés; None, ha csak e-mail-cím."""
+        out, akt = [], None
+        for sor in (szoveg or "").split("\n"):
+            sor, link = hg.link_jel(sor)
+            adat = _sor_adatai(sor)
+            if not adat:
+                continue
+            if akt is None or any(akt.get(k) for k in adat):
+                akt = {"fajta": None, "megnevezes": None, "nev": None, "szerepkor": None, "email": None, "telefon": None,
+                       "link": False}
+                out.append(akt)
+            akt.update(adat)
+            if link and adat.get("email"):
+                akt["link"] = True
+        for k in out:  # név nélkül a megnevezés nem szerepkör, hanem a kontakt (csoport) neve
+            if not k["nev"] and k["szerepkor"]:
+                k["megnevezes"], k["szerepkor"] = k["szerepkor"], None
+            k["fajta"] = "személy" if k["nev"] else ("csoport" if k["megnevezes"] else None)
+        return out
+
+    # ==============================================================================================
+    # 4. ÖSSZEHASONLÍTÁS — gyűjtő típus: nincs választás; az elem_kulcs() mondja meg, mikor ugyanaz két kontakt
+    # ==============================================================================================
+    def elem_kulcs(self, k):
+        """Ugyanaz a kontakt: ugyanaz az e-mail-cím (ha nincs: a név / megnevezés)."""
+        return _kulcs(k)
+
+    def elem_megbizhatosag(self, k, szorzo):
+        """Nem a forrástól függ (a szorzó nem számít), hanem a találat módjától: MEGBIZHATOSAG."""
+        return MEGBIZHATOSAG["link" if k.get("link") else "szoveg" if k.get("email") else "cimke"]
+
+    def elem_szoveg(self, k):
+        return _cimke(k) + (f", {k['telefon']}" if k.get("telefon") else "")
+
+    def elteresek(self, a, b):
+        """(Ha egyszer nem gyűjtő lenne.) Az e-mail-cím párosít: ugyanaz a cím, más megnevezés / név / telefon ->
+        kicsi; egy kontakt csak az egyik forrásban van -> nagy."""
+        out, b_maradek = [], list(b or [])
+        for ka in a or []:
+            kb = next((x for x in b_maradek if _kulcs(x) == _kulcs(ka)), None)
+            if kb is None:
+                out.append(nagy(f"„{_cimke(ka)}” csak a tudáselem szerint szerepel"))
+                continue
+            b_maradek.remove(kb)
+            for mezo, nev in (("megnevezes", "megnevezés"), ("nev", "név"), ("szerepkor", "szerepkör"), ("telefon", "telefon")):
+                if ka.get(mezo) and kb.get(mezo) and norm(ka[mezo]) != norm(kb[mezo]):
+                    out.append(kicsi(f"„{_cimke(ka)}”: más a {nev} ({ka[mezo]} ↔ {kb[mezo]})"))
+        out += [nagy(f"„{_cimke(kb)}” csak a másik forrás szerint szerepel") for kb in b_maradek]
+        return out
+
+
+def _kulcs(k):
+    return norm(k.get("email") or k.get("nev") or k.get("megnevezes") or "")
+
+
+def _cimke(k):
+    nev = k.get("nev") or k.get("megnevezes")
+    return f"{nev} ({k['email']})" if nev and k.get("email") else (nev or k.get("email") or "?")
+
+
+def _sor_adatai(sor):
+    """Egy sor -> {szerepkor?, nev?, email?, telefon?} (csak ami benne van)."""
+    adat = {}
+    sor = sor.strip()
+    cimke, _, ertek = sor.partition(":")
+    mezo = _BELSO.get(norm(cimke)) if ertek.strip() else None
+    if mezo:
+        sor = ertek.strip()
+    m = EMAIL.search(sor)
+    if m:
+        adat["email"] = m.group(0)
+        sor = sor.replace(m.group(0), " ")
+    m = TELEFON.search(sor)
+    if m and sum(ch.isdigit() for ch in m.group(0)) >= 7:
+        adat["telefon"] = re.sub(r"\s+", " ", m.group(0)).strip()
+        sor = sor.replace(m.group(0), " ")
+    maradek = re.sub(r"(?i)\b(e-?mail|mobil|mobile|tel\.?|telefon|phone)\s*:?", " ", sor).strip(" ,;|–—-:")
+    if not maradek:
+        return adat
+    if mezo in ("nev", "szerepkor"):
+        adat[mezo] = maradek
+        return adat
+    reszek = [x.strip() for x in _ELVALASZTO.split(maradek) if x and x.strip()]
+    m = _ZAROJEL.match(maradek)
+    if m:  # "Kiss Péter (Change manager)" vagy "Change manager (Kiss Péter)"
+        reszek = [m.group(1).strip(), m.group(2).strip()]
+    for r in reszek:
+        kulcs = "nev" if _looks_like_name(r) and not _csoportos(r) else "szerepkor"
+        if not adat.get(kulcs):
+            adat[kulcs] = r
+    return adat
+
+
+def _csoportos(szoveg):
+    szavak = set(norm(szoveg).split())
+    return any(norm(c) in szavak for c in CSOPORT_SZAVAK)
+
+
+# ==================================================================================================
+# 5. HIBALISTA — a hibaesetek, a súlyosságuk és az alapszövegük a sablon kinyerőben vannak (kinyerok/_sablon.py
+#    ALAP_HIBAK), minden kinyerőnél ugyanazok. Itt csak az, ami ennél a típusnál más.
+# ==================================================================================================
+HIBAK = {  # egy kontakt = egy tudáselem; a kontaktoknál nincs hibakeresés
+    "hianyzik": None,
+    "elter": None,
+    "kis_elteres": None,
+    "tobb_jelolt": None,
+    "nem_parositott": None,
+}

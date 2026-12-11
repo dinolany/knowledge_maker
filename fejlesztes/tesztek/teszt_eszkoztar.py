@@ -73,6 +73,26 @@ def _tartalom_szerinti_tipusok():
                        "Kliens beállítása.docx": "beallitasi_utmutato"}, kapott)
         d = Dokumentum(bir / "SZ-099-v03 Kliens beállítása.docx", CFG, relativ="02_BIR/SZ/SZ-099/SZ-099-v03 Kliens beállítása.docx")
         chk("elemi", "   ... és az oka olvasható", d.tipus_indok.startswith("rögzített típus"), d.tipus_indok)
+        # segédletek, útmutatók a Process Landscape folyamatmappáiban: nem folyamatleírások
+        pl = "01_EDTHU Process Landscape/3_Beszerzés/3.1.3_Számlabefogadás/3.1.3_Csatolmányok/"
+        esetek = {  # relatív út -> (cím a dokumentumban, várt típus)
+            pl + "Részletes leírás/Számlabefogadás folyamatleírás.docx": ("Számlabefogadás", "folyamatleiras"),
+            pl + "SAP számlarögzítés segédlet.docx": ("Számlarögzítés SAP-ban", "felhasznaloi_kezikonyv"),
+            pl + "Segédletek/Számla jóváhagyása.docx": ("Számla jóváhagyása", "felhasznaloi_kezikonyv"),
+            pl + "Oktató és segéd anyagok/Képernyők.docx": ("Képernyők", "felhasznaloi_kezikonyv"),
+            pl + "Számla.docx": ("Útmutató a számlák rögzítéséhez", "felhasznaloi_kezikonyv"),
+            pl + "Kliens.docx": ("Útmutató a kliens beállításához", "beallitasi_utmutato"),
+            pl + "Beállítási útmutató – szkenner.docx": ("Szkenner", "beallitasi_utmutato"),
+        }
+        kapott = {}
+        for rel, (cim, _) in esetek.items():
+            f = tmp / "pl" / rel
+            write_docx(f, cim, [], [("h1", "Lépések"), ("p", "Első.")])
+            kapott[rel.rsplit("/", 2)[-2] + "/" + rel.rsplit("/", 1)[-1]] = Dokumentum(f, CFG, relativ=rel).tipus
+        var = {rel.rsplit("/", 2)[-2] + "/" + rel.rsplit("/", 1)[-1]: t for rel, (_, t) in esetek.items()}
+        chk("elemi", "segédlet / útmutató / kézikönyv (a nevében, a mappájában vagy a címében) a folyamatmappában sem "
+            "folyamatleírás; a beállítási útmutató külön típus", kapott == var,
+            {k: v for k, v in kapott.items() if var[k] != v})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

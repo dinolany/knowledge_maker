@@ -3,7 +3,9 @@
   "tipusok": [
     "folyamatfelelos",
     "folyamatlepesek",
-    "folyamatszereplok"
+    "folyamatszereplok",
+    "folyamatkontakt",
+    "folyamathivatkozas"
   ],
   "forrasok": {
     "folyamatleiras": {
@@ -15,6 +17,36 @@
     "bic_word": {
       "megnevezes": "BIC Word export",
       "dokumentum_tipus": "bic_word",
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    },
+    "one_pager": {
+      "megnevezes": "One pager",
+      "dokumentum_tipus": "one_pager",
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    },
+    "felhasznaloi_kezikonyv": {
+      "megnevezes": "Felhasználói kézikönyv",
+      "dokumentum_tipus": "felhasznaloi_kezikonyv",
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    },
+    "beallitasi_utmutato": {
+      "megnevezes": "Beállítási útmutató",
+      "dokumentum_tipus": "beallitasi_utmutato",
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    },
+    "raci": {
+      "megnevezes": "RACI",
+      "dokumentum_tipus": "raci",
+      "datum_mezo": "modositva",
+      "datum_megnevezes": "utolsó módosítás"
+    },
+    "bic_abra": {
+      "megnevezes": "BIC-ábra",
+      "dokumentum_tipus": "bic_abra",
       "datum_mezo": "modositva",
       "datum_megnevezes": "utolsó módosítás"
     }

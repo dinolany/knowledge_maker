@@ -29,6 +29,38 @@ def _text(el):
     return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
+_MEZO_LINK = re.compile(r'HYPERLINK\s+"([^"]+)"')
+
+
+def _linkek(el, linkcel):
+    """A bekezdés hivatkozásai: [{cim, szoveg}]: a w:hyperlink elemek (a cél a kapcsolatokból) és a HYPERLINK
+    mezőkódok (pl. HYPERLINK "mailto:x@y.hu")."""
+    out = []
+    for h in el.iter(W + "hyperlink"):
+        cel = linkcel.get(h.get(R + "id"))
+        if cel:
+            out.append({"cim": cel, "szoveg": _text(h)})
+    # mezőkód: begin -> instrText (HYPERLINK "cél") -> separate -> a látható szöveg -> end
+    kod, latszo, allapot = "", [], None
+    for n in el.iter():
+        if n.tag == W + "fldChar":
+            t = n.get(W + "fldCharType")
+            if t == "begin":
+                kod, latszo, allapot = "", [], "kod"
+            elif t == "separate":
+                allapot = "szoveg"
+            elif t == "end" and allapot:
+                m = _MEZO_LINK.search(kod)
+                if m:
+                    out.append({"cim": m.group(1), "szoveg": "".join(latszo).strip()})
+                allapot = None
+        elif n.tag == W + "instrText" and allapot == "kod":
+            kod += n.text or ""
+        elif n.tag == W + "t" and allapot == "szoveg":
+            latszo.append(n.text or "")
+    return out
+
+
 def _cell_text(tc):
     return " ".join(t for t in (_text(p) for p in tc.iter(W + "p")) if t)
 
@@ -103,18 +135,20 @@ def _oldaltores(el, renderelt):
     return elotte, utana
 
 
-def _elemek(parent, cfg, stilusok, terulet, renderelt, oldal_kezdet=1):
-    out, oldal, tores_volt = [], oldal_kezdet, False
+def _elemek(parent, cfg, stilusok, terulet, renderelt, oldal_kezdet=1, linkcel=None):
+    out, oldal, tores_volt, linkcel = [], oldal_kezdet, False, linkcel or {}
     for el in _blokkok(parent):
         elotte, utana = _oldaltores(el, renderelt) if terulet == "torzs" else (0, 0)
         oldal += elotte
         tores_volt |= bool(elotte or utana)
         if el.tag == W + "tbl":
-            rows = [[_cell_text(tc) for tc in tr.findall(W + "tc")] for tr in el.findall(W + "tr")]
-            rows = [r for r in rows if any(c.strip() for c in r)]
+            trs = [tr for tr in el.findall(W + "tr") if any(_cell_text(tc).strip() for tc in tr.findall(W + "tc"))]
+            rows = [[_cell_text(tc) for tc in tr.findall(W + "tc")] for tr in trs]
+            linkek = [{**l, "sor": ri, "oszlop": ci} for ri, tr in enumerate(trs)
+                      for ci, tc in enumerate(tr.findall(W + "tc")) for l in _linkek(tc, linkcel)]
             if rows:
                 out.append(Elem("tablazat", "\n".join(" | ".join(r) for r in rows), oldal=oldal, terulet=terulet,
-                                sorok=rows))
+                                sorok=rows, linkek=linkek or None))
         else:
             szoveg = _text(el)
             if szoveg:
@@ -137,7 +171,7 @@ def _elemek(parent, cfg, stilusok, terulet, renderelt, oldal_kezdet=1):
                 szint = _szint(style, style_nev, outline if outline is not None else style_ol, szoveg, cfg)
                 out.append(Elem("cimsor" if szint is not None else "bekezdes", szoveg, szint=szint, oldal=oldal,
                                 terulet=terulet, stilus=style_nev or style, felkover=felkover, lista=lista,
-                                betumeret=max(meretek) if meretek else None))
+                                betumeret=max(meretek) if meretek else None, linkek=_linkek(el, linkcel) or None))
         oldal += utana
     return out, tores_volt
 
@@ -157,12 +191,14 @@ def olvas(path, cfg):
         renderelt = b"lastRenderedPageBreak" in nyers
         stilusok = _stilusok(z)
         body = ET.fromstring(nyers).find(W + "body")
-        elemek, tores_volt = _elemek(body, cfg, stilusok, "torzs", renderelt)
-        # élőfej / élőláb: a dokumentum kapcsolatai közül (első oldali, páros, alap változat is)
         try:
             rels = ET.fromstring(z.read("word/_rels/document.xml.rels"))
         except KeyError:
             rels = None
+        linkcel = {r.get("Id"): r.get("Target") for r in (rels if rels is not None else [])
+                   if r.get("Type", "").endswith("/hyperlink")}
+        elemek, tores_volt = _elemek(body, cfg, stilusok, "torzs", renderelt, linkcel=linkcel)
+        # élőfej / élőláb: a dokumentum kapcsolatai közül (első oldali, páros, alap változat is)
         latott = set()
         for rel in (rels if rels is not None else []):
             tipus = rel.get("Type", "").rsplit("/", 1)[-1]
