@@ -1,20 +1,22 @@
 """FOLYAMATSZEREPLŐK — a folyamat szereplői: SZEREPKÖRÖK, mindegyik a folyamatban betöltött szerepével.
 
 A szereplőt a szerepköre azonosítja (pl. „Change manager”, „Jogi osztályvezető”). Ha a forrás egy személy nevét
-is megadja, az csak kiegészítő információ: az összehasonlításban nem számít.
+is megadja, az kiegészítő információ: ha két forrásban ugyanannál a szerepkörnél más a név, az csak kis eltérés.
 
 A fájl felépítése (felülről lefelé):
   1. MI EZ            DEFINICIO   megnevezés, tárgy, forma
   2. FORRÁSOK         FORRASOK    prioritási sorrendben, szorzóval; az érték az első forrásé, amelyik megadja
   3. KINYERÉS         a forrásmetódusok, ugyanabban a sorrendben
-  4. ÖSSZEHASONLÍTÁS  azonos(): mikor egyezik két forrás értéke
-  5. HIBALISTA        HIBAK: mi kerül a hibalistára, milyen szöveggel
+  4. ÖSSZEHASONLÍTÁS  elteresek(): MI nem egyezik két forrás értéke között (nagy / kicsi)
+  5. HIBALISTA        HIBAK (csak a típusra jellemző szövegek), ELLENORZESEK
+A hibakezelés menete (mikor elter / kis_elteres / tobb_jelolt / hianyzik, milyen súlyossággal) a sablon
+kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 """
 from common import norm
-from extract import Jelolt, Kinyero
+from kinyerok._sablon import Jelolt, Kinyero
 from kinyerok._bic import bic_folyamat
 from kinyerok._targyak import FOLYAMAT
-from kinyerok._szemelyek import parse_persons, szerepkor_kulcs
+from kinyerok._szemelyek import parse_persons, szemely_elteresek
 
 # ==================================================================================================
 # 1. MI EZ
@@ -32,8 +34,8 @@ DEFINICIO = {
 # 2. FORRÁSOK — prioritási sorrendben, szorzóval (a szorzó = a tudáselem megbízhatósága, ha onnan jön).
 #    A kinyerő FOLYAMATONKÉNT keres (a folyamatlista: a Process Landscape mappái, eszkoztar/folyamatlista.py):
 #      egy jelölt  -> az a tudáselem
-#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a hibalistára kerül (elter / tobb_jelolt)
-#      nincs       -> nincs tudáselem; a hibalistára kerül (hianyzik)
+#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a többi jelöltet a sablon összeveti vele
+#      nincs       -> nincs tudáselem (hianyzik, ha van forrásdokumentum)          (lásd kinyerok/_sablon.py)
 #    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
 #    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
@@ -60,8 +62,6 @@ FEJLEC_FOLYAMAT = "folyamat"
 _SZEREP_NEV = [("felel", "felelős"), ("vegrehajt", "felelős"), ("jovahagy", "jóváhagyó"), ("engedely", "jóváhagyó"),
                ("kozremuk", "közreműködő"), ("bevont", "közreműködő"), ("tajekoztat", "tájékoztatandó"),
                ("resztvevo", "résztvevő")]
-# ez a szerep nem mond semmit a felelősségről: az összehasonlításban nem eltérés, ha a másik forrás pontosabb
-ALTALANOS_SZEREP = "résztvevő"
 
 
 def szerep_nev(s):
@@ -125,58 +125,27 @@ class Folyamatszereplok(Kinyero):
         return []
 
     # ==============================================================================================
-    # 4. ÖSSZEHASONLÍTÁS — a tudáselem értékét (az első forrásét) ezzel vetjük össze a többi jelölttel.
-    #    Ha nem azonos -> „elter” a hibalistán.
+    # 4. ÖSSZEHASONLÍTÁS — MI nem egyezik; a menet (elter / kis_elteres / tobb_jelolt) a sablon kinyerőé
     # ==============================================================================================
-    def azonos(self, a, b):
-        """Két forrás ugyanazokat a szereplőket adja-e.
-          - a szereplőt a SZEREPKÖRE azonosítja; a személy neve nem számít
-          - mindkét forrásban ugyanazok a szerepkörök kellenek (se több, se kevesebb)
-          - a szerep (felelős / jóváhagyó / ...) csak akkor számít, ha mindkét forrás megadja: a BIC export
-            „résztvevő”-je nem eltérés a szabályzat „felelős”-éhez képest"""
-        sa, sb = _szerepek(a), _szerepek(b)
-        if set(sa) != set(sb):
-            return False
-        return all(sa[k] == sb[k] for k in sa if sa[k] and sb[k])
-
-
-def _szerepek(ertek):
-    """{szerepkör: a konkrét szerepei (a „résztvevő” nélkül)}"""
-    out = {}
-    for p in ertek or []:
-        out.setdefault(szerepkor_kulcs(p), set())
-        if p.get("szerep") and p["szerep"] != ALTALANOS_SZEREP:
-            out[szerepkor_kulcs(p)].add(p["szerep"])
-    return out
+    def elteresek(self, a, b):
+        """Mi nem egyezik két forrás szereplői között, súlyossággal (a szereplőt a SZEREPKÖRE azonosítja):
+          szerepkör egyezik, más a személy, vagy más a szerep · a név egyezik, más a szerepkör -> kicsi
+          egy szereplő se szerepkörrel, se névvel nincs meg a másik forrásban                 -> nagy
+        A szerep (felelős / jóváhagyó / ...) csak akkor számít, ha mindkét forrás megadja: a BIC export
+        „résztvevő”-je nem mond ellent a konkrét szerepnek. Ha az egyik forrás nem ad nevet, az nem eltérés."""
+        return szemely_elteresek(a, b, szerep=True)
 
 
 # ==================================================================================================
-# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
-#    Helyőrzők: {targy} (pl. „Change Management” folyamat (6.2.2.3)), {folyamat}, {folyamat_azonosito},
-#    {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek},
-#    {elteresek} · tobb_jelolt: {darab}, {forras}, {forras_fajl}, {ertek}, {tovabbi}
+# 5. HIBALISTA — a hibaesetek, a súlyosságuk és az alapszövegük a sablon kinyerőben vannak (kinyerok/_sablon.py
+#    ALAP_HIBAK), minden kinyerőnél ugyanazok. Itt csak az, ami ennél a típusnál más: {"eset": {"leiras", "szoveg"}};
+#    kikapcsolás: {"eset": None}; választható eset (potolt): {"potolt": {}}.
 # ==================================================================================================
 HIBAK = {
-    "hianyzik": {
-        "leiras": "A folyamatnak van forrásdokumentuma, de egyikből sem jönnek ki a szereplők.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: a forrásdokumentum megvan ({dokumentumok}), de nem található "
-                  "benne. Ha a folyamatnak nincs forrásdokumentuma, az nem itt, hanem a dokumentáltsági mátrixban "
-                  "jelenik meg.",
-    },
-    "elter": {
-        "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: több forrás, eltérő tartalommal. A tudáselem a(z) {forras} "
-                  "({forras_fajl}) szerint: {ertek}; ettől eltér: {elteresek}.",
-    },
-    "tobb_jelolt": {
-        "leiras": "Több jelölt van, és egyeznek. A tudáselem a FORRASOK sorrendjében első forrásé.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: {darab} forrás adja meg, egyező tartalommal. A tudáselem a(z) "
-                  "{forras} ({forras_fajl}) szerint; további: {tovabbi}.",
-    },
-    "nem_parositott": {
-        "leiras": "A jelölt egyik folyamathoz sem kapcsolható: a dokumentum nincs folyamat mappájában (vagy több "
-                  "folyamatról szól), és a benne szereplő folyamatnév nincs a Process Landscape-ben.",
-        "szoveg": "A(z) {fajl} dokumentum „{folyamat}” folyamatra ad szereplőket, de ilyen nevű folyamat nincs a "
-                  "Process Landscape-ben. Vagy hiányzik a folyamatmappa, vagy eltér a megnevezés.",
-    },
+    "hianyzik": {"leiras": "A folyamatnak van forrásdokumentuma (BIC export vagy folyamatleírás), de egyikből sem "
+                           "jönnek ki a szereplők (nincs „Description of used resources” tábla vagy „Szereplők” fejezet)."},
+    "elter": {"leiras": "Több jelölt van, és lényegesen eltérnek: valamelyik szereplő a másik forrásban se a "
+                        "szerepkörével, se a nevével nincs meg. A tudáselem a FORRASOK sorrendjében első forrásé."},
+    "kis_elteres": {"leiras": "Több jelölt van, és csak kicsit térnek el: ugyanaz a szerepkör más személlyel vagy más "
+                              "szereppel, vagy ugyanaz a személy más szerepkörrel (pozícióval)."},
 }

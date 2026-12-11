@@ -35,8 +35,8 @@ ALLAPOT_NEV = {"megbizhato": "megbízható", "potolt": "nem az elsődleges forr�
 
 TUDASELEM_OSZLOPOK = ["kulcs", "tipus", "tipus_megnevezes", "targy_megnevezes", "targy", "ertek", "allapot",
                       "megbizhatosag", "forras_fajl", "forras_hely", "forras_datum", "hibak_szama", "hibak", "leiras"]
-HIBA_OSZLOPOK = ["kulcs", "tudaselem_kulcs", "tipus", "tipus_megnevezes", "eset", "eset_leiras", "targy_megnevezes",
-                 "dokumentum", "szoveg", "eszlelve"]
+HIBA_OSZLOPOK = ["kulcs", "tudaselem_kulcs", "tipus", "tipus_megnevezes", "eset", "sulyossag", "eset_leiras",
+                 "targy_megnevezes", "dokumentum", "szoveg", "eszlelve"]
 
 
 def _eset_leiras(reg, tipus, eset):
@@ -52,7 +52,8 @@ def hiba_sorok(con, reg):
                     "tipus_megnevezes": reg["tipusok"].get(h["tipus"], {}).get("megnevezes", h["tipus"]),
                     "eset": h["eset"], "eset_leiras": _eset_leiras(reg, h["tipus"], h["eset"]),
                     "targy_megnevezes": h["targy_megnevezes"] or "", "dokumentum": h["dokumentum"] or "",
-                    "szoveg": h["szoveg"], "eszlelve": h["eszlelve"]})
+                    "szoveg": h["szoveg"], "eszlelve": h["eszlelve"],
+                    "sulyossag": (h["sulyossag"] if "sulyossag" in h.keys() else None) or "nagy"})
     return out
 
 
@@ -182,6 +183,9 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
 .all {{ font-size:12px; padding:1px 8px; border-radius:10px; background:#e2e8f0; }} .megbizhato {{ background:#dcfce7; }}
 .potolt {{ background:#fef9c3; }} .hianyzik {{ background:#fee2e2; }} .nincs_dokumentum {{ background:#e2e8f0; }}
 .hiba {{ border-left:3px solid #dc2626; background:#fef2f2; padding:5px 8px; margin:4px 0; font-size:14px; }}
+.hiba.kicsi {{ border-left-color:#ca8a04; background:#fefce8; }} .hiba.info {{ border-left-color:#94a3b8; background:#f8fafc; }}
+.suly {{ font-size:11px; font-weight:700; text-transform:uppercase; padding:0 6px; border-radius:8px; background:#fee2e2; color:#991b1b; }}
+.suly.kicsi {{ background:#fef9c3; color:#854d0e; }} .suly.info {{ background:#e2e8f0; color:#475569; }}
 .hiba b {{ color:#dc2626; }} a {{ color:#2563eb; text-decoration:none; }} ul.toc {{ columns:2; }}
 </style></head><body>
 <h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek) - len(hianyzok)} tudáselem, {len(targyak)} folyamat,
@@ -235,13 +239,13 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
                 o.append('<div class="ertek nincs">Nincs tudáselem: a forrásdokumentum megvan, de nem adja meg.</div>')
             if s["forras_fajl"]:
                 o.append(f'<div class="meta">Forrás: {_e(s["forras_fajl"])} · {_e(s["forras_hely"])} · {_e(s["forras_datum"])}</div>')
-            o.extend(f'<div class="hiba"><b>{_e(h["eset"])}</b> · {_e(h["szoveg"])}</div>'
+            o.extend(f'<div class="hiba {h["sulyossag"]}"><span class="suly {h["sulyossag"]}">{_e(h["sulyossag"])}</span> <b>{_e(h["eset"])}</b> · {_e(h["szoveg"])}</div>'
                      for h in hibak if h["tudaselem_kulcs"] == s["kulcs"])
             o.append("</div>")
     targy_nelkul = [h for h in hibak if not h["tudaselem_kulcs"]]
     if targy_nelkul:
         o.append("<h2>Tudáselemhez nem köthető hibák</h2>")
-        o.extend(f'<div class="hiba"><b>{_e(h["eset"])}</b> · {_e(h["tipus_megnevezes"])} · {_e(h["dokumentum"])}<br>'
+        o.extend(f'<div class="hiba {h["sulyossag"]}"><span class="suly {h["sulyossag"]}">{_e(h["sulyossag"])}</span> <b>{_e(h["eset"])}</b> · {_e(h["tipus_megnevezes"])} · {_e(h["dokumentum"])}<br>'
                  f'{_e(h["szoveg"])}</div>' for h in targy_nelkul)
     o.append("</body></html>")
     return "\n".join(o)

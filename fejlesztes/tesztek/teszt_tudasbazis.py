@@ -163,13 +163,15 @@ def _tesztek():
         sorok_csv[0].split(";")[3:5] == ["Folyamatleírás", "BIC Word export"] and len(sorok_csv) == 10
         and any(x.startswith("6.2.2.2;Havaria Handling;") and ";NINCS;NINCS;" in x for x in sorok_csv), sorok_csv[:3])
     e = elem(con, "folyamatfelelos", "Számlabefogadás")
-    chk("tudaselem", "több, eltérő jelölt ugyanabból a forrásból -> a frissebb (2024 vs 2022) + 'elter'",
+    chk("tudaselem", "több, eltérő jelölt ugyanabból a forrásból -> a frissebb (2024 vs 2022)",
         "Fekete Lili" in e["ertek_szoveg"] and "Tóth Gábor" not in e["ertek_szoveg"] and e["forras_datum"] == "2024.06.03.", e)
-    el = [h for h in e["hibak"] if h["eset"] == "elter"]
-    chk("hibalista", "eltérés -> hibalista: elter, mindkét jelölttel (érték, fájl, hely)",
-        len(el) == 1 and {j["ertek_szoveg"] for j in el[0]["jeloltek"]}
+    el = [h for h in e["hibak"] if h["eset"] == "kis_elteres"]
+    chk("hibalista", "ugyanaz a szerepkör, más személy -> KIS eltérés (kis_elteres, súlyosság: kicsi), mindkét "
+        "jelölttel; a szöveg megmondja, mi nem egyezik",
+        len(el) == 1 and el[0]["sulyossag"] == "kicsi" and {j["ertek_szoveg"] for j in el[0]["jeloltek"]}
         == {"Pénzügyi csoportvezető (Tóth Gábor)", "Pénzügyi csoportvezető (Fekete Lili)"}
-        and all(j["fajl"] and j["hely"] for j in el[0]["jeloltek"]), e["hibak"])
+        and all(j["fajl"] and j["hely"] for j in el[0]["jeloltek"])
+        and "„Pénzügyi csoportvezető”: más személy" in el[0]["szoveg"] and "Tóth Gábor" in el[0]["szoveg"], e["hibak"])
     chk("tudaselem", "a tudáselem kulcsa: típus | a folyamat sorszáma", e["kulcs"] == "folyamatfelelos|3.1.3", e["kulcs"])
     chk("tudaselem", "a jelölt helye a forrásban", e["forras_hely"] == "fejléc", e["forras_hely"])
     chk("tudaselem", "a tárgy a folyamatlistából: név, sorszám, terület",
@@ -313,10 +315,61 @@ def _tesztek():
     chk("szereplők", "azonos(): a szerep nevének írásmódja nem számít, a szereplő és a szerep igen",
         ks.azonos(ks.ertelmez("Felelős: Kiss Dániel"), ks.ertelmez("felelős: Kiss Dániel"))
         and not ks.azonos(ks.ertelmez("Felelős: Kiss Dániel"), ks.ertelmez("Jóváhagyó: Kiss Dániel")), "")
-    chk("szereplők", "azonos(): a szerepkör számít, a személy neve nem",
-        ks.azonos(ks.ertelmez("Felelős: Jogi osztályvezető (Szabó Eszter)"),
-                  ks.ertelmez("Felelős: Jogi osztályvezető (Kiss Dániel)"))
-        and not ks.azonos(ks.ertelmez("Felelős: Jogi osztályvezető"), ks.ertelmez("Felelős: Jogi osztály")), "")
+    chk("szereplők", "elteresek(): ugyanaz a szerepkör más névvel -> kicsi; más szerepkör -> nagy",
+        [x["sulyossag"] for x in ks.elteresek(ks.ertelmez("Felelős: Jogi osztályvezető (Szabó Eszter)"),
+                                               ks.ertelmez("Felelős: Jogi osztályvezető (Kiss Dániel)"))] == ["kicsi"]
+        and {x["sulyossag"] for x in ks.elteresek(ks.ertelmez("Felelős: Jogi osztályvezető"),
+                                                   ks.ertelmez("Felelős: Jogi osztály"))} == {"nagy"}, "")
+
+    # a sablon kinyerő: egységes összehasonlítás és hibakezelés minden kinyerőnél (kinyerok/_sablon.py)
+    from kinyerok import _sablon
+    chk("sablon", "minden kinyerő a sablon menetét használja (osszevet / azonos / talalat nincs felülírva), és "
+        "minden típusnál ugyanazok az alap hibaesetek, ugyanazzal a súlyossággal",
+        all(getattr(type(x), m) is getattr(_sablon.Kinyero, m) for x in k.values() for m in _sablon.Kinyero.ROGZITETT)
+        and all({e: d["sulyossag"] for e, d in t["hibak"].items() if e in _sablon.ALAP_HIBAK}
+                == {e: d["sulyossag"] for e, d in _sablon.ALAP_HIBAK.items()} for t in reg["tipusok"].values()),
+        {kod: {e: d["sulyossag"] for e, d in t["hibak"].items()} for kod, t in reg["tipusok"].items()})
+    chk("sablon", "osszevet(): nincs eltérés -> tobb_jelolt (info); csak kicsi -> kis_elteres; van nagy -> elter",
+        [(r["eset"], r["sulyossag"]) for r in (
+            ks.osszevet(ks.ertelmez("Felelős: Vezérigazgató"), [ks.ertelmez("Résztvevő: Vezérigazgató")]),
+            ks.osszevet(ks.ertelmez("Felelős: Vezérigazgató (Kiss Dániel)"),
+                        [ks.ertelmez("Felelős: Vezérigazgató (Nagy Éva)")]),
+            ks.osszevet(ks.ertelmez("Felelős: Vezérigazgató"),
+                        [ks.ertelmez("Felelős: Vezérigazgató (Nagy Éva)"), ks.ertelmez("Felelős: Jogi osztály")]))]
+        == [("tobb_jelolt", "info"), ("kis_elteres", "kicsi"), ("elter", "nagy")], "")
+
+    class Kikapcsolt(_sablon.Kinyero):
+        OSSZEHASONLITAS = False
+    chk("sablon", "OSSZEHASONLITAS = False -> több jelöltnél nincs összevetés, csak tobb_jelolt (info)",
+        Kikapcsolt({}, reg).osszevet("a", ["b"])["eset"] == "tobb_jelolt", "")
+    import kinyerok.folyamatszereplok as fsz
+    fsz.Folyamatszereplok.azonos = lambda self, a, b: True
+    try:
+        extract.load_kinyerok(reg)
+        chk("sablon", "a kinyerő felülírja a sablon menetét (azonos) -> érthető hiba", False, "nem dobott")
+    except RuntimeError as ex:
+        chk("sablon", "a kinyerő felülírja a sablon menetét (azonos) -> érthető hiba", "azonos" in str(ex), ex)
+    finally:
+        del fsz.Folyamatszereplok.azonos
+    for rossz, mit in (({"elter": {"sulyossag": "kicsi"}}, "sulyossag"), ({"elteres": {}}, "elteres")):
+        try:
+            _sablon.hiba_definiciok("x", rossz)
+            chk("sablon", f"HIBAK: {mit} -> érthető hiba (a súlyosság és az esetek a sablonban rögzítettek)", False, "")
+        except RuntimeError as ex:
+            chk("sablon", f"HIBAK: {mit} -> érthető hiba (a súlyosság és az esetek a sablonban rögzítettek)",
+                mit in str(ex), ex)
+    hd = _sablon.hiba_definiciok("x", {"kis_elteres": None, "potolt": {}, "elter": {"szoveg": "saját"}})
+    chk("sablon", "HIBAK: kikapcsolás (None), választható eset (potolt), saját szöveg a sablon súlyosságával",
+        "kis_elteres" not in hd and "potolt" in hd and hd["elter"] == {**_sablon.ALAP_HIBAK["elter"], "szoveg": "saját"}
+        and "potolt" not in _sablon.hiba_definiciok("x", {}), hd)
+    lp = kl.ertelmez
+    chk("lépések", "elteresek(): átfogalmazott lépés vagy más sorrend -> kicsi; hiányzó lépés -> nagy; a BIC "
+        "végrehajtó-jelölése nem számít",
+        kl.elteresek(lp("1. Change jegy nyitása (R - Igénylő)\n2. Jóváhagyás"), lp("Change jegy nyitása\nJóváhagyás")) == []
+        and [x["sulyossag"] for x in kl.elteresek(lp("1. A számla iktatása\n2. Utalás"),
+                                                   lp("1. A számlák iktatása\n2. Utalás"))] == ["kicsi"]
+        and [x["sulyossag"] for x in kl.elteresek(lp("Iktatás\nUtalás"), lp("Utalás\nIktatás"))] == ["kicsi"]
+        and [x["sulyossag"] for x in kl.elteresek(lp("Iktatás\nUtalás"), lp("Iktatás"))] == ["nagy"], "")
     chk("szereplők", "azonos(): a „résztvevő” nem eltérés a konkrét szerephez képest; két konkrét szerep igen",
         ks.azonos(ks.ertelmez("Résztvevő: Vezérigazgató\nRésztvevő: Jogi osztály"),
                   ks.ertelmez("Jóváhagyó: Vezérigazgató\nKözreműködő: Jogi osztály"))
@@ -325,8 +378,30 @@ def _tesztek():
     resztvevok = {"ertek": ks.ertelmez("Résztvevő: Jogi osztályvezető\nRésztvevő: Vezérigazgató")}
     chk("felelős", "a szereplők között: szerepkör alapján; a „résztvevő” szereplő nem hiba, a hiányzó szerepkör igen",
         kf.felelos_a_szereplok_kozott({"ertek": kf.ertelmez("Jogi osztályvezető (Szabó Eszter)")}, resztvevok, {}) == []
-        and [h["kulcs"] for h in kf.felelos_a_szereplok_kozott({"ertek": kf.ertelmez("Gazdasági igazgató")},
-                                                              resztvevok, {})] == ["nincs"], "")
+        and [(h["kulcs"].split("|")[0], h["sulyossag"]) for h in kf.felelos_a_szereplok_kozott(
+            {"ertek": kf.ertelmez("Gazdasági igazgató")}, resztvevok, {})] == [("nincs", "nagy")], "")
+    nevvel = {"ertek": ks.ertelmez("Résztvevő: Jogi igazgató (Szabó Eszter)")}
+    chk("felelős", "a felelős neve megvan a szereplők között, de más szerepkörrel -> KIS eltérés; se név, se "
+        "szerepkör -> NAGY",
+        [h["sulyossag"] for h in kf.felelos_a_szereplok_kozott(
+            {"ertek": kf.ertelmez("Jogi osztályvezető (Szabó Eszter)")}, nevvel, {})] == ["kicsi"]
+        and [h["sulyossag"] for h in kf.felelos_a_szereplok_kozott(
+            {"ertek": kf.ertelmez("Jogi osztályvezető (Kiss Dániel)")}, nevvel, {})] == ["nagy"], "")
+    from kinyerok._szemelyek import szemely_elteresek
+    p = kf.ertelmez
+    esetek = {
+        "minden egyezik": ([], szemely_elteresek(p("Jogi osztályvezető (Szabó Eszter)"), p("Jogi osztályvezető (Szabó Eszter)"))),
+        "az egyikben nincs név": ([], szemely_elteresek(p("Jogi osztályvezető (Szabó Eszter)"), p("Jogi osztályvezető"))),
+        "szerepkör egyezik, más a név": (["kicsi"], szemely_elteresek(p("Jogi osztályvezető (Szabó Eszter)"),
+                                                                    p("Jogi osztályvezető (Kiss Dániel)"))),
+        "név egyezik, más a pozíció": (["kicsi"], szemely_elteresek(p("Jogi osztályvezető (Szabó Eszter)"),
+                                                                  p("Jogi igazgató (Szabó Eszter)"))),
+        "se név, se pozíció": (["nagy", "nagy"], szemely_elteresek(p("Jogi osztályvezető (Szabó Eszter)"),
+                                                                   p("Gazdasági igazgató (Kiss Dániel)"))),
+    }
+    chk("felelős", "eltérés súlyossága: név VAGY szerepkör egyezik -> kicsi; egyik sem -> nagy (mindkét oldalon)",
+        all([x["sulyossag"] for x in kapott] == vart for vart, kapott in esetek.values()),
+        {k: [x["sulyossag"] for x in v[1]] for k, v in esetek.items()})
     np = {}
     for tipus, szoveg in con.execute("SELECT tipus, szoveg FROM tudaselem_hiba WHERE eset='nem_parositott'"):
         np.setdefault(tipus, []).append(szoveg)

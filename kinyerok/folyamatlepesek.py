@@ -5,13 +5,17 @@ A fájl felépítése (felülről lefelé):
   1. MI EZ            DEFINICIO     megnevezés, tárgy, forma
   2. FORRÁSOK         FORRASOK      prioritási sorrendben, szorzóval; az érték az első forrásé, amelyik megadja
   3. KINYERÉS         a forrásmetódusok, ugyanabban a sorrendben
-  4. ÖSSZEHASONLÍTÁS  azonos(): mikor egyezik két forrás értéke · és a másik tudáselemmel való összevetés szabálya
-  5. HIBALISTA        HIBAK, ELLENORZESEK: mi kerül a hibalistára, milyen szöveggel
+  4. ÖSSZEHASONLÍTÁS  elteresek(): MI nem egyezik két forrás értéke között (nagy / kicsi) · és a másik
+                      tudáselemmel való összevetés szabálya
+  5. HIBALISTA        HIBAK (csak a típusra jellemző szövegek), ELLENORZESEK
+A hibakezelés menete (mikor elter / kis_elteres / tobb_jelolt / hianyzik, milyen súlyossággal) a sablon
+kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 """
 import re
+from difflib import SequenceMatcher
 
 from common import norm
-from extract import Jelolt, Kinyero
+from kinyerok._sablon import Jelolt, Kinyero, kicsi, nagy
 from kinyerok._bic import bic_folyamat
 from kinyerok._targyak import FOLYAMAT
 
@@ -31,8 +35,8 @@ DEFINICIO = {
 # 2. FORRÁSOK — prioritási sorrendben, szorzóval (a szorzó = a tudáselem megbízhatósága, ha onnan jön).
 #    A kinyerő FOLYAMATONKÉNT keres (a folyamatlista: a Process Landscape mappái, eszkoztar/folyamatlista.py):
 #      egy jelölt  -> az a tudáselem
-#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a hibalistára kerül (elter / tobb_jelolt)
-#      nincs       -> nincs tudáselem; a hibalistára kerül (hianyzik)
+#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a többi jelöltet a sablon összeveti vele
+#      nincs       -> nincs tudáselem (hianyzik, ha van forrásdokumentum)          (lásd kinyerok/_sablon.py)
 #    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
 #    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
@@ -53,6 +57,9 @@ _RACI = re.compile(r"^\s*[RACI](\s*[,/]\s*[RACI])*\s*[-–:]\s*\S")  # "R - Igé
 
 _SORSZAM = re.compile(r"^\s*(\d+[.)]|[-–•*])\s*")
 _SORSZAM_SZAM = re.compile(r"^\s*(\d+)[.)]")
+_ZAROJEL = re.compile(r"\s*\(([^()]*)\)\s*$")
+HASONLO = 0.8     # ennyire hasonló két lépés szövege (0-1) -> ugyanaz a lépés, átfogalmazva (kis eltérés)
+IDEZET_MAX = 60   # a hibaszövegben ennyi karakter a lépésből
 TOLDALEK_MAX = 5  # "osztálynak" = "osztály" + "nak"; de "osztályvezető" nem "osztály" ragozott alakja
 
 
@@ -121,14 +128,32 @@ class Folyamatlepesek(Kinyero):
         return []
 
     # ==============================================================================================
-    # 4. ÖSSZEHASONLÍTÁS
+    # 4. ÖSSZEHASONLÍTÁS — MI nem egyezik; a menet (elter / kis_elteres / tobb_jelolt) a sablon kinyerőé
     # ==============================================================================================
-    def azonos(self, a, b):
-        """Két leírás azonos, ha a lépések szövege (sorszám, kis/nagybetű, ékezet nélkül) ugyanaz.
-        Ha nem azonos -> „elter” a hibalistán."""
-        def kulcs(v):
-            return [norm(_SORSZAM.sub("", s)) for s in (v or {}).get("lepesek", [])]
-        return kulcs(a) == kulcs(b)
+    def elteresek(self, a, b):
+        """Mi nem egyezik két leírás lépései között. A sorszám, kis/nagybetű, ékezet, és a BIC végrehajtó-jelölése
+        („(R - Change manager)”, az a szereplőkhöz tartozik) nem számít.
+          a lépés szövege kicsit más (legalább 80%-ban egyezik)  -> kicsi (átfogalmazva)
+          ugyanazok a lépések, más sorrendben                   -> kicsi
+          egy lépés csak az egyik forrásban van                 -> nagy"""
+        la, lb = _lepesek(a), _lepesek(b)
+        out, par, b_szabad = [], [], list(range(len(lb)))
+        for i, ka in enumerate(la):
+            j = next((j for j in b_szabad if lb[j] == ka), None)
+            if j is None:
+                hasonlo = [(SequenceMatcher(None, ka, lb[j]).ratio(), j) for j in b_szabad]
+                r, j = max(hasonlo, default=(0, None))
+                if j is not None and r >= HASONLO:
+                    out.append(kicsi(f"a(z) {i + 1}. lépés átfogalmazva („{_idezet(a, i)}” ↔ „{_idezet(b, j)}”)"))
+                else:
+                    out.append(nagy(f"a(z) {i + 1}. lépés („{_idezet(a, i)}”) a másik forrásban nincs meg"))
+                    continue
+            b_szabad.remove(j)
+            par.append(j)
+        out += [nagy(f"„{_idezet(b, j)}” lépés csak a másik forrásban van") for j in b_szabad]
+        if par != sorted(par):
+            out.append(kicsi("más a lépések sorrendje"))
+        return out
 
     def szereplok_a_lepesekben(self, vizsgalt, masik, kornyezet):
         """Összevetés a folyamatszereplők tudáselemmel (ELLENORZESEK -> lepes_szereplo_nem_szereplo): a lépésekben
@@ -154,47 +179,47 @@ class Folyamatlepesek(Kinyero):
                     talalt.setdefault(szavak, []).append(sorszam)
         szereplok = "; ".join(f"{p['szerep']}: {p.get('szerepkor') or ''}{' (' + p['nev'] + ')' if p.get('nev') else ''}"
                               for p in masik["ertek"])
-        return [{"kulcs": " ".join(sz), "szereplo": ismert[sz], "lepesek": ", ".join(lp), "szereplok": szereplok}
+        return [self.talalat(" ".join(sz), szereplo=ismert[sz], lepesek=", ".join(lp), szereplok=szereplok)
                 for sz, lp in talalt.items()]
 
 
+def _lepes_kulcs(s):
+    """A lépés összevetendő szövege: sorszám, BIC végrehajtó-jelölés, kis/nagybetű, ékezet nélkül."""
+    s = _SORSZAM.sub("", s)
+    m = _ZAROJEL.search(s)
+    if m and all(_RACI.match(x) for x in m.group(1).split(";")):
+        s = s[:m.start()]
+    return norm(s)
+
+
+def _lepesek(ertek):
+    return [_lepes_kulcs(s) for s in (ertek or {}).get("lepesek", [])]
+
+
+def _idezet(ertek, i):
+    s = _SORSZAM.sub("", ertek["lepesek"][i]).strip()
+    return s if len(s) <= IDEZET_MAX else s[:IDEZET_MAX - 1] + "…"
+
+
 # ==================================================================================================
-# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
-#    Helyőrzők: {targy} (pl. „Change Management” folyamat (6.2.2.3)), {folyamat}, {folyamat_azonosito},
-#    {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek},
-#    {elteresek} · tobb_jelolt: {darab}, {forras}, {forras_fajl}, {ertek}, {tovabbi}
+# 5. HIBALISTA — a hibaesetek, a súlyosságuk és az alapszövegük a sablon kinyerőben vannak (kinyerok/_sablon.py
+#    ALAP_HIBAK), minden kinyerőnél ugyanazok. Itt csak az, ami ennél a típusnál más: {"eset": {"leiras", "szoveg"}};
+#    kikapcsolás: {"eset": None}; választható eset (potolt): {"potolt": {}}.
 # ==================================================================================================
 HIBAK = {
-    "hianyzik": {
-        "leiras": "A folyamatnak van forrásdokumentuma (BIC export vagy folyamatleírás), de egyikből sem jönnek ki "
-                  "a lépések (pl. nincs benne „Responsibilities in the process” tábla vagy „Lépések” fejezet).",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: a forrásdokumentum megvan ({dokumentumok}), de nem található "
-                  "benne. Ha a folyamatnak nincs forrásdokumentuma, az nem itt, hanem a dokumentáltsági mátrixban "
-                  "jelenik meg.",
-    },
-    "elter": {
-        "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: több forrás, eltérő tartalommal. A tudáselem a(z) {forras} "
-                  "({forras_fajl}) szerint; ettől eltér: {elteresek}.",
-    },
-    "tobb_jelolt": {
-        "leiras": "Több jelölt van, és egyeznek. A tudáselem a FORRASOK sorrendjében első forrásé.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: {darab} forrás adja meg, egyező tartalommal. A tudáselem a(z) "
-                  "{forras} ({forras_fajl}) szerint; további: {tovabbi}.",
-    },
-    "nem_parositott": {
-        "leiras": "A jelölt egyik folyamathoz sem kapcsolható: a dokumentum nincs folyamat mappájában (vagy több "
-                  "folyamatról szól), és a benne szereplő folyamatnév nincs a Process Landscape-ben.",
-        "szoveg": "A(z) {fajl} dokumentum „{folyamat}” folyamatra ad lépéseket, de ilyen nevű folyamat nincs a "
-                  "Process Landscape-ben. Vagy hiányzik a folyamatmappa, vagy eltér a megnevezés.",
-    },
+    "hianyzik": {"leiras": "A folyamatnak van forrásdokumentuma (BIC export vagy folyamatleírás), de egyikből sem jönnek "
+                           "ki a lépések (pl. nincs benne „Responsibilities in the process” tábla vagy „Lépések” fejezet)."},
+    "elter": {"leiras": "Több jelölt van, és lényegesen eltérnek: van lépés, amely csak az egyik forrásban szerepel. "
+                        "A tudáselem a FORRASOK sorrendjében első forrásé."},
+    "kis_elteres": {"leiras": "Több jelölt van, és ugyanazok a lépések, csak átfogalmazva vagy más sorrendben."},
 }
 
 # Összevetés más tudáselemmel. vizsgalt: 'tudaselem' (a tudáselem értéke) vagy 'jeloltek' (minden jelölt külön);
-# osszevetve: a másik típus, ugyanarra a tárgyra; szabaly: a fenti metódus, amely a hibákat megtalálja.
-# Ha a másik tudáselem hiányzik (NaN), az ellenőrzés kimarad (azt a másik típus 'hianyzik' hibája jelzi).
+# osszevetve: a másik típus, ugyanarra a tárgyra; szabaly: a fenti metódus, amely a hibákat megtalálja
+# (self.talalat(...); súlyosság nélkül az itteni "sulyossag" érvényes). Ha a másik tudáselem hiányzik, kimarad.
 ELLENORZESEK = {
     "lepes_szereplo_nem_szereplo": {
+        "sulyossag": "kicsi",
         "leiras": "A lépésekben említett szereplő nem szerepel a folyamat szereplői között.",
         "vizsgalt": "jeloltek",
         "osszevetve": "folyamatszereplok",

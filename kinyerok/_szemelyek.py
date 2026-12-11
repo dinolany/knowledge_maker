@@ -8,6 +8,7 @@
 import re
 
 from common import norm
+from kinyerok._sablon import kicsi, nagy
 
 _PAREN = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
 _NAME_WORD = re.compile(r"^(dr\.?|[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]+(-[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]+)?)$", re.I)
@@ -38,13 +39,45 @@ def parse_persons(text):
     return out
 
 
-def same_persons(a, b):
-    """Ugyanazokat jelöli-e: ha mindkettőben vannak nevek, a nevek számítanak, különben a szerepkörök."""
-    na = {norm(p["nev"]) for p in a if p["nev"]}
-    nb = {norm(p["nev"]) for p in b if p["nev"]}
-    if na and nb:
-        return na == nb
-    return {norm(p["szerepkor"] or "") for p in a} == {norm(p["szerepkor"] or "") for p in b}
+ALTALANOS_SZEREP = "résztvevő"  # ez a szerep nem mond semmit a felelősségről: nem mond ellent a konkrét szerepnek
+
+
+def szemely_elteresek(a, b, a_nev="a tudáselem", b_nev="a másik forrás", szerep=False):
+    """Két személylista különbségei, súlyossággal: [{"sulyossag": "kicsi" | "nagy", "leiras": ...}].
+    Személyenként párosít: előbb a SZEREPKÖR szerint, ha nincs ilyen, a NÉV szerint.
+      szerepkör egyezik, a név más                  -> kicsi (a név csak kiegészítő adat)
+      szerepkör egyezik, az egyikben nincs név      -> nem eltérés
+      a név egyezik, a szerepkör (pozíció) más      -> kicsi
+      se a szerepkör, se a név nincs meg a másikban -> nagy
+      szerep=True: a szerep (felelős, jóváhagyó, ...) is számít, ha mindkét forrás megadja (és nem „résztvevő”) -> kicsi
+    Üres lista: azonosak. Az eltérések a sablon kinyerő nagy() / kicsi() alakjában (kinyerok/_sablon.py)."""
+    out, b_maradek = [], list(b or [])
+
+    def kulcs(p, m):
+        return norm(p.get(m) or "")
+
+    for pa in a or []:
+        pb = next((x for x in b_maradek if kulcs(pa, "szerepkor") and kulcs(x, "szerepkor") == kulcs(pa, "szerepkor")), None)
+        if pb is not None:
+            if kulcs(pa, "nev") and kulcs(pb, "nev") and kulcs(pa, "nev") != kulcs(pb, "nev"):
+                out.append(kicsi(f"„{pa['szerepkor']}”: más személy ({a_nev}: {pa['nev']}, {b_nev}: {pb['nev']})"))
+        else:
+            pb = next((x for x in b_maradek if kulcs(pa, "nev") and kulcs(x, "nev") == kulcs(pa, "nev")), None)
+            if pb is not None and kulcs(pa, "szerepkor") != kulcs(pb, "szerepkor"):
+                out.append(kicsi(f"„{pa['nev']}”: más a szerepköre ({a_nev}: {pa.get('szerepkor') or '—'}, "
+                                 f"{b_nev}: {pb.get('szerepkor') or '—'})"))
+            elif pb is None:
+                out.append(nagy(f"„{megnevezes(pa)}” csak {a_nev} szerint szerepel, {b_nev} szerint se a szerepköre, "
+                                f"se a neve nincs meg"))
+                continue
+        b_maradek.remove(pb)
+        sa, sb = pa.get("szerep"), pb.get("szerep")
+        if szerep and sa and sb and ALTALANOS_SZEREP not in (sa, sb) and sa != sb:
+            out.append(kicsi(f"„{megnevezes(pa)}”: más a szerepe ({a_nev}: {sa}, {b_nev}: {sb})"))
+    for pb in b_maradek:
+        out.append(nagy(f"„{megnevezes(pb)}” csak {b_nev} szerint szerepel, {a_nev} szerint se a szerepköre, "
+                        f"se a neve nincs meg"))
+    return out
 
 
 def szerepkor_kulcs(p):

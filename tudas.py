@@ -1,7 +1,8 @@
 """Tudáselemek feloldása: jelöltek -> választott érték + megbízhatóság + hibalista.
 
 A szabályokat típusonként a kinyerő fájl írja le (kinyerok/<típus>.py: források prioritási sorrendben, szorzóval,
-és a "HIBAK": mely eseteket listázzuk a jelöltek és a tudáselem összehasonlításakor); lásd load_registry.
+és az összehasonlítás: elteresek()); a hibakezelés menete és a hibaesetek a sablon kinyerőben
+(kinyerok/_sablon.py) vannak, minden típusra ugyanúgy; lásd load_registry.
 Ez a modul csak végrehajtja őket. Senkinek nem küld semmit: a hibalistát az LLM és a Power Automate dolgozza fel.
 
 Minden frissítés (extract.py) után lefut, ugyanabban a tranzakcióban:
@@ -37,7 +38,8 @@ def load_registry(path=REGISTRY_PATH):
     """A tudáselem-definíció összerakva.
       tudaselemek.json        a bekapcsolt típusok listája + a dokumentumforrások (melyik dokumentumtípus, melyik dátum)
       kinyerok/<típus>.py     a típus teljes leírása: DEFINICIO (megnevezés, tárgy, forma), FORRASOK (sorrend,
-                              szorzó), HIBAK, ELLENORZESEK
+                              szorzó), HIBAK (csak az eltérő szövegek; az esetek és súlyosságuk:
+                              kinyerok/_sablon.py), ELLENORZESEK
     Eredmény: reg["forrasok"] a JSON-ból, reg["tipusok"][kód] = a típus leírása (lásd tipus_definicio)."""
     reg = json.load(open(path, encoding="utf-8"))
     return {**reg, "tipusok": {kod: tipus_definicio(kod, reg) for kod in reg["tipusok"]}}
@@ -51,7 +53,7 @@ def tipus_definicio(kod, reg):
         mod = importlib.import_module(f"kinyerok.{kod}")
     except ModuleNotFoundError as e:
         raise RuntimeError(f"A(z) '{kod}' tudáselem-típushoz nincs kinyerő: kinyerok/{kod}.py ({e})") from e
-    hiany = [n for n in ("DEFINICIO", "FORRASOK", "HIBAK") if not hasattr(mod, n)]
+    hiany = [n for n in ("DEFINICIO", "FORRASOK") if not hasattr(mod, n)]
     if hiany:
         raise RuntimeError(f"kinyerok/{kod}.py: hiányzik: {', '.join(hiany)}")
     forrasok, beallitas = [], {}
@@ -68,8 +70,9 @@ def tipus_definicio(kod, reg):
                                f"{', '.join(sorted(ismeretlen))} (csak 'forras' és 'szorzo' lehet)")
         forrasok.append(nev)
         beallitas[nev] = {"megbizhatosag": f["szorzo"]}
+    from kinyerok._sablon import hiba_definiciok  # a hibaesetek a sablon kinyerőből, egységesen
     return {**mod.DEFINICIO, "forrasok": forrasok, "forras_beallitas": beallitas,
-            "hibak": mod.HIBAK, "ellenorzesek": getattr(mod, "ELLENORZESEK", {})}
+            "hibak": hiba_definiciok(kod, getattr(mod, "HIBAK", {})), "ellenorzesek": getattr(mod, "ELLENORZESEK", {})}
 
 
 # ---------- feloldás ----------
@@ -141,8 +144,9 @@ def resolve(con, reg=None):
            nincs egy sem   -> nincs tudáselem; hibalista: hianyzik
            egy van         -> az a tudáselem
            több van        -> a tudáselem a FORRASOK sorrendjében első forrásé (azonos forrásnál a frissebbé);
-                              hibalista: elter (ha eltérnek, a kinyerő azonos() szerint) vagy tobb_jelolt (ha egyeznek)
-      3. csak a kinyerő HIBAK részében felsorolt eset kerül a hibalistára
+                              a többit a sablon kinyerő osszevet()-je hasonlítja hozzá (a kinyerő elteresek()
+                              szerint): elter (nagy) · kis_elteres (kicsi) · tobb_jelolt (info)
+      3. csak a típus bekapcsolt hibaesete kerül a hibalistára (kinyerok/_sablon.py ALAP_HIBAK + a kinyerő HIBAK)
     Végül, amikor már minden tudáselem megvan:
       4. ellenőrzések: a típus ELLENORZESEK része szerint a tudáselemet vagy a jelöltjeit összeveti
          egy másik típusú tudáselemmel ugyanannál a folyamatnál (pl. a lépéseket a szereplőkkel)"""
@@ -177,10 +181,11 @@ def resolve(con, reg=None):
         order = t["forrasok"]
         birtokos = t.get("birtokos", t["megnevezes"].lower())
         esetek = t.get("hibak", {})
+        kinyero = kinyerok[tipus_kod]
         fdef = {f: forras_def(reg, t, f) for f in order}
         trows = [r for r in rows if r["tipus"] == tipus_kod and r["forras"] in fdef]
 
-        def hiba(eset, key, kulcs, targy, megnev, fajl, jeloltek, **kw):
+        def hiba(eset, key, kulcs, targy, megnev, fajl, jeloltek, sulyossag=None, **kw):
             """Felvesz egy hibát a listára, ha az eset szerepel a típus HIBAK részében."""
             if eset not in esetek:
                 return
@@ -189,8 +194,10 @@ def resolve(con, reg=None):
                 "tudaselem_kulcs": kulcs, "tipus": tipus_kod, "eset": eset,
                 "targy": json.dumps(targy, ensure_ascii=False), "targy_megnevezes": megnev, "dokumentum": fajl,
                 "szoveg": _fmt(esetek[eset]["szoveg"], **{**targy, "targy": megnev, "fajl": fajl,
-                                                          "tipus_birtokos": birtokos, **kw}),
-                "jeloltek": json.dumps([_jelolt_info(c) for c in jeloltek], ensure_ascii=False)}
+                                                          "tipus_birtokos": birtokos,
+                                                          "tipus_megnevezes": _kis(t["megnevezes"]), **kw}),
+                "jeloltek": json.dumps([_jelolt_info(c) for c in jeloltek], ensure_ascii=False),
+                "sulyossag": sulyossag or esetek[eset].get("sulyossag", "nagy")}
 
         # 1. a jelöltek a folyamatukhoz
         nevek = defaultdict(set)  # dokumentum -> hány folyamatról ad jelöltet ennél a típusnál
@@ -250,18 +257,22 @@ def resolve(con, reg=None):
                      forras=_kis(fb["megnevezes"]), datum_megnevezes=fb["datum_megnevezes"],
                      datum=best["datum"], ertek=best["ertek_szoveg"])
             if len(cs) > 1:
-                others = [c for c in cs[1:] if not kinyerok[tipus_kod].azonos(c["ertek"], best["ertek"])]
+                # a sablon kinyerő egységes menete: mi nem egyezik pontosan, súlyossággal (kinyerok/_sablon.py)
+                ossz = kinyero.osszevet(best["ertek"], [c["ertek"] for c in cs[1:]])
+                eltero = [(c, d) for c, d in zip(cs[1:], ossz["elteresek"]) if d]
                 kozos = dict(ertek=best["ertek_szoveg"], forras=_kis(fb["megnevezes"]), forras_fajl=best["fajl"],
                              darab=len(cs))
-                if others:
-                    hiba("elter", f"elter|{kulcs}", kulcs, targy, megnev, others[0]["fajl"], [best] + others,
-                         elteresek="; ".join(f"{_kis(fdef[c['forras']]['megnevezes'])} "
-                                             f"({c['fajl']}, {c['datum'] or '?'}): {c['ertek_szoveg']}" for c in others),
-                         **kozos)
-                else:
+                if ossz["eset"] == "tobb_jelolt":
                     hiba("tobb_jelolt", f"tobb_jelolt|{kulcs}", kulcs, targy, megnev, cs[1]["fajl"], cs,
+                         sulyossag=ossz["sulyossag"],
                          tovabbi="; ".join(f"{_kis(fdef[c['forras']]['megnevezes'])} ({c['fajl']})" for c in cs[1:]),
                          **kozos)
+                else:
+                    elteresek = " | ".join(
+                        f"{_kis(fdef[c['forras']]['megnevezes'])} ({c['fajl']}, {c['datum'] or '?'}): "
+                        + "; ".join(f"[{x['sulyossag']}] {x['leiras']}" for x in d) for c, d in eltero)
+                    hiba(ossz["eset"], f"elter|{kulcs}", kulcs, targy, megnev, eltero[0][0]["fajl"],
+                         [best] + [c for c, _ in eltero], sulyossag=ossz["sulyossag"], elteresek=elteresek, **kozos)
 
     _ellenorzesek(reg, kinyerok, tudaselemek, hibak)
     _sync_hibak(con, hibak)
@@ -269,7 +280,7 @@ def resolve(con, reg=None):
 
 
 DOKUMENTUMTIPUS_NEV = {"bic_word": "BIC Word export", "folyamatleiras": "Folyamatleírás", "one_pager": "One pager",
-                       "bic_abra": "BIC-ábra", "felhasznaloi_kezikonyv": "Felhasználói kézikönyv",
+                       "bic_abra": "BIC-ábra", "raci": "RACI", "felhasznaloi_kezikonyv": "Felhasználói kézikönyv",
                        "beallitasi_utmutato": "Beállítási útmutató", "szabalyzat": "Szabályzat"}
 
 
@@ -343,12 +354,14 @@ def _ellenorzesek(reg, kinyerok, tudaselemek, hibak):
                             "dokumentum": v["fajl"],
                             "szoveg": _fmt(ell["szoveg"], **{**e["targy"], "targy": e["megnevezes"], "fajl": v["fajl"],
                                                              "hely": v["hely"], "tipus_birtokos": birtokos,
+                                                             "tipus_megnevezes": _kis(t["megnevezes"]),
                                                              "ertek": (v["ertek_szoveg"] or "").replace("\n", "; "),
                                                              "masik_ertek": (masik["ertek_szoveg"] or "").replace("\n", "; "),
                                                              **talalat}),
                             "jeloltek": json.dumps([_jelolt_info(v),
                                                     {"osszevetve": masik["kulcs"], **_jelolt_info(masik)}],
-                                                   ensure_ascii=False)}
+                                                   ensure_ascii=False),
+                            "sulyossag": talalat.get("sulyossag") or ell.get("sulyossag", "nagy")}
 
 
 def _date_key(d):
@@ -362,8 +375,11 @@ def _sync_hibak(con, hibak):
     dátumát (így a Power Automate felismeri az újat); ami megszűnt, törlődik."""
     from extract import now_iso  # körkörös import elkerülése
     now = now_iso()
+    if "sulyossag" not in {r[1] for r in con.execute("PRAGMA table_info(tudaselem_hiba)")}:  # régebbi adatbázis
+        con.execute("ALTER TABLE tudaselem_hiba ADD COLUMN sulyossag TEXT")
     existing = {r[0] for r in con.execute("SELECT kulcs FROM tudaselem_hiba")}
-    cols = ["tudaselem_kulcs", "tipus", "eset", "targy", "targy_megnevezes", "dokumentum", "szoveg", "jeloltek"]
+    cols = ["tudaselem_kulcs", "tipus", "eset", "targy", "targy_megnevezes", "dokumentum", "szoveg", "jeloltek",
+            "sulyossag"]
     for key, h in hibak.items():
         vals = [h[c] for c in cols]
         if key in existing:
@@ -377,10 +393,10 @@ def _sync_hibak(con, hibak):
 
 def hibak_of(con, tudaselem_kulcs):
     """Egy tudáselem hibalistája."""
-    cur = con.execute("SELECT id, eset, szoveg, jeloltek, eszlelve FROM tudaselem_hiba WHERE tudaselem_kulcs=? "
-                      "ORDER BY id", (tudaselem_kulcs,))
-    return [{"id": r[0], "eset": r[1], "szoveg": r[2], "jeloltek": json.loads(r[3] or "[]"), "eszlelve": r[4]}
-            for r in cur]
+    cur = con.execute("SELECT id, eset, szoveg, jeloltek, eszlelve, sulyossag FROM tudaselem_hiba "
+                      "WHERE tudaselem_kulcs=? ORDER BY id", (tudaselem_kulcs,))
+    return [{"id": r[0], "eset": r[1], "szoveg": r[2], "jeloltek": json.loads(r[3] or "[]"), "eszlelve": r[4],
+             "sulyossag": r[5]} for r in cur]
 
 
 # ---------- áttekintés ----------
@@ -403,9 +419,12 @@ def overview(con, reg=None):
         for tk in {tk for h in sor["hianyzo"] for tk in h["nem_kereshetok"]}:
             out["tipusok"][tk]["nincs_dokumentum"] += 1
     cols = ["id", "tudaselem_kulcs", "tipus", "eset", "targy", "targy_megnevezes", "dokumentum", "szoveg",
-            "jeloltek", "eszlelve"]
-    for r in con.execute(f"SELECT {', '.join(cols)} FROM tudaselem_hiba ORDER BY tipus, eset, id"):
-        d = dict(zip(cols, r))
+            "jeloltek", "eszlelve", "sulyossag"]
+    if "sulyossag" not in {r[1] for r in con.execute("PRAGMA table_info(tudaselem_hiba)")}:
+        cols[-1] = "'nagy' AS sulyossag"
+    for r in con.execute(f"SELECT {', '.join(cols)} FROM tudaselem_hiba ORDER BY CASE sulyossag WHEN 'nagy' THEN 0 "
+                         f"WHEN 'kicsi' THEN 1 ELSE 2 END, tipus, eset, id"):
+        d = dict(zip([c.split(" AS ")[-1] for c in cols], r))
         d["jeloltek"] = json.loads(d["jeloltek"] or "[]")
         d["targy"] = json.loads(d["targy"] or "{}")
         out["hibak"].append(d)
@@ -454,6 +473,9 @@ def matrix_csv(dok, reg, path):
                         *(", ".join(p.rsplit("/", 1)[-1] for p in s["dokumentumok"][d])
                           or ("NINCS" if d in dok["forras_oszlopok"] else "") for d in oszl),
                         _tipusnevek(reg, dict.fromkeys(nk)), _tipusnevek(reg, dict.fromkeys(gy))])
+
+
+SULY_JEL = {"nagy": "!!! NAGY", "kicsi": "!   kicsi", "info": "    info"}
 
 
 def main():
@@ -507,9 +529,12 @@ def main():
                       + (f" -> {len(nk)} tudáselem nem kereshető ({_tipusnevek(reg, nk)})" if nk else "")
                       + (f" · gyengébb forrásból: {_tipusnevek(reg, dict.fromkeys(k for h in s['hianyzo'] for k in h['gyengebb']))}"
                          if any(h["gyengebb"] for h in s["hianyzo"]) else ""))
-    print(f"\nHibalista: {len(ov['hibak'])}")
+    db = defaultdict(int)
     for h in ov["hibak"]:
-        print(f"  #{h['id']} [{h['eset']}] {h['szoveg']}")
+        db[h["sulyossag"] or "nagy"] += 1
+    print(f"\nHibalista: {len(ov['hibak'])} (nagy: {db['nagy']}, kicsi: {db['kicsi']}, info: {db['info']})")
+    for h in ov["hibak"]:
+        print(f"  #{h['id']} {SULY_JEL.get(h['sulyossag'] or 'nagy', '')} [{h['eset']}] {h['szoveg']}")
         print(f"       tudáselem: {h['tudaselem_kulcs'] or '— (nincs)'}  · észlelve: {h['eszlelve']}")
 
 

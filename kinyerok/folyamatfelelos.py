@@ -4,11 +4,15 @@ A fájl felépítése (felülről lefelé):
   1. MI EZ            DEFINICIO     megnevezés, tárgy, forma
   2. FORRÁSOK         FORRASOK      prioritási sorrendben, szorzóval; az érték az első forrásé, amelyik megadja
   3. KINYERÉS         a forrásmetódusok, ugyanabban a sorrendben
-  4. ÖSSZEHASONLÍTÁS  azonos(): mikor egyezik két forrás értéke · és a másik tudáselemmel való összevetés szabálya
-  5. HIBALISTA        HIBAK, ELLENORZESEK: mi kerül a hibalistára, milyen szöveggel
+  4. ÖSSZEHASONLÍTÁS  elteresek(): MI nem egyezik két forrás értéke között (nagy / kicsi) · és a másik
+                      tudáselemmel való összevetés szabálya
+  5. HIBALISTA        HIBAK (csak a típusra jellemző szövegek), ELLENORZESEK
+A hibakezelés menete (mikor elter / kis_elteres / tobb_jelolt / hianyzik, milyen súlyossággal) a sablon
+kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 """
-from extract import Jelolt, Kinyero
-from kinyerok._szemelyek import megnevezes, parse_persons, same_persons, szerepkor_kulcs
+from common import norm
+from kinyerok._sablon import Jelolt, Kinyero
+from kinyerok._szemelyek import megnevezes, parse_persons, szemely_elteresek, szerepkor_kulcs
 from kinyerok._targyak import FOLYAMAT
 
 # ==================================================================================================
@@ -26,8 +30,8 @@ DEFINICIO = {
 # 2. FORRÁSOK — prioritási sorrendben, szorzóval (a szorzó = a tudáselem megbízhatósága, ha onnan jön).
 #    A kinyerő FOLYAMATONKÉNT keres (a folyamatlista: a Process Landscape mappái, eszkoztar/folyamatlista.py):
 #      egy jelölt  -> az a tudáselem
-#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a hibalistára kerül (elter / tobb_jelolt)
-#      nincs       -> nincs tudáselem; a hibalistára kerül (hianyzik)
+#      több jelölt -> a tudáselem a listában előrébb álló forrásé; a többi jelöltet a sablon összeveti vele
+#      nincs       -> nincs tudáselem (hianyzik, ha van forrásdokumentum)          (lásd kinyerok/_sablon.py)
 #    Melyik folyamathoz tartozik egy jelölt: ha a dokumentum egy folyamat mappájában van és egy folyamatról szól,
 #    ahhoz; különben a jelöltben megadott folyamatnév alapján.
 # ==================================================================================================
@@ -59,67 +63,63 @@ class Folyamatfelelos(Kinyero):
         return parse_persons(szoveg)
 
     # ==============================================================================================
-    # 4. ÖSSZEHASONLÍTÁS
+    # 4. ÖSSZEHASONLÍTÁS — MI nem egyezik; a menet (elter / kis_elteres / tobb_jelolt) a sablon kinyerőé
     # ==============================================================================================
-    def azonos(self, a, b):
-        """A tudáselem értéke és egy másik jelölt ugyanazt a felelőst adja-e. Ha mindkettőben van személynév,
-        a nevek számítanak, különben a szerepkörök. Ha nem azonos -> „elter” a hibalistán."""
-        return same_persons(a, b)
+    def elteresek(self, a, b):
+        """Mi nem egyezik a tudáselem (a) és egy másik jelölt (b) felelőse között, súlyossággal:
+          szerepkör egyezik, a név más · a név egyezik, a szerepkör más  -> kicsi
+          se a szerepkör, se a név nincs meg a másikban                 -> nagy"""
+        return szemely_elteresek(a, b)
 
     def felelos_a_szereplok_kozott(self, vizsgalt, masik, kornyezet):
         """Összevetés a folyamatszereplők tudáselemmel (ELLENORZESEK -> felelos_nem_szereplo), SZEREPKÖR alapján:
           - a folyamatfelelős szerepköre benne van-e a szereplők között
           - ha a szereplőknél van megadott „felelős” szerep, ugyanaz-e a szerepkör
         A „résztvevő” szerepű szereplő (pl. BIC export) nem mond ellent a felelősnek."""
+        out = []
+        szereplok = masik["ertek"]
+        lista = "; ".join(megnevezes(p) for p in szereplok)
+        for p in vizsgalt["ertek"]:
+            if szerepkor_kulcs(p) in {szerepkor_kulcs(x) for x in szereplok}:
+                continue
+            nevvel = [x for x in szereplok if p.get("nev") and x.get("nev") and norm(x["nev"]) == norm(p["nev"])]
+            if nevvel:  # a személy megvan, de más szerepkörrel: kis eltérés
+                out.append(self.talalat("szerepkor|" + szerepkor_kulcs(p), "kicsi",
+                                        problema=f"„{p['nev']}” a szereplők között más szerepkörrel szerepel "
+                                                 f"({p.get('szerepkor') or '—'} ↔ {nevvel[0].get('szerepkor') or '—'})"))
+            else:  # se a szerepkör, se a név: nagy eltérés
+                out.append(self.talalat("nincs|" + szerepkor_kulcs(p), "nagy",
+                                        problema=f"„{megnevezes(p)}”: se a szerepköre, se a neve nincs a szereplők "
+                                                 f"között ({lista})"))
+        megadott = [p for p in szereplok if p.get("szerep") == "felelős"]
         felelos = {szerepkor_kulcs(p) for p in vizsgalt["ertek"]}
-        szereplok = {szerepkor_kulcs(p) for p in masik["ertek"]}
-        if not felelos <= szereplok:
-            return [{"kulcs": "nincs", "problema": "nincs a szereplők között ("
-                     + "; ".join(megnevezes(p) for p in masik["ertek"]) + ")"}]
-        megadott = [p for p in masik["ertek"] if p.get("szerep") == "felelős"]
-        if megadott and {szerepkor_kulcs(p) for p in megadott} != felelos:
-            return [{"kulcs": "elter", "problema": "a szereplők között más a felelős: "
-                     + "; ".join(megnevezes(p) for p in megadott)}]
-        return []
+        if not out and megadott and {szerepkor_kulcs(p) for p in megadott} != felelos:
+            out.append(self.talalat("elter", "nagy", problema="a szereplők között más a felelős: "
+                                    + "; ".join(megnevezes(p) for p in megadott)))
+        return out
 
 
 # ==================================================================================================
-# 5. HIBALISTA — csak az itt felsorolt eset kerül a listára; egy eset törlésével kikapcsolható.
-#    Helyőrzők: {targy} (pl. „Change Management” folyamat (6.2.2.3)), {folyamat}, {folyamat_azonosito},
-#    {tipus_birtokos}, {fajl}, és esetenként: hianyzik: {forrasok} · elter: {forras}, {forras_fajl}, {ertek},
-#    {elteresek} · tobb_jelolt: {darab}, {forras}, {forras_fajl}, {ertek}, {tovabbi}
+# 5. HIBALISTA — a hibaesetek, a súlyosságuk és az alapszövegük a sablon kinyerőben vannak (kinyerok/_sablon.py
+#    ALAP_HIBAK), minden kinyerőnél ugyanazok. Itt csak az, ami ennél a típusnál más: {"eset": {"leiras", "szoveg"}};
+#    kikapcsolás: {"eset": None}; választható eset (potolt): {"potolt": {}}.
 # ==================================================================================================
 HIBAK = {
-    "hianyzik": {
-        "leiras": "A folyamatnak van forrásdokumentuma, de egyikből sem jön ki a felelős.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: a forrásdokumentum megvan ({dokumentumok}), de nem található "
-                  "benne. Ha a folyamatnak nincs forrásdokumentuma, az nem itt, hanem a dokumentáltsági mátrixban "
-                  "jelenik meg.",
-    },
-    "elter": {
-        "leiras": "Több jelölt van, és eltérnek egymástól. A tudáselem a FORRASOK sorrendjében első forrásé.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: több forrás, eltérő tartalommal. A tudáselem a(z) {forras} "
-                  "({forras_fajl}) szerint: {ertek}; ettől eltér: {elteresek}.",
-    },
-    "tobb_jelolt": {
-        "leiras": "Több jelölt van, és egyeznek. A tudáselem a FORRASOK sorrendjében első forrásé.",
-        "szoveg": "A(z) {targy} {tipus_birtokos}: {darab} forrás adja meg, egyező tartalommal. A tudáselem a(z) "
-                  "{forras} ({forras_fajl}) szerint; további: {tovabbi}.",
-    },
-    "nem_parositott": {
-        "leiras": "A jelölt egyik folyamathoz sem kapcsolható: a dokumentum nincs folyamat mappájában (vagy több "
-                  "folyamatról szól), és a benne szereplő folyamatnév nincs a Process Landscape-ben.",
-        "szoveg": "A(z) {fajl} dokumentum „{folyamat}” folyamatra ad felelőst, de ilyen nevű folyamat nincs a "
-                  "Process Landscape-ben. Vagy hiányzik a folyamatmappa, vagy eltér a megnevezés.",
-    },
+    "hianyzik": {"leiras": "A folyamatnak van folyamatleírása, de a fejlécében nincs „Folyamatgazda:” sor."},
+    "elter": {"leiras": "Több jelölt van, és lényegesen eltérnek: valamelyik felelős a másik forrásban se a "
+                        "szerepkörével, se a nevével nincs meg. A tudáselem a FORRASOK sorrendjében első forrásé."},
+    "kis_elteres": {"leiras": "Több jelölt van, és csak kicsit térnek el: ugyanaz a szerepkör más személlyel, vagy "
+                              "ugyanaz a személy más szerepkörrel (pozícióval)."},
 }
 
 # Összevetés más tudáselemmel. vizsgalt: 'tudaselem' (a tudáselem értéke) vagy 'jeloltek' (minden jelölt külön);
-# osszevetve: a másik típus, ugyanarra a tárgyra; szabaly: a fenti metódus, amely a hibákat megtalálja.
-# Ha a másik tudáselem hiányzik (NaN), az ellenőrzés kimarad (azt a másik típus 'hianyzik' hibája jelzi).
+# osszevetve: a másik típus, ugyanarra a tárgyra; szabaly: a fenti metódus, amely a hibákat megtalálja
+# (self.talalat(...), mindegyik a saját súlyosságával). Ha a másik tudáselem hiányzik, az ellenőrzés kimarad.
 ELLENORZESEK = {
     "felelos_nem_szereplo": {
-        "leiras": "A folyamatfelelős szerepköre nincs a folyamatszereplők között, vagy a szereplőknél más a felelős.",
+        "sulyossag": "nagy",
+        "leiras": "A folyamatfelelős nincs a folyamatszereplők között: se a szerepköre, se a neve (nagy), vagy a neve "
+                  "megvan, de más szerepkörrel (kicsi); vagy a szereplőknél más a megadott felelős (nagy).",
         "vizsgalt": "tudaselem",
         "osszevetve": "folyamatszereplok",
         "szabaly": "felelos_a_szereplok_kozott",

@@ -242,8 +242,11 @@ def main():
                  {"Molnár Réka": "Nagy Péter", "2025.11.20.": "2021.01.10."})
         run(con, src)
         e = con.execute("SELECT ertek_szoveg FROM tudaselem WHERE kulcs=?", (TORZS,)).fetchone()
-        check("   ... egy második, régebbi, eltérő leírás -> a frissebb marad, 'elter' a hibalistán",
-              e[0] == "Beszerzési csoport (Molnár Réka)" and "elter" in [h["eset"] for h in tudas.hibak_of(con, TORZS)], e)
+        check("   ... egy második, régebbi leírás, ugyanaz a szerepkör más névvel -> a frissebb marad, "
+              "'kis_elteres' (kicsi) a hibalistán",
+              e[0] == "Beszerzési csoport (Molnár Réka)"
+              and ("kis_elteres", "kicsi") in [(h["eset"], h["sulyossag"]) for h in tudas.hibak_of(con, TORZS)],
+              [(h["eset"], h["sulyossag"]) for h in tudas.hibak_of(con, TORZS)])
         (src / T1).unlink()
         (src / T2).unlink()
         run(con, src)

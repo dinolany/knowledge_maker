@@ -3,9 +3,11 @@
 Minden tudáselem-típusnak (tudaselemek.json "tipusok") itt van egy modulja, a típus kódjával azonos néven:
   tudaselemek.json: "folyamatfelelos"  ->  kinyerok/folyamatfelelos.py  ->  class ...(Kinyero), tipus = "folyamatfelelos"
 A modul a típus TELJES leírása, mindegyikben ugyanabban a sorrendben: 1. DEFINICIO, 2. FORRASOK (sorrend, szorzó),
-3. a forrásmetódusok, 4. azonos() és az ellenőrző szabályok, 5. HIBAK, ELLENORZESEK (lásd _sablon.py).
-Közös részek: _targyak.py (a tárgyak), _szemelyek.py (szerepkör / személy egy cellából).
+3. a forrásmetódusok, 4. elteresek() és az ellenőrző szabályok, 5. HIBAK (csak eltérő szövegek), ELLENORZESEK.
 
-A közös eszközök (Dokumentum, Jelolt, Kinyero alaposztály) az extract.py-ban vannak.
-Új típus: másold le a _sablon.py-t, nevezd át a típus kódjára, és írd meg a forrásonkénti metódusokat.
+A SABLON KINYERŐ (_sablon.py): Jelolt, a Kinyero alaposztály, és a hibakezelés EGYSÉGES menete minden kinyerőre:
+a jelöltek összehasonlítása (osszevet), a hibaesetek és súlyosságuk (ALAP_HIBAK), az ellenőrzések találata (talalat).
+Közös részek még: _targyak.py (a tárgyak), _szemelyek.py (szerepkör / személy egy cellából, és az összevetésük).
+
+Új típus: másold le a _minta.py-t, nevezd át a típus kódjára, és írd meg a forrásonkénti metódusokat.
 """

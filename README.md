@@ -71,8 +71,8 @@ Minden tudáselem-típus minden folyamatra egy **hely**. A kinyerő a saját for
 | Talált jelölt a folyamatnál | Eredmény | Hibalista |
 |---|---|---|
 | **egy** | tudáselem, a forrás szorzójával | – |
-| **több** | tudáselem a `FORRASOK` listában előrébb álló forrásból (azonos forrásnál a frissebből) | `elter`, ha eltérnek (a kinyerő `azonos()` szerint) · `tobb_jelolt`, ha egyeznek |
-| **nincs** | **nincs tudáselem** | `hianyzik` |
+| **több** | tudáselem a `FORRASOK` listában előrébb álló forrásból (azonos forrásnál a frissebből) | a kinyerő `elteresek()` szerint: `elter` (van nagy eltérés) · `kis_elteres` (csak kicsi) · `tobb_jelolt` (egyeznek) |
+| **nincs** | **nincs tudáselem** | `hianyzik` (ha van forrásdokumentum) |
 | a jelölt egyik folyamathoz sem köthető | – | `nem_parositott` |
 
 **Melyik folyamathoz tartozik egy jelölt?**
@@ -92,7 +92,7 @@ A folyamatfelelős típus:
 |---|---|
 | Forma | egy vagy több `{szerepkor, nev}`, mellette az eredeti szöveg |
 | Források | folyamatleírás fejlécének „Folyamatgazda:” sora, **70%** |
-| Hibák | `hianyzik` · `elter` · `tobb_jelolt` · `nem_parositott` |
+| Hibák | `hianyzik` · `elter` · `kis_elteres` · `tobb_jelolt` · `nem_parositott` (a sablon kinyerőből) |
 
 A folyamatlépések típus:
 
@@ -101,7 +101,7 @@ A folyamatlépések típus:
 | Mi ez | egy folyamat lépéseinek leírása **egyben**, egy tudáselemként. A kifejtett választ a Copilot LLM-je írja meg belőle. |
 | Forma | `{lepesek: [...]}` sorrendben |
 | Források | 1. **BIC Word export**, „Responsibilities in the process” táblázat, **100%**: soronként a lépés és a végrehajtója („3. Change jóváhagyása (R - Change jóváhagyó)”) · 2. folyamatleírás „Lépések” fejezete, **70%** |
-| Hibák | `hianyzik` · `elter` · `tobb_jelolt` · `nem_parositott` |
+| Hibák | `hianyzik` · `elter` · `kis_elteres` · `tobb_jelolt` · `nem_parositott` (a sablon kinyerőből) |
 
 A folyamatszereplők típus:
 
@@ -111,11 +111,11 @@ A folyamatszereplők típus:
 | Forma | `[{szerep, szerepkor, nev}]`; szerep: `felelős` · `jóváhagyó` · `közreműködő` · `tájékoztatandó` · `résztvevő` |
 | Források | 1. **BIC Word export**, „Description of used resources” táblázat, **100%**: minden sor egy szerepkör, `résztvevő` szereppel · 2. folyamatleírás „Szereplők” fejezete, **70%** |
 | Összehasonlítás | a szerepkörök halmaza számít (a név nem); a szerep csak akkor, ha mindkét forrás konkrét szerepet ad (a `résztvevő` nem eltérés) |
-| Hibák | `hianyzik` · `elter` · `tobb_jelolt` · `nem_parositott` |
+| Hibák | `hianyzik` · `elter` · `kis_elteres` · `tobb_jelolt` · `nem_parositott` (a sablon kinyerőből) |
 
 **A szabályzatok (BIR) felelősségi mátrixa egyelőre nem forrás**: a szabályzatok folyamatai csak néha Process Landscape folyamatok. A szabályzatok beolvasódnak (riport, dokumentumszintű ellenőrzés), de tudáselem-jelöltet nem adnak.
 
-A tudáselem `allapot` mezője: `megbizhato` (az első forrásból jön) vagy `potolt` (egy későbbi forrásból). Ez tájékoztató adat; hibalistára csak akkor kerül (`potolt` eset), ha a kinyerő `HIBAK` része felsorolja.
+A tudáselem `allapot` mezője: `megbizhato` (az első forrásból jön) vagy `potolt` (egy későbbi forrásból). Ez tájékoztató adat; hibalistára csak akkor kerül (`potolt` eset, info), ha a kinyerő `HIBAK` része bekapcsolja: `"potolt": {}`.
 
 ### Függőségek a tudáselemek között: `ellenorzesek`
 
@@ -152,12 +152,13 @@ A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FO
 | Fájl | Szerep |
 |---|---|
 | [eszkoztar/](eszkoztar/) | A dokumentumok beolvasása (DOCX, PDF, PPTX, kép) és az elemi keresőeszközök, lásd lent. |
-| [extract.py](extract.py) | A keret: `Jelolt`, a `Kinyero` alaposztály, a kinyerők betöltése és futtatása, adatbázis, frissítés, `--szerkezet`, `--proba`. |
+| [extract.py](extract.py) | A keret: a kinyerők betöltése és futtatása, adatbázis, frissítés, `--szerkezet`, `--proba`. |
+| [kinyerok/_sablon.py](kinyerok/_sablon.py) | **A sablon kinyerő**: `Jelolt`, a `Kinyero` alaposztály, és a hibakezelés egységes menete minden kinyerőre (összehasonlítás, hibaesetek, súlyosság). |
 | [kinyerok/folyamatfelelos.py](kinyerok/folyamatfelelos.py) | Folyamatfelelős (folyamatleírás fejléce). |
 | [kinyerok/folyamatlepesek.py](kinyerok/folyamatlepesek.py) | Folyamatlépések (BIC export lépéstáblázata + „Lépések” fejezet). |
 | [kinyerok/folyamatszereplok.py](kinyerok/folyamatszereplok.py) | Folyamatszereplők (BIC export erőforrás-tábla + „Szereplők” fejezet). |
 | [kinyerok/_targyak.py](kinyerok/_targyak.py) · [kinyerok/_szemelyek.py](kinyerok/_szemelyek.py) · [kinyerok/_bic.py](kinyerok/_bic.py) | Közös részek: a folyamat (tárgy) leírása; szerepkör és személy egy cellából; a BIC export folyamatneve. |
-| [kinyerok/_sablon.py](kinyerok/_sablon.py) | Kiindulópont új típushoz. |
+| [kinyerok/_minta.py](kinyerok/_minta.py) | Kidolgozott példa: ezt kell lemásolni új típushoz. |
 
 **Egy kinyerő fájl a típus teljes leírása**, mindegyikben ugyanabban a sorrendben, felülről lefelé:
 
@@ -166,8 +167,22 @@ A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FO
 | 1. | `DEFINICIO` | megnevezés, tárgy (mire vonatkozik), forma |
 | 2. | `FORRASOK` | a források **prioritási sorrendben**, mindegyik **szorzóval**. Folyamatonként: egy jelölt → tudáselem; több → az előrébb álló forrásé + hibalista; nincs → nincs tudáselem, csak hibalista. |
 | 3. | forrásmetódusok | forrásonként egy, a `FORRASOK` neveivel és sorrendjében: **hogyan** olvassuk ki. Mindegyik `Jelolt(targy={...}, ertek_szoveg, hely)` listát ad vissza. Itt van az `ertelmez(szoveg)` (szöveg → strukturált érték) és az `ellenoriz(...)` (figyelmeztetés a futási riportba) is. |
-| 4. | `azonos(a, b)` + ellenőrző szabályok | a tudáselem értékét ezzel vetjük össze a többi jelölttel (ha nem azonos → `elter`); és a más tudáselemmel való összevetés metódusai |
-| 5. | `HIBAK`, `ELLENORZESEK` | mi kerül a hibalistára, milyen szöveggel; egy eset törlésével kikapcsolható |
+| 4. | `elteresek(a, b)` + ellenőrző szabályok | **mi** nem egyezik két jelölt értéke között: `nagy("...")` / `kicsi("...")` lista (vagy `OSSZEHASONLITAS = False`); és a más tudáselemmel való összevetés metódusai, amelyek `self.talalat(...)` listát adnak |
+| 5. | `HIBAK`, `ELLENORZESEK` | nem kötelező: csak a típusra jellemző szövegek (`leiras`, `szoveg`); kikapcsolás: `"eset": None` |
+
+**A hibakezelés minden kinyerőnél ugyanaz**, a sablon kinyerőben ([kinyerok/_sablon.py](kinyerok/_sablon.py)) van definiálva; a kinyerő csak az `elteresek()`-t és a szövegeket adja:
+
+| Helyzet | Eset | Súlyosság |
+|---|---|---|
+| van forrásdokumentum, de nincs jelölt | `hianyzik` | nagy |
+| több jelölt, van nagy eltérés | `elter` | nagy |
+| több jelölt, csak kis eltérés | `kis_elteres` | kicsi |
+| több jelölt, nincs eltérés (vagy `OSSZEHASONLITAS = False`) | `tobb_jelolt` | info |
+| a jelölt egyik folyamathoz sem köthető | `nem_parositott` | nagy |
+| (választható) nem az elsődleges forrásból jön | `potolt` | info |
+| ellenőrzés (`ELLENORZESEK`) | az ellenőrzés neve | a `talalat()` szerint, alapból az ellenőrzés `sulyossag`-a |
+
+Rögzített (a betöltő leállít, ha egy kinyerő mégis megpróbálja): az `osszevet()`, `azonos()` és `talalat()` nem írható felül, a `HIBAK`-ban nem adható meg súlyosság, és csak ismert eset szerepelhet.
 
 A forrásnevek a [tudaselemek.json](tudaselemek.json) `forrasok` részéből jönnek: ott áll, hogy egy forrás melyik dokumentumtípuson fut, és melyik dátuma számít. Ha a jelölt tárgyában ismeretlen mező van (elgépelés), a szinkron érthető hibával leáll, és semmi sem kerül a DB-be. A tárgy lehet üres (`{}`): akkor a dokumentum mappája dönti el a folyamatot.
 
@@ -227,7 +242,7 @@ A régi bináris `.doc` / `.ppt` / `.xls` / `.vsd` fájlokat nem olvassa (érthe
 | táblázat | `t.oszlop("Felelős")` · `t.cella("Sor", "Oszlop")` · `t.sorok_szotar({...})` · `t.fejlec` · `t.sorok` | oszlop a fejléc neve szerint, kereszttábla, sorok szótárként |
 | configból | `doc.fejlec("azonosito")` · `doc.tablazat_sorok(["folyamat", "felelos"])` | a `metadata_labels` és a `matrix_columns` szinonimái szerint |
 
-A kinyerési érték `Talalat` (`.ertek`, `.hely`, `.elem`), a `hely` közvetlenül a `Jelolt`-be tehető. A teljes leírás és egy kidolgozott példa a [kinyerok/_sablon.py](kinyerok/_sablon.py) elején van.
+A kinyerési érték `Talalat` (`.ertek`, `.hely`, `.elem`), a `hely` közvetlenül a `Jelolt`-be tehető. A teljes leírás és egy kidolgozott példa a [kinyerok/_minta.py](kinyerok/_minta.py) elején van.
 
 **Formátumok ki/bekapcsolása** (`config.json` → `formatumok`, pl. `"kep": false`):
 - A kikapcsolt formátum fájljait a szinkron nem látja, a korábban feldolgozottak kikerülnek a tudásbázisból. A többi formátum olvasása ettől függetlenül működik.
@@ -249,7 +264,7 @@ Csomagigény: DOCX, PPTX, VSDX, HTML: semmi (standard könyvtár) · PDF: `pdfpl
 Mindkettő tud `--json` kimenetet is.
 
 **Új típus felvétele:**
-1. A `kinyerok/_sablon.py` lemásolása `<típuskód>.py` néven, és az 1–5. rész kitöltése.
+1. A `kinyerok/_minta.py` lemásolása `<típuskód>.py` néven, és az 1–5. rész kitöltése.
 2. A típuskód felvétele a `tudaselemek.json` `tipusok` listájába.
 3. `--szerkezet` egy mintadokumentumon: hol van a keresett adat.
 4. A forrásmetódusok megírása, és közben `--proba --tipus <típuskód>`, amíg a jelöltek jók nem lesznek.
@@ -257,27 +272,24 @@ Mindkettő tud `--json` kimenetet is.
 
 ## Tudásgráf
 
-`py graf.py` a tudásbázisból egyetlen önálló HTML fájlt készít ([kimenet/tudasgraf.html](kimenet/tudasgraf.html)). Csak olvas a DB-ből, külső könyvtárat nem használ. **Minden frissítés (`py extract.py ...`) után magától újra elkészül** a kimenet többi részével együtt.
+`py graf.py` a tudásbázisból egyetlen önálló HTML fájlt készít ([kimenet/tudasgraf.html](kimenet/tudasgraf.html)). Csak olvas a DB-ből, külső könyvtárat és internetet nem használ. **Minden frissítés (`py extract.py`) után magától újra elkészül.**
 
-**Automatikus, típusfüggetlen:** a graf.py nem ismeri a tudáselem-típusokat. A gráfot nem tároljuk, minden futáskor a tudásbázis szerkezetéből rajzolódik ki, így **egy új tudáselem-típus külön beállítás nélkül megjelenik rajta**. A nevek (típusok megnevezése, a tárgy kulcsmezői) a kinyerők `DEFINICIO` részéből jönnek.
+**Folyamatközpontú tudásgráf** (tulajdonsággráf eredetkövetéssel):
 
-| Gráfelem | Honnan |
-|---|---|
-| dokumentum-csomópont (dokumentumtípusonként külön szín) | `forrasdokumentum` |
-| **tárgy-csomópont**: az azonos tárgyú tudáselemek ide futnak be | a tudáselem kulcsa (`típus \| tárgy`), a tárgyrész |
-| **listaelem-csomópont**, ha az érték elemek listája (pl. személyek) | a tudáselem értéke; az azonos elemek (más tudáselemben, más tárgynál is) egy csomópontba vonódnak össze |
-| **érték-csomópont** minden más értékhez (pl. lépésleírás) | a tudáselem értéke; a tartalma a részletekben látszik |
-| dokumentum → tárgy él | `tudaselem_jelolt` (melyik dokumentum adott jelöltet melyik tárgyhoz) |
-| piros keret + szám, hibalista | `tudaselem_hiba` (párosítatlan jelöltnél a dokumentumon) |
+```
+FOLYAMAT ──dokumentuma──► DOKUMENTUM        (a folyamat mappájában van)
+   │                          ▲
+   └──tudáselem──► TUDÁSELEM ─┘ forrása     (melyik dokumentumból nyertük ki; a többi jelölt is)
+                      │
+                      └──eleme──► ENTITÁS   (pl. szerepkör: több folyamat közös eleme)
+```
 
-- Az él színe a tudáselem típusa, a felirata a típus megnevezése. Ha a listaelemnek van `szerep` mezője, az is az élre kerül (pl. „Folyamatszereplők: Jóváhagyó”). A szaggatott él pótolt adat.
-- Listaelemnél a `nev` mező az azonosító, ha van; ha nincs, az elem összes mezője. Ez a két általános megállapodás (`ELEM_AZONOSITO`, `EL_MINOSITO` a graf.py elején) nem típushoz kötött.
-- A gráf az elsődleges források (a `FORRASOK` első eleme) dokumentumai köré rendeződik. A tárgy-csomópont a folyamat; a tudáselem nélküli, csak hibás folyamat is megjelenik.
-- **Használat:**
-  - kattintásra jobb oldalt megjelennek a tudáselemek (érték, állapot, forrás, hely) és a hibalista;
-  - szűrni lehet csomópontcsoportra (a szűrők is az adatból jönnek) és arra, hogy csak a hibás tárgyak látsszanak;
-  - van keresés;
-  - görgővel lehet nagyítani, egérrel mozgatni.
+Két nézet:
+
+- **Áttekintés:** a folyamatok (szín: a Process Landscape területe, méret: hány tudáselem van meg, szaggatott üres kör: egy sincs, piros keret: hibás) és a közös entitások (sárga, pl. szerepkörök), amelyek több folyamatot összekötnek. Szűrés területre, entitásokra és a hibás folyamatokra; keresés. Kattintás: részletek; dupla kattintás: folyamatnézet.
+- **Folyamatnézet:** egy folyamat oszlopokban: **Dokumentumok → Tudáselemek → Entitások**. A teli vonal mutatja, melyik dokumentumból lett a tudáselem; a szaggatott a további jelölt, a piros az eltérő jelölt. A hiányzó tudáselem is látszik az okával („nincs forrásdokumentum” vagy „nincs benne”). Közvetlen link: `tudasgraf.html#f=6.2.2.3`.
+
+**Automatikus, típusfüggetlen:** a gráf a tudáselemek szerkezetéből rajzol, egy új tudáselem-típus beállítás nélkül megjelenik rajta. Ha a tudáselem értéke elemek listája, minden elem egy entitás; az entitást a `szerepkor` mező azonosítja (ha nincs, a `nev`), **nem a személy**: a név csak kiegészítő adat (`ELEM_AZONOSITO`, `EL_MINOSITO` a graf.py elején).
 
 ## Táblák
 
@@ -409,6 +421,17 @@ A tudáselemet csak ott keressük, ahol van miben: a kinyerő `FORRASOK` listáj
 | a folyamat mappájában egyik forrásdokumentum sincs meg | nincs tudáselem, **nem hiba**: a dokumentáltsági mátrixban „nem kereshető”, a hiányzó dokumentum nevével |
 | van forrásdokumentum, de nincs benne az adat | nincs tudáselem, a hibalistán `hianyzik`, a dokumentum nevével |
 | a jobb forrás dokumentuma hiányzik, a gyengébbé megvan | tudáselem a gyengébb forrásból; a mátrixban „csak gyengébb forrásból” |
+
+**Súlyosság a hibalistán** (`sulyossag`: nagy / kicsi / info; a lista eszerint rendezett, a Dataverse-táblában külön oszlop). Az eset és a súlyosság a sablon kinyerő egységes menetéből jön (lásd fent), a hibaszöveg a kinyerő `elteresek()` szerint pontosan megmondja, mi nem egyezik. Személyeknél (felelős, szereplők):
+
+| Eltérés | Súlyosság | Eset |
+|---|---|---|
+| ugyanaz a szerepkör, más személy; vagy ugyanaz a személy, más szerepkör (pozíció) | kicsi | `kis_elteres` |
+| egy szereplő a másik forrásban se a szerepkörével, se a nevével nincs meg | nagy | `elter` |
+| ugyanaz a szereplő, más szerep (felelős / jóváhagyó …; a „résztvevő” nem számít) | kicsi | `kis_elteres` |
+| az egyik forrásban nincs név, a szerepkör egyezik | nem eltérés | — |
+
+Lépéseknél: átfogalmazott lépés (legalább 80%-ban egyező szöveg) vagy más sorrend → kicsi; csak az egyik forrásban lévő lépés → nagy. A sorszám, az ékezet és a BIC végrehajtó-jelölése („(R - …)”) nem számít.
 
 A mátrix azt is megmutatja, hogy egy hiányzó dokumentum hány tudáselemet tesz nem kereshetővé. Hol látszik:
 

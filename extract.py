@@ -20,9 +20,9 @@ Eszközök új tudáselem-típus / kinyerő írásához (az adatbázishoz nem ny
                                                        milyen kulccsal, és mi a hiba (pl. hiányzó tárgymező)
 
 Felépítés:
-  extract.py              közös eszközök: Dokumentum (kereső metódusok), Jelolt, Kinyero alaposztály,
+  extract.py              közös eszközök: Dokumentum (kereső metódusok),
                           a kinyerők betöltése, adatbázis, inkrementális frissítés
-  kinyerok/<típus>.py     tudáselem-típusonként a személyre szabott kinyerés (forrásonként egy metódus)
+  kinyerok/_sablon.py     a sablon kinyerő: Jelolt, Kinyero alaposztály, egységes összehasonlítás és hibaesetek
   tudaselemek.json        a bekapcsolt típusok listája + a dokumentumforrások (melyik dokumentumtípus, melyik dátum)
   kinyerok/<típus>.py     egy típus teljes leírása: tárgy, források sorrendben és szorzóval, kinyerés, összehasonlítás, hibalista
   tudas.py                a jelöltekből a tudáselemek feloldása + hibalista
@@ -56,7 +56,6 @@ import sqlite3
 import sys
 import time
 import traceback
-from dataclasses import dataclass
 from pathlib import Path
 
 from common import norm
@@ -96,7 +95,7 @@ CREATE TABLE valtozas (
   id INTEGER PRIMARY KEY, idopont TEXT, fajl TEXT, muvelet TEXT, reszletek TEXT);
 CREATE TABLE tudaselem_hiba (
   id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tudaselem_kulcs TEXT, tipus TEXT, eset TEXT,
-  targy TEXT, targy_megnevezes TEXT, dokumentum TEXT, szoveg TEXT, jeloltek TEXT, eszlelve TEXT);
+  targy TEXT, targy_megnevezes TEXT, dokumentum TEXT, szoveg TEXT, jeloltek TEXT, eszlelve TEXT, sulyossag TEXT);
 """
 
 
@@ -104,47 +103,13 @@ CREATE TABLE tudaselem_hiba (
 # KÖZÖS ESZKÖZÖK A KINYERÉSHEZ
 #   Dokumentum  – egy beolvasott forrásdokumentum (DOCX, PDF, PPTX, kép), kereső metódusokkal: eszkoztar/
 #   Jelolt      – egy kinyert állítás: tárgy + érték szövege + hely a dokumentumban
-#   Kinyero     – absztrakt alaposztály; típusonként a kinyerok/<tipus_kod>.py szabja személyre
+#   Kinyero     – alaposztály (kinyerok/_sablon.py, a közös hibakezeléssel); típusonként a
+#                 kinyerok/<tipus_kod>.py szabja személyre
 # ==================================================================================================
 
-@dataclass
-class Jelolt:
-    """Egy kinyert állítás.
-    targy: amire vonatkozik, a típus definíciójának tárgymezőivel, pl. {"szabalyzat": "SZ-PU-001",
-           "szabalyzat_cim": "Beszerzési szabályzat", "folyamat": "Számlabefogadás"}
-    ertek_szoveg: a forrás szövege változtatás nélkül (üres = a forrás említi a tárgyat, de értéket nem ad)
-    hely: hol találtuk (pl. "1. táblázat, 5. sor" vagy "fejléc")"""
-    targy: dict
-    ertek_szoveg: str
-    hely: str = ""
-
-
-class Kinyero:
-    """Egy tudáselem-típus kinyerője. Alosztály: kinyerok/<tipus_kod>.py.
-
-    Kötelező: tipus = a típuskód (a fájl neve), és minden forráshoz (a modul FORRASOK listája)
-    egy azonos nevű metódus: def <forras>(self, doc) -> list[Jelolt].
-    Felülírható: ertelmez (szöveg -> strukturált érték), azonos (két érték ugyanaz-e),
-    ellenoriz (figyelmeztetések a riportba)."""
-    tipus = None
-
-    def __init__(self, definicio, reg):
-        self.definicio, self.reg = definicio, reg
-
-    def kinyer(self, doc, forras):
-        method = getattr(self, forras, None)
-        if not callable(method):
-            raise NotImplementedError(f"{type(self).__name__}: hiányzik a '{forras}' forrás metódusa")
-        return list(method(doc))
-
-    def ertelmez(self, szoveg):
-        return szoveg
-
-    def azonos(self, a, b):
-        return a == b
-
-    def ellenoriz(self, doc, forras, jeloltek):
-        return []
+# Jelolt és Kinyero a sablon kinyerőben vannak (kinyerok/_sablon.py): ott a közös hibakezelés is.
+# Itt csak továbbadjuk, hogy a régi "from extract import Jelolt, Kinyero" is működjön.
+from kinyerok._sablon import SULYOSSAGOK, Jelolt, Kinyero  # noqa: E402,F401
 
 
 KINYEROK_DIR = HERE / "kinyerok"
@@ -163,6 +128,10 @@ def load_kinyerok(reg):
                     if isinstance(c, type) and issubclass(c, Kinyero) and c.tipus == kod), None)
         if cls is None:
             raise RuntimeError(f"kinyerok/{modname}.py: nincs Kinyero alosztály tipus = '{kod}' értékkel")
+        felulirt = [m for m in Kinyero.ROGZITETT if getattr(cls, m) is not getattr(Kinyero, m)]
+        if felulirt:
+            raise RuntimeError(f"kinyerok/{modname}.py: a(z) {', '.join(felulirt)} a sablon kinyerő (kinyerok/_sablon.py) "
+                               f"egységes menete, nem írható felül; az eltéréseket az elteresek() adja meg")
         k = cls(t, reg)
         missing = [f for f in t["forrasok"] if not callable(getattr(k, f, None))]
         if missing:
@@ -174,6 +143,9 @@ def load_kinyerok(reg):
             if ell.get("vizsgalt") not in ("tudaselem", "jeloltek"):
                 raise RuntimeError(f"kinyerok/{modname}.py, ELLENORZESEK[{eset!r}]: a 'vizsgalt' értéke "
                                    f"'tudaselem' vagy 'jeloltek' lehet, nem {ell.get('vizsgalt')!r}")
+            if ell.get("sulyossag", "nagy") not in SULYOSSAGOK:
+                raise RuntimeError(f"kinyerok/{modname}.py, ELLENORZESEK[{eset!r}]: ismeretlen súlyosság: "
+                                   f"{ell.get('sulyossag')!r} (lehet: {', '.join(SULYOSSAGOK)})")
             if not callable(getattr(k, ell.get("szabaly", ""), None)):
                 raise RuntimeError(f"kinyerok/{modname}.py: hiányzik az ellenőrzés metódusa: {ell.get('szabaly')} "
                                    f"(ELLENORZESEK[{eset!r}])")

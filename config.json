@@ -23,7 +23,10 @@
   },
   "dokumentum_tipusok": {
     "one_pager": ["*Process Landscape/*one*pager*"],
-    "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm"],
+    "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm",
+                 "*Process Landscape/*Folyamatábra*", "*Process Landscape/*Folyamatabra*"],
+    "raci": ["*Process Landscape/*RACI*"],
+    "felhasznaloi_kezikonyv": ["*Process Landscape/Oktató és segéd anyagok/*"],
     "folyamatleiras": ["*Process Landscape/*", "FL-*", "*folyamatleiras*", "*folyamatleírás*"]
   },
   "tartalom_szerinti_tipusok": {
