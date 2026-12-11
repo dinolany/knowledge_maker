@@ -32,16 +32,19 @@ HERE = Path(__file__).parent
 
 ALLAPOT_NEV = {"megbizhato": "megbízható", "potolt": "nem az elsődleges forrásból", "hianyzik": "nincs",
                "nincs_dokumentum": "nincs forrásdokumentum"}
+SZINT_NEV = {"biztos": "biztos", "valoszinu": "valószínű",
+             "bizonytalan": "bizonytalan: nem biztos adat, a forrásban ellenőrizendő"}
 
 TUDASELEM_OSZLOPOK = ["kulcs", "tipus", "tipus_megnevezes", "targy_megnevezes", "targy", "ertek", "allapot",
-                      "megbizhatosag", "forras_fajl", "forras_hely", "forras_datum", "hibak_szama", "hibak", "leiras"]
+                      "megbizhatosag", "szint", "forras_fajl", "forras_hely", "forras_datum", "hibak_szama", "hibak", "leiras"]
 HIBA_OSZLOPOK = ["kulcs", "tudaselem_kulcs", "tipus", "tipus_megnevezes", "eset", "sulyossag", "eset_leiras",
                  "targy_megnevezes", "dokumentum", "szoveg", "eszlelve"]
 
 
 def _eset_leiras(reg, tipus, eset):
     t = reg["tipusok"].get(tipus, {})
-    return (t.get("hibak", {}).get(eset) or t.get("ellenorzesek", {}).get(eset) or {}).get("leiras", "")
+    return (t.get("hibak", {}).get(eset) or t.get("ellenorzesek", {}).get(eset)
+            or t.get("kartya_hibak", {}).get(eset) or {}).get("leiras", "")
 
 
 def hiba_sorok(con, reg):
@@ -65,7 +68,8 @@ def leiras(sor, hibak):
         datum = (sor["forras_datum"] or "?").rstrip(".")
         t.append(f"Forrás: {sor['forras_fajl']}, {sor['forras_hely'] or '?'}, dátum: {datum}.")
     t.append(f"Állapot: {ALLAPOT_NEV.get(sor['allapot'], sor['allapot'])}"
-             + (f", megbízhatóság: {round(sor['megbizhatosag'] * 100)}%." if sor["megbizhatosag"] is not None else "."))
+             + (f", megbízhatóság: {round(sor['megbizhatosag'] * 100)}%" if sor["megbizhatosag"] is not None else "")
+             + (f" ({SZINT_NEV.get(sor['szint'], sor['szint'])})." if sor.get("szint") else "."))
     if hibak:
         t.append("Ismert problémák:\n" + "\n".join(f"- {h['szoveg']}" for h in hibak))
     return "\n".join(t)
@@ -113,7 +117,8 @@ def tudaselem_sorok(con, reg, hibak=None):
         tdef = reg["tipusok"].get(e["tipus"], {})
         sor = {"kulcs": e["kulcs"], "tipus": e["tipus"], "tipus_megnevezes": tdef.get("megnevezes", e["tipus"]),
                "targy_megnevezes": e["targy_megnevezes"], "targy": e["targy"], "ertek": e["ertek_szoveg"] or "",
-               "allapot": e["allapot"], "megbizhatosag": e["megbizhatosag"], "forras_fajl": e["forras_fajl"] or "",
+               "allapot": e["allapot"], "megbizhatosag": e["megbizhatosag"],
+               "szint": e["szint"] or "", "forras_fajl": e["forras_fajl"] or "",
                "forras_hely": e["forras_hely"] or "", "forras_datum": e["forras_datum"] or "",
                "hibak_szama": len(by[e["kulcs"]]), "hibak": "\n".join(h["szoveg"] for h in by[e["kulcs"]])}
         sor["leiras"] = leiras(sor, by[e["kulcs"]])

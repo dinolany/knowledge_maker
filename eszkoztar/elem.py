@@ -19,7 +19,7 @@ from common import norm
 
 _SZAMOZAS = re.compile(r"^\s*(\d+(\.\d+)*\.?|[IVXLC]+\.|[a-z]\))\s+", re.I)
 CIMKE = re.compile(r"^[^:.]{1,40}:\s+\S")  # 'Címke: érték' sor eleje
-TERULET_NEV = {"torzs": "", "elofej": "élőfej", "elolab": "élőláb", "jegyzet": "jegyzet"}
+TERULET_NEV = {"torzs": "", "elofej": "élőfej", "elolab": "élőláb", "jegyzet": "jegyzet", "abra": "ábra"}
 HONAPOK = {"januar": 1, "februar": 2, "marcius": 3, "aprilis": 4, "majus": 5, "junius": 6, "julius": 7,
            "augusztus": 8, "szeptember": 9, "oktober": 10, "november": 11, "december": 12}
 _DATUM_SZAM = re.compile(r"\b(\d{4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\b\.?")

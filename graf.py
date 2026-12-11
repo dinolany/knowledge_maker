@@ -104,7 +104,9 @@ def build_graph(con, reg=None):
             "tipus_nev": tudas.dokumentumtipus_nev(reg, d["dokumentum_tipus"]),
             "szin": DOK_SZINEK[dok_tipusok.index(d["dokumentum_tipus"] or "") % len(DOK_SZINEK)],
             "cim": d["cim"], "datum": d["datum"], "azonosito": d["azonosito"],
-            "figyelmeztetes": json.loads(d["figyelmeztetes"] or "[]")}
+            "figyelmeztetes": ([f"DUPLIKÁTUM: ugyanaz a tartalom, mint {d['duplikatum']} (könnyebben olvasható "
+                                f"formátum vagy frissebb), ezért ezt nem dolgozzuk fel"] if d["duplikatum"] else [])
+                              + json.loads(d["figyelmeztetes"] or "[]")}
 
     # a folyamatok dokumentumai és a hiányzó forrásdokumentumok (dokumentáltsági mátrix)
     nincs_dok = defaultdict(list)
@@ -119,14 +121,14 @@ def build_graph(con, reg=None):
 
     # jelöltek és hibák tudáselemenként
     jeloltek = defaultdict(list)
-    for j in con.execute("SELECT j.tudaselem_kulcs, j.tipus, j.forras, j.ertek, j.ertek_szoveg, j.hely, j.datum, j.megbizhatosag, "
+    for j in con.execute("SELECT j.tudaselem_kulcs, j.tipus, j.forras, j.ertek, j.ertek_szoveg, j.hely, j.datum, j.megbizhatosag, j.egyezes, "
                          "d.fajl FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
                          "WHERE j.tudaselem_kulcs IS NOT NULL ORDER BY j.id"):
         if j["ertek_szoveg"]:
             jeloltek[j["tudaselem_kulcs"]].append({
                 "fajl": j["fajl"], "forras": reg["forrasok"].get(j["forras"], {}).get("megnevezes", j["forras"]),
                 "forras_kod": j["forras"], "ertek_szoveg": j["ertek_szoveg"], "hely": j["hely"], "datum": j["datum"],
-                "megbizhatosag": j["megbizhatosag"],
+                "megbizhatosag": j["megbizhatosag"], "egyezes": j["egyezes"],
                 # a RACI jelölt adatként is (a panel mátrixként rajzolja ki)
                 **({"raci": json.loads(j["ertek"])} if j["tipus"] == "folyamatraci" and j["ertek"] else {})})
     hibak, egyeb_hibak = defaultdict(list), []
@@ -135,6 +137,14 @@ def build_graph(con, reg=None):
                 "szoveg": h["szoveg"], "dokumentum": h["dokumentum"],
                 "sulyossag": (h["sulyossag"] if "sulyossag" in h.keys() else None) or "nagy"}
         (hibak[h["tudaselem_kulcs"]] if h["tudaselem_kulcs"] else egyeb_hibak).append(item)
+
+    # entitáskártyák (pl. kontaktkártya, tudas.py _kartyak): tudáselem -> a kártyája
+    kartya_of = {}
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='entitas_kartya'").fetchone():
+        for k in con.execute("SELECT kulcs, megnevezes, adatok FROM entitas_kartya"):
+            kd = {"kulcs": k["kulcs"], "megnevezes": k["megnevezes"], **json.loads(k["adatok"])}
+            for fo in kd["folyamatok"]:
+                kartya_of[fo["tudaselem"]] = (kd, fo)
 
     # tudáselemek (minden folyamatnál minden típus: a hiányzó is, az okával) és az entitások
     elemek = {}
@@ -146,18 +156,21 @@ def build_graph(con, reg=None):
             js = jeloltek.get(kulcs, [])
             te = {"kulcs": kulcs, "tipus": tk, "megnevezes": tdef["megnevezes"], "szin": tipus_szin[tk],
                   "gyujto": bool(tdef.get("gyujto")),
-                  "hibak": hibak.get(kulcs, []), "jeloltek": js, "elemek": []}
+                  "hibak": hibak.get(kulcs, []) + ([h for k, hs in hibak.items() if k.startswith(kulcs + "|") for h in hs]
+                                                   if tdef.get("gyujto") else []),
+                  "jeloltek": js, "elemek": []}
             if r:
                 te.update(allapot=r["allapot"], ertek_szoveg=r["ertek_szoveg"], forras_fajl=r["forras_fajl"],
                           forras=reg["forrasok"].get(r["forras"], {}).get("megnevezes", r["forras"]),
                           forras_hely=r["forras_hely"], forras_datum=r["forras_datum"],
-                          megbizhatosag=r["megbizhatosag"], darab=_darab(ertek))
+                          megbizhatosag=r["megbizhatosag"], szint=r["szint"], darab=_darab(ertek))
                 if tk == "folyamatraci" and isinstance(ertek, dict):
                     te["raci"] = ertek  # a panel mátrixként rajzolja ki
                 if _elem_lista(ertek):
                     for item in ertek:
                         if te["gyujto"]:  # kontakt / hivatkozás: saját kártya (az entitás maga az elem)
-                            _kartya(elemek, item, fk, tdef, tipus_szin[tk], te)
+                            _kartya(elemek, item, fk, tdef, tipus_szin[tk], te,
+                                    kartya_of.get(f"{kulcs}|{item.get('_kulcs')}"), hibak)
                             continue
                         ek = _elem_kulcs(item)
                         e = elemek.setdefault(ek, {"id": ek, "label": _elem_cimke(item), "kapcsolatok": []})
@@ -205,22 +218,42 @@ def _folyamat_tudaselemei(fk, tipusok, reg, sorok):
 
 
 KARTYA_CIMKE = ("nev", "megnevezes", "email", "url")  # a kártya címe: az első kitöltött
-KARTYA_REJTETT = ("dokumentumok", "elofordulasok", "_kulcs", "_megb", "cimke", "tooltip", "link")
+KARTYA_REJTETT = ("dokumentumok", "elofordulasok", "_kulcs", "_megb", "cimke", "tooltip", "link", "kartya_nev")
 # a kártya fejében: ami a kontaktot / hivatkozást azonosítja, minden folyamatban ugyanaz. Minden más (megnevezés,
 # szerepkör, címke, forrás, megbízhatóság) folyamatonként külön: más folyamatban más szerepben („sapkában”) lehet.
 KARTYA_KOZOS = ("nev", "email", "telefon", "url", "fajta")
 
 
-def _kartya(elemek, item, fk, tdef, szin, te):
+def _kartya(elemek, item, fk, tdef, szin, te, kartya=None, hibak=None):
     """Gyűjtő típus eleme (kontakt, hivatkozás) mint entitás-kártya: az adatai, a megbízhatósága, és folyamatonként
-    hol fordul elő (dokumentum, hely, milyen címkével / felirattal, linkként vagy szövegként)."""
-    ek = "e:" + norm(tdef["megnevezes"]) + " " + item["_kulcs"]
-    e = elemek.setdefault(ek, {"id": ek, "label": next((str(item[m]) for m in KARTYA_CIMKE if item.get(m)), "?"),
-                               "kartya": tdef["megnevezes"], "kapcsolatok": []})
+    hol fordul elő (dokumentum, hely, milyen címkével / felirattal, linkként vagy szövegként).
+    kartya: (a folyamatokon átívelő kártya, ennek a folyamatnak a sora) az entitas_kartya táblából, ha van (pl.
+    kontaktkártya): akkor az azonosítja az entitást, a fő sora az egységes megnevezés, és folyamatonként az ott
+    betöltött szerepkör."""
+    kd, fo = kartya or (None, None)
+    ek = "e:" + (kd["kulcs"] if kd else norm(tdef["megnevezes"]) + " " + item["_kulcs"])
+    e = elemek.setdefault(ek, {"id": ek, "label": kd["megnevezes"] if kd else
+                               next((str(item[m]) for m in KARTYA_CIMKE if item.get(m)), "?"),
+                               "kartya": tdef["megnevezes"], "kapcsolatok": [], "hibak": []})
     adatok = {k: v for k, v in item.items() if v and k not in KARTYA_REJTETT and k not in KARTYA_KOZOS}
     e.setdefault("kozos", {})
+    if kd and not e["kozos"]:
+        valt = kd.get("pozicio_valtozatok") or kd.get("valtozatok") or []
+        e["kozos"] = {k: v for k, v in {
+            "fajta": kd.get("fajta"), "nev": kd.get("nev"), "pozicio": kd.get("pozicio"),
+            "valtozatok": ", ".join(f"{v['szoveg']} ({v['szabaly']})" for v in valt),
+            "email": kd.get("email"), "telefon": ", ".join(kd.get("telefonok") or []), "url": kd.get("url"),
+            "nev_forras": {"link": "a linkből rövidítve (nincs felirat)"}.get(kd.get("nev_forras"))}.items() if v}
+        esetek = set(tdef.get("kartya_hibak", {}))  # a kártya saját hibái (KARTYA_HIBAK)
+        e["hibak"] = list({id(h): h for fo2 in kd["folyamatok"] for h in (hibak or {}).get(fo2["tudaselem"], [])
+                           if h["eset"] in esetek}.values())
+    if fo:  # folyamatonként: ami ott a kontakt szerepköre / a hivatkozás felirata
+        mezo = "szerepkor" if "szerepkor" in fo else "felirat"
+        adatok = {mezo: fo[mezo]} if fo.get(mezo) else {}
+        adatok.update({k: v for k, v in item.items() if v and k == "megnevezes" and v != fo.get(mezo)
+                       and k not in KARTYA_REJTETT})
     for k in KARTYA_KOZOS:
-        if item.get(k) and not e["kozos"].get(k):
+        if not kd and item.get(k) and not e["kozos"].get(k):
             e["kozos"][k] = item[k]
     te["elemek"].append({"id": ek, "minosito": None, "tobbi": {}, "dokumentumok": item.get("dokumentumok") or []})
     e["kapcsolatok"].append({"folyamat": fk, "tipus": tdef["megnevezes"], "szin": szin, "minosito": None, "tobbi": {},
@@ -277,7 +310,7 @@ HTML = r"""<!DOCTYPE html>
   .lista { list-style:none; padding:0; margin:0; } .lista li { padding:5px 0; border-bottom:1px solid #f1f5f9; }
   a.link { color:#2563eb; cursor:pointer; text-decoration:none; } a.link:hover { text-decoration:underline; }
   table.adat { border-collapse:collapse; font-size:13px; } table.adat td { padding:2px 8px 2px 0; vertical-align:top; }
-  .ertek { white-space:pre-line; margin-top:5px; font-size:13px; }
+  .ertek { white-space:pre-wrap; margin-top:5px; font-size:13px; }
   .raciwrap { overflow-x:auto; margin-top:6px; }
   table.raci { border-collapse:collapse; font-size:12px; }
   table.raci th, table.raci td { border:1px solid var(--line); padding:3px 6px; }
@@ -467,7 +500,10 @@ function attekintesPanel() {
 const SULY = {nagy: ["NAGY", "#991b1b", "#fef2f2", "var(--hiba)"], kicsi: ["kicsi", "#854d0e", "#fefce8", "var(--warn)"], info: ["info", "#475569", "#f8fafc", "#94a3b8"]};
 const hibaHtml = h => { const s = SULY[h.sulyossag] || SULY.nagy;
   return `<div class=hiba style="border-left-color:${s[3]};background:${s[2]}"><b style="color:${s[1]}">${s[0]}</b> · <b>${esc(h.eset)}</b> · ${esc(h.tipus)}<br>${esc(h.szoveg)}</div>`; };
-const allapotChip = t => `<span class="allapot ${t.allapot}">${esc(ALLAPOT[t.allapot] || t.allapot)}${t.megbizhatosag != null ? " · " + Math.round(t.megbizhatosag * 100) + "%" : ""}</span>`;
+const SZINT = {biztos: "biztos", valoszinu: "valószínű", bizonytalan: "BIZONYTALAN"};
+const EGYEZES = {valasztott: "választott", egyezik: "egyezik a választottal (megerősíti)", kis_elteres: "kicsit eltér",
+                 elter: "ELLENTMOND (gyengíti)", nincs_osszevetes: "nincs összevetve"};
+const allapotChip = t => `<span class="allapot ${t.allapot}">${esc(ALLAPOT[t.allapot] || t.allapot)}${t.megbizhatosag != null ? " · " + Math.round(t.megbizhatosag * 100) + "%" : ""}${t.szint ? " · " + SZINT[t.szint] : ""}</span>`;
 function folyamatPanel(f) {
   return `<div class=meta>folyamat · ${esc(f.terulet)}</div><h2>${esc(fnev(f))}</h2>
     <div class=meta>${f.dokumentumok.length} dokumentum · ${meglevo(f)}/${f.tudaselemek.length} tudáselem · ${f.hibak} hiba</div>
@@ -477,6 +513,7 @@ function folyamatPanel(f) {
       ${t.hibak.map(hibaHtml).join("")}</div>`).join("")}`;
 }
 const MEZO_NEV = {fajta: "fajta", megnevezes: "megnevezés", nev: "név", szerepkor: "szerepkör", email: "e-mail",
+                 pozicio: "pozíció (egységes)", valtozatok: "így is írják", felirat: "a forrás így nevezi", nev_forras: "név",
                  telefon: "telefon", url: "cím", cimke: "címke"};
 function kartyaPanel(e) {  // kontakt / hivatkozás: maga az entitás egy kártya
   // fejben a közös, azonosító adatok; folyamatonként külön a szerep (megnevezés, szerepkör), a címkék, a forrás és a
@@ -487,12 +524,13 @@ function kartyaPanel(e) {  // kontakt / hivatkozás: maga az entitás egy kárty
   return `<div class=meta>${esc(e.kartya.toLowerCase())}</div><h2>${esc(e.label)}</h2>
     <div class=meta>${fk.length} folyamatban szerepel</div>
     ${tabla(e.kozos || {})}
+    ${(e.hibak || []).length ? `<h3>Hibalista (${e.hibak.length})</h3>` + e.hibak.map(hibaHtml).join("") : ""}
     <h3>Folyamatonként</h3>${e.kapcsolatok.map(k => `<div class=te>
       <a class=link onclick="folyamatNezet('${k.folyamat}')"><b>${esc(fnev(F[k.folyamat]))}</b></a>
       <div class=meta>megbízhatóság: <b>${Math.round((k.megbizhatosag || 0) * 100)}%</b> · ${k.link ? "link mögött" : "csak szövegként (link nélkül)"}</div>
       ${tabla(k.adatok || {})}
       <ul class=lista>${(k.elofordulasok || []).map(o => `<li><b>${esc(o.dokumentum.split("/").pop())}</b>${o.hely ? ` <span class=meta>· ${esc(o.hely)}</span>` : ""}
-        <br><span class=meta>${o.cimke || o.megnevezes ? `címke: „${esc(o.cimke || o.megnevezes)}” · ` : "címke nélkül · "}${o.tooltip ? `tooltip: „${esc(o.tooltip)}” · ` : ""}${o.link ? "link" : "szöveg"}</span></li>`).join("")}</ul></div>`).join("")}`;
+        <br><span class=meta>${o.cimke || o.megnevezes ? `a forrásban: „${esc(o.cimke || o.megnevezes)}” · ` : "a forrásban felirat nélkül · "}${o.tooltip ? `tooltip: „${esc(o.tooltip)}” · ` : ""}${o.link ? "link" : "szöveg"}</span></li>`).join("")}</ul></div>`).join("")}`;
 }
 function entitasPanel(e) {
   if (e.kartya) return kartyaPanel(e);
@@ -638,8 +676,8 @@ function fnValaszt(id) {
       ${t.hianyzo_dok ? `<h3>Miért nincs</h3><div>Nincs hozzá forrásdokumentum: ${esc(t.hianyzo_dok.join(", "))}. A tudáselemet nem is kerestük.</div>` : ""}
       ${t.allapot === "hianyzik" ? `<h3>Miért nincs</h3><div>A forrásdokumentum megvan, de nem található benne (lásd a hibalistát).</div>` : ""}
       ${t.jeloltek.length > 1 ? `<h3>Jelöltek (${t.jeloltek.length})</h3>` + t.jeloltek.map(j => `<div class=te><b>${esc(j.forras)}</b>
-        ${j.fajl === t.forras_fajl ? '<span class="allapot megbizhato">választott</span>' : ""}<div class="mono meta">${esc(j.fajl)}</div>
-        <div class=meta>${esc(j.hely || "")} · ${esc(j.datum || "?")}</div>${j.raci ? raciTabla(j.raci, j.fajl === t.forras_fajl ? null : t.raci)
+        ${j.egyezes ? `<span class="allapot ${j.egyezes === "valasztott" || j.egyezes === "egyezik" ? "megbizhato" : ""}">${esc(EGYEZES[j.egyezes] || j.egyezes)}</span>` : ""}<div class="mono meta">${esc(j.fajl)}</div>
+        <div class=meta>${esc(j.hely || "")} · ${esc(j.datum || "?")}${j.megbizhatosag != null ? " · " + Math.round(j.megbizhatosag * 100) + "%" : ""}</div>${j.raci ? raciTabla(j.raci, j.fajl === t.forras_fajl ? null : t.raci)
           : `<div class=ertek>${esc(rov(j.ertek_szoveg, 300))}</div>`}</div>`).join("") : ""}
       ${t.hibak.length ? `<h3>Hibalista (${t.hibak.length})</h3>` + t.hibak.map(hibaHtml).join("") : ""}`;
   } else { panel.innerHTML = entitasPanel(E[kulcs]); }

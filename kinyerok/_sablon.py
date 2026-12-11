@@ -60,6 +60,7 @@ class Jelolt:
     hely: str = ""
     ertek: object = None  # KÉSZ ADAT: ha a forrás eleve struktúra (pl. RACI-mátrix), a kinyerő a strukturált értéket
                           # adja, és nincs ertelmez(); az ertek_szoveg ekkor csak a megjelenítéshez kell
+    szorzo: float = 1.0   # a forrás szorzóján felül (pl. a PDF-be rajzolt ábra a rajzból következtetett: 0.8)
 
 
 def nagy(leiras):

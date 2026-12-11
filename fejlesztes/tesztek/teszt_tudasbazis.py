@@ -17,6 +17,7 @@ from pathlib import Path
 from _kozos import GYOKER as HERE, minta_docs  # noqa: E402
 
 import extract  # noqa: E402
+import graf  # noqa: E402
 import kimenet  # noqa: E402
 import tudas  # noqa: E402
 from kinyerok._szemelyek import parse_persons  # noqa: E402
@@ -131,6 +132,316 @@ def _atomtagolt_word_raci(chk, reg):
                                                    "Közreműködő: Igénylő"]  # a „Lezárás” sor A/R-je és C-je is számít
         and len(lepesek) == N + 1 and lepesek[:2] == ["1. Lépés 1", "2. Lépés 2"] and lepesek[-1] == f"{N + 1}. Lezárás"
         and ido < 10, (sz and sz[0].ertek_szoveg, lepesek[:3], lepesek[-1:], round(ido, 1)))
+
+
+def _folyamatabra(chk, con, reg):
+    """Folyamat ábra: a menet (sorrend, elágazás, hurok) a Visióból vagy a PDF-be rajzolt ábrából."""
+    e = elem(con, "folyamatabra", "Számlabefogadás")
+    chk("ábra", "Folyamat ábra a Visióból (a fájlban tárolt szerkezet, 1.0): a lépések a menet sorrendjében, "
+        "sávval (szerepkör), fajtával; elágazás az ágak feliratával; a Visio-ábrán nincs hurok",
+        e and e["forras"] == "bic_abra" and e["forras_fajl"].endswith(".vsdx") and e["megbizhatosag"] == 1.0
+        and [(l["szoveg"], l["fajta"], l["sav"]) for l in e["ertek"]["lepesek"]] == [
+            ("Számla beérkezik", "start", "Pénzügyi csoport"), ("Számla iktatása", "lepes", "Pénzügyi csoport"),
+            ("Egyezik a megrendeléssel?", "dontes", "Pénzügyi csoport"),
+            ("Utalás jóváhagyása", "vege", "Gazdasági igazgató"), ("Visszaküldés a szállítónak", "vege", "Pénzügyi csoport")]
+        and e["ertek"]["elagazasok"] == [{"lepes": 3, "agak": [{"felirat": "igen", "hova": 4}, {"felirat": "nem", "hova": 5}]}]
+        and e["ertek"]["hurkok"] == [], e and e["ertek"])
+    j = [r for r in con.execute("SELECT j.megbizhatosag, j.ertek, d.fajl FROM tudaselem_jelolt j JOIN forrasdokumentum d "
+                                "ON d.id = j.dokumentum_id WHERE j.tipus='folyamatabra'") if r[2].endswith(".pdf")]
+    pdf = json.loads(j[0][1]) if j else {}
+    chk("ábra", "a PDF-be rajzolt ábra is jelölt, a rajzból következtetve kisebb megbízhatósággal (0.8); a hurok "
+        "(visszatérés egy korábbi lépéshez) megvan",
+        j and j[0][0] == 0.8 and [(h["honnan"], h["hova"]) for h in pdf.get("hurkok", [])] == [(4, 2)]
+        and pdf["lepesek"][3]["szoveg"] == "Visszaküldés a szállítónak" and pdf["lepesek"][1]["szoveg"] == "Számla iktatása",
+        j and (j[0][0], pdf.get("hurkok")))
+    h = [r for r in con.execute("SELECT eset, szoveg FROM tudaselem_hiba WHERE tipus='folyamatabra'")]
+    chk("ábra", "két ábra (Visio és PDF), eltérnek: a tudáselem a Visióé (azonos forrásnál a megbízhatóbb), 'elter': a "
+        "PDF-ben plusz lépés („Lezárva”) és egy hurok",
+        e and e["jeloltek"] == 2 and [x[0] for x in h] == ["elter"] and "„Lezárva” lépés csak a másik ábrán van" in h[0][1]
+        and "(hurok) csak a másik ábrán van" in h[0][1], h)
+    k = extract.load_kinyerok(reg)["folyamatabra"]
+    a = {"lepesek": [{"sorszam": 1, "szoveg": "A", "sav": "X"}, {"sorszam": 2, "szoveg": "B", "sav": "X"}],
+         "kapcsolatok": [{"honnan": 1, "hova": 2, "felirat": "igen"}], "hurkok": []}
+    b = {"lepesek": [{"sorszam": 1, "szoveg": "a", "sav": "Y"}, {"sorszam": 2, "szoveg": "B", "sav": "X"}],
+         "kapcsolatok": [{"honnan": 1, "hova": 2, "felirat": "nem"}, {"honnan": 2, "hova": 1, "felirat": ""}],
+         "hurkok": [{"honnan": 2, "hova": 1}]}
+    chk("ábra", "elteresek(): más sáv / más nyílfelirat -> kicsi; a hurok csak az egyikben -> nagy; a sorszám, kis/nagybetű nem számít",
+        sorted(x["sulyossag"] for x in k.elteresek(a, b)) == ["kicsi", "kicsi", "nagy"], k.elteresek(a, b))
+    chk("ábra", "elsőbbség: BIC Word export (100%) > BIC-ábra > folyamatleírás > egyéb; mind nem kötelező",
+        reg["tipusok"]["folyamatabra"]["forrasok"][:3] == ["bic_word", "bic_abra", "folyamatleiras"]
+        and not any(b["kotelezo"] for b in reg["tipusok"]["folyamatabra"]["forras_beallitas"].values()),
+        reg["tipusok"]["folyamatabra"]["forrasok"])
+
+    class _Kepes:  # BIC export, amelyben az ábra csak kép
+        formatum, beagyazasok = "docx", [{"nev": "word/media/image1.png", "tipus": "PNG kép"}]
+    chk("ábra", "BIC Word export, amelyben az ábra csak kép: figyelmeztetés a futási riportban (szerkezet nem olvasható)",
+        "csak képként" in " ".join(k.ellenoriz(_Kepes(), "bic_word", [])), k.ellenoriz(_Kepes(), "bic_word", []))
+    chk("ábra", "opcionális: ahol nincs ábra, nincs Folyamat ábra, és ez nem hiba, nem dokumentációs hiány",
+        elem(con, "folyamatabra", "Change Management") is None
+        and "folyamatabra" not in nem_kereshetok(con, "Change Management"), nem_kereshetok(con, "Change Management"))
+
+
+def _megbizhatosag(chk, con, reg):
+    """Megbízhatóság: a sorrend választ, a szám azt mondja meg, mennyire hihető (egyezés erősít, ellentmondás gyengít)."""
+    from tudas import megbizhatosag_szamitas as m, megbizhatosagi_szint as sz
+    chk("megbízhatóság", "egyedül: a választott jelölt értéke; két 0.5-ös egyező forrás 0.75; 0.9 + egyező 0.5 = 0.95",
+        m(0.8, []) == 0.8 and m(0.5, [(0.5, "egyezik")]) == 0.75 and m(0.9, [(0.5, "egyezik")]) == 0.95,
+        (m(0.8, []), m(0.5, [(0.5, "egyezik")]), m(0.9, [(0.5, "egyezik")])))
+    chk("megbízhatóság", "ellentmondás: a 100%-os forrás nem gyengül; két ellentmondó 0.6-os forrásból bizonytalan "
+        "(< 0.5); kis eltérés és összevetés nélküli jelölt nem változtat",
+        m(1.0, [(0.8, "elter")]) == 1.0 and m(0.6, [(0.6, "elter")]) == 0.36 and m(0.9, [(0.8, "elter")]) == 0.82
+        and m(0.7, [(0.9, "kis_elteres"), (0.9, "nincs_osszevetes")]) == 0.7,
+        (m(1.0, [(0.8, "elter")]), m(0.6, [(0.6, "elter")]), m(0.9, [(0.8, "elter")])))
+    chk("megbízhatóság", "előbb a megerősítés, aztán az ellentmondás; az érték 0 és 1 között marad",
+        m(0.5, [(0.9, "elter"), (0.5, "egyezik")]) == round(0.75 - 0.9 * 0.25, 3)
+        and m(0.1, [(1.0, "elter"), (1.0, "elter")]) == 0.0, m(0.5, [(0.9, "elter"), (0.5, "egyezik")]))
+    chk("megbízhatóság", "szintek a tudaselemek.json küszöbei szerint: ≥ 0.8 biztos, ≥ 0.5 valószínű, alatta bizonytalan",
+        [sz(reg, x) for x in (1.0, 0.8, 0.79, 0.5, 0.49, None)]
+        == ["biztos", "biztos", "valoszinu", "valoszinu", "bizonytalan", None], None)
+    rossz = [r for r in con.execute("SELECT kulcs, megbizhatosag, szint FROM tudaselem")
+             if r[2] != sz(reg, r[1])]
+    chk("megbízhatóság", "minden tudáselemnek van szintje, és illik a számához", not rossz
+        and con.execute("SELECT count(*) FROM tudaselem WHERE szint IS NULL").fetchone()[0] == 0, rossz[:3])
+    tobb = con.execute("SELECT t.kulcs, sum(j.egyezes='valasztott'), count(j.id), sum(j.egyezes IS NULL) FROM tudaselem t "
+                       "JOIN tudaselem_jelolt j ON j.tudaselem_kulcs = t.kulcs AND j.ertek IS NOT NULL "
+                       "WHERE t.tipus NOT IN ('folyamatkontakt', 'folyamathivatkozas') GROUP BY t.kulcs").fetchall()
+    chk("megbízhatóság", "a jelöltek egyezése: tudáselemenként pontosan egy 'választott', a többi a választotthoz mérve "
+        "(egyezik / kis_elteres / elter / nincs_osszevetes)",
+        tobb and all(v == 1 and n == 0 for _, v, _, n in tobb), [x for x in tobb if x[1] != 1 or x[3]][:3])
+    pdf = con.execute("SELECT j.egyezes FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
+                      "WHERE j.tipus='folyamatabra' AND d.fajl LIKE '%.pdf'").fetchone()
+    chk("megbízhatóság", "az eltérő PDF-ábra jelölt 'elter', a Visio (1.0) mégis 100% marad", pdf and pdf[0] == "elter"
+        and elem(con, "folyamatabra", "Számlabefogadás")["megbizhatosag"] == 1.0, pdf)
+    erosit = con.execute("SELECT t.megbizhatosag, v.megbizhatosag FROM tudaselem t "
+                         "JOIN tudaselem_jelolt v ON v.tudaselem_kulcs = t.kulcs AND v.egyezes = 'valasztott' "
+                         "WHERE EXISTS (SELECT 1 FROM tudaselem_jelolt e WHERE e.tudaselem_kulcs = t.kulcs "
+                         "AND e.egyezes = 'egyezik' AND e.megbizhatosag > 0) AND v.megbizhatosag < 1").fetchall()
+    chk("megbízhatóság", "ahol egy nem 100%-os választottat egyező forrás is alátámaszt, a tudáselem megbízhatóbb, "
+        "mint a választott jelölt egymagában (vagy nincs ilyen a mintákban)",
+        all(t > v for t, v in erosit), erosit[:3])
+
+
+def _kontaktkartya(chk, con, reg):
+    """Kontaktkártya: folyamatokon át egy kontakt (azonosság: e-mail), egységes megnevezés, folyamatonként a szerepkör."""
+    from kinyerok import _egyezes as eg
+    biztos = [("gov. leader", "Governance Leader", "rövidítés"), ("Ig. helyettes", "igazgató helyettes", "rövidítés"),
+              ("change-manager", "Change manager", "azonos"), ("changemanager", "change manager", "kötőjel"),
+              ("Leader governance", "governance leader", "szórend"), ("Governance Leader", "governance leader", "azonos")]
+    chk("kártya", "biztos egyezés: kis- és nagybetű, kötőjel / egybeírás, szórend, ponttal rövidítés",
+        all(eg.egyezik(a, b) == s for a, b, s in biztos), [(a, b, eg.egyezik(a, b)) for a, b, _ in biztos])
+    nem = [("Folyamatgazda", "Szabályzat elfogadó"), ("g. leader", "governance leader"), ("team leader", "team lead"),
+           ("GL", "governance leader")]
+    chk("kártya", "nem biztos: más szó; egybetűs rövidítés; csonka szó pont nélkül; betűszó",
+        not any(eg.egyezik(a, b) for a, b in nem), [(a, b, eg.egyezik(a, b)) for a, b in nem])
+    chk("kártya", "javaslat (soha nem von össze): betűszó („GL” ~ „governance leader”), hasonló írásmód (elírás)",
+        eg.javaslat("GL", "governance leader") == "betűszó" and eg.javaslat("governance leadr", "Governance leader")
+        == "hasonló írásmód" and eg.javaslat("Folyamatgazda", "Szabályzat elfogadó") is None
+        and eg.javaslat("gov. leader", "governance leader") is None, eg.javaslat("GL", "governance leader"))
+    regi = eg._szotar
+    try:
+        eg._szotar = lambda: ({"mgr": "manager"}, {"folyamatgazda": "folyamatgazda", "process owner": "folyamatgazda"})
+        chk("kártya", "szótár (egyezesek.json): rövidítés („mgr” = „manager”) és szinonima („folyamatgazda” = "
+            "„Process Owner”)", eg.egyezik("Change mgr", "change manager") == "szótár"
+            and eg.egyezik("Process Owner", "Folyamatgazda") == "szótár", eg.egyezik("Process Owner", "Folyamatgazda"))
+    finally:
+        eg._szotar = regi
+    chk("kártya", "csoportok (ha A = B és B = C, egy csoport) és a legteljesebb alak",
+        [[m for m, _ in c] for c in eg.csoportosit(["Governance leader", "szabályzat elfogadó", "gov. leader",
+                                                     "governance-leader"])]
+        == [["Governance leader", "gov. leader", "governance-leader"], ["szabályzat elfogadó"]]
+        and eg.teljes_alak(["gov. leader", "Governance leader"]) == "Governance leader", None)
+
+    kk = extract.load_kinyerok(reg)["folyamatkontakt"]
+
+    def el(f, **k):
+        ertek = {"fajta": None, "megnevezes": None, "nev": None, "szerepkor": None, "email": None, "telefon": None, **k}
+        return {"tudaselem": f"folyamatkontakt|{f}|{k.get('email') or k.get('nev') or k.get('megnevezes')}",
+                "folyamat": f, "folyamat_nev": f"„{f}” folyamat", "ertek": ertek, "megbizhatosag": 1.0}
+    elemek = [el("Change", nev="Nagy Éva", szerepkor="Szabályzat elfogadó", email="nagy.eva@pelda.hu"),
+              el("Audit", nev="Nagy Éva", szerepkor="Folyamatgazda", email="Nagy.Eva@pelda.hu", telefon="+36 1 555 1234"),
+              el("Incidens", nev="Nagy Éva", szerepkor="Governance leader", email="nagy.eva@pelda.hu"),
+              el("Kockázat", nev="Nagy Éva", szerepkor="gov. leader", email="nagy.eva@pelda.hu"),
+              el("Szállító", nev="Nagy Évi", szerepkor="GL", email="nagy.eva@pelda.hu"),
+              el("Change", megnevezes="IT Service Desk", email="sd@pelda.hu", telefon="+36 1 555 9999"),
+              el("Audit", megnevezes="IT service-desk", email="sd@pelda.hu"),
+              el("Beszerzés", megnevezes="Kiss Anna", email="kiss.anna@pelda.hu", telefon="06 1 555 9999"),
+              el("Beszerzés", megnevezes="Governance leader"),
+              el("Bérszámfejtés", megnevezes="Bérszámfejtés", telefon="(1) 555-1234")]
+    kartyak, hibak = kk.kartyak(elemek)
+    by = {k["kulcs"]: k for k in kartyak}
+    eva = by.get("email:nagy.eva@pelda.hu")
+    chk("kártya", "ugyanaz az e-mail (kis- és nagybetű nem számít) -> egy kártya 5 folyamattal; fő sor: a név; "
+        "pozíció: a legtöbb folyamatban szereplő megnevezés legteljesebb alakja („Governance leader”, 2 folyamat)",
+        eva and eva["megnevezes"] == "Nagy Éva" and eva["adatok"]["pozicio"] == "Governance leader"
+        and eva["adatok"]["fajta"] == "személy" and len(eva["adatok"]["folyamatok"]) == 5
+        and eva["adatok"]["pozicio_valtozatok"] == [{"szoveg": "gov. leader", "szabaly": "rövidítés"}]
+        and eva["adatok"]["telefonok"] == ["+36 1 555 1234"], eva)
+    chk("kártya", "folyamatonként az ott betöltött szerepkör, ahogy a dokumentum írja",
+        eva and [(f["folyamat"], f["szerepkor"]) for f in eva["adatok"]["folyamatok"]] == [
+            ("Change", "Szabályzat elfogadó"), ("Audit", "Folyamatgazda"), ("Incidens", "Governance leader"),
+            ("Kockázat", "gov. leader"), ("Szállító", "GL")], eva and eva["adatok"]["folyamatok"])
+    sd = by.get("email:sd@pelda.hu")
+    chk("kártya", "csoport: a fő sor az egységes megnevezés („IT Service Desk” = „IT service-desk”)",
+        sd and sd["megnevezes"] == "IT Service Desk" and sd["adatok"]["fajta"] == "csoport", sd)
+    chk("kártya", "a telefonszám önmagában nem azonosít: ugyanaz a szám két e-mail-címnél két kártya; e-mail nélkül "
+        "a kontakt a saját folyamatánál marad (nem vonjuk össze)",
+        "email:kiss.anna@pelda.hu" in by and len(kartyak) == 5
+        and "folyamat:Beszerzés|governance leader" in by and "folyamat:Bérszámfejtés|berszamfejtes" in by, sorted(by))
+    esetek = sorted((h["eset"], h.get("ok") or h.get("szabaly") or h.get("nevek")) for h in hibak)
+    chk("kártya", "hibalista: ugyanazon az e-mailen más név; „GL” ~ „Governance leader” javaslat (betűszó); az e-mail "
+        "nélküli kontakt lehet ugyanaz (egyező megnevezés; ugyanaz a telefonszám)",
+        esetek == [("kontakt_lehet_ugyanaz", "egyező megnevezés"), ("kontakt_lehet_ugyanaz", "ugyanaz a telefonszám"),
+                   ("kontakt_megnevezes_javaslat", "betűszó"), ("kontakt_nev_elter", "Nagy Éva, Nagy Évi")], esetek)
+
+    # bekötés: a mintákból az entitas_kartya; minden kontakt-tudáselem pontosan egy kártyán
+    tk = {r[0] for r in con.execute("SELECT kulcs FROM tudaselem WHERE tipus='folyamatkontakt'")}
+    kart = [json.loads(r[0]) for r in con.execute("SELECT adatok FROM entitas_kartya WHERE tipus='folyamatkontakt'")]
+    rajta = [f["tudaselem"] for k in kart for f in k["folyamatok"]]
+    chk("kártya", "a mintákban: minden kontakt-tudáselem pontosan egy kártyán", tk and sorted(rajta) == sorted(tk),
+        (len(tk), len(rajta)))
+    g = graf.build_graph(con, reg)
+    kontakt_ent = [e for e in g["elemek"] if e.get("kartya") == "Folyamatkontakt"]
+    chk("kártya", "a gráf kontaktkártyái az entitas_kartya kártyái (azonosító, fő sor)",
+        kontakt_ent and {e["id"] for e in kontakt_ent} == {"e:" + r[0] for r in con.execute(
+            "SELECT kulcs FROM entitas_kartya WHERE tipus='folyamatkontakt'")}
+        and all(e["label"] == next(r[0] for r in con.execute("SELECT megnevezes FROM entitas_kartya WHERE 'e:' || kulcs = ?",
+                                                               (e["id"],))) for e in kontakt_ent), len(kontakt_ent))
+
+
+def _hivatkozaskartya(chk, con, reg):
+    """Hivatkozáskártya: folyamatokon át egy hivatkozás (pontosan ugyanaz az URL), egységes név a feliratokból, ha
+    nincs: a linkből rövidítve; folyamatonként a felirat."""
+    from kinyerok.folyamathivatkozas import url_kulcs as uk, url_rovid as ur
+    sp = "https://pelda.sharepoint.com/sites/penzugy/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Fpenzugy%2F"
+    chk("hivatkozás-kártya", "url_kulcs(): a lekérdezés számít (SharePoint ?id=), de a sorrendje, az utm_* és a "
+        "SharePoint megosztási kiegészítők (web=1, e=…) nem; %20 = szóköz",
+        uk(sp + "Shared%20Documents%2FA.docx&web=1&e=x1Y") == uk(sp + "Shared Documents/A.docx")
+        and uk(sp + "Shared%20Documents%2FA.docx") != uk(sp + "Shared%20Documents%2FB.docx")
+        and uk("https://pelda.hu/x?b=2&a=1&utm_source=mail") == uk("https://pelda.hu/x?a=1&b=2")
+        and uk("https://pelda.hu/x?web=1") != uk("https://pelda.hu/x"), uk(sp + "Shared%20Documents%2FA.docx&web=1"))
+    rov = [ur("https://pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx"), ur(sp + "Shared%20Documents%2FSz%C3%A1mla.docx"),
+           ur("https://portal.pelda.hu/szallitok"), ur("\\\\szerver\\megosztas\\mappa\\Utmutato.pdf"), ur("https://www.pelda.hu/")]
+    chk("hivatkozás-kártya", "név a linkből, ha nincs felirat: hely (SharePoint / domain / szerver) › az útvonal utolsó két "
+        "beszédes része (a sites, Shared Documents, Forms, AllItems.aspx kimarad; SharePointon az ?id= útvonala)",
+        rov == ["SharePoint › penzugy › szamlarogzites.docx", "SharePoint › penzugy › Számla.docx",
+                "portal.pelda.hu › szallitok", "szerver › mappa › Utmutato.pdf", "pelda.hu"], rov)
+
+    kh = extract.load_kinyerok(reg)["folyamathivatkozas"]
+
+    def el(f, url, megnevezes=None, tooltip=None):
+        h = {"megnevezes": megnevezes, "url": url, "fajta": "weboldal", "link": True, "tooltip": tooltip,
+             "elofordulasok": [{"dokumentum": "x.docx", "hely": None, "megnevezes": megnevezes, "tooltip": tooltip,
+                                "link": True}]}
+        return {"tudaselem": f"folyamathivatkozas|{f}|{uk(url)}", "folyamat": f, "folyamat_nev": f"„{f}” folyamat",
+                "ertek": h, "megbizhatosag": 1.0}
+    kartyak, hibak = kh.kartyak([
+        el("Számla", "https://portal.pelda.hu/szallitok", "Szállítói portál"),
+        el("Szerződés", "https://Portal.pelda.hu/szallitok/", "szállítói-portál"),
+        el("Beszerzés", "http://portal.pelda.hu/szallitok#kezdo", "itt", tooltip="Szállítói portál"),
+        el("Törzsadat", "https://portal.pelda.hu/szallitok", "SP"),
+        el("Számla", "https://pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx", "megnyitás"),
+        el("Számla", sp + "Shared%20Documents%2FA.docx", "A útmutató"),
+        el("Szerződés", sp + "Shared%20Documents%2FA.docx&web=1", "A útmutató"),
+        el("Szerződés", sp + "Shared%20Documents%2FB.docx", "B útmutató")])
+    by = {k["kulcs"]: k for k in kartyak}
+    portal = by.get("url:portal.pelda.hu/szallitok")
+    chk("hivatkozás-kártya", "ugyanaz az URL (formai különbséggel) -> egy kártya 4 folyamattal; név: a legtöbb "
+        "folyamatban szereplő felirat legteljesebb alakja; az „itt” helyett a tooltip; folyamatonként a felirat",
+        portal and portal["megnevezes"] == "Szállítói portál" and portal["adatok"]["nev_forras"] == "felirat"
+        and [(f["folyamat"], f["felirat"]) for f in portal["adatok"]["folyamatok"]] == [
+            ("Számla", "Szállítói portál"), ("Szerződés", "szállítói-portál"), ("Beszerzés", "Szállítói portál"),
+            ("Törzsadat", "SP")] and portal["adatok"]["valtozatok"] == [{"szoveg": "szállítói-portál", "szabaly": "azonos"}],
+        portal)
+    nf = by.get("url:pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx")
+    chk("hivatkozás-kártya", "csak semmitmondó felirat („megnyitás”): a név a linkből rövidítve",
+        nf and nf["megnevezes"] == "SharePoint › penzugy › szamlarogzites.docx" and nf["adatok"]["nev_forras"] == "link", nf)
+    chk("hivatkozás-kártya", "SharePoint: ?web=1 nem számít (egy kártya), más ?id= más dokumentum (két kártya, "
+        "összevonás és hibalista nélkül)",
+        len(kartyak) == 4 and len(by["url:" + uk(sp + "Shared%20Documents%2FA.docx")]["adatok"]["folyamatok"]) == 2,
+        sorted(by))
+    chk("hivatkozás-kártya", "nincs hibalista: az egyező link biztosan ugyanaz, a más link más hivatkozás (a csak "
+        "lekérdezésben eltérő sem kerül hibalistára; a felirat csak megjelenítés)", hibak == [], hibak)
+    nevek = {r[0]: r[1] for r in con.execute("SELECT kulcs, megnevezes FROM entitas_kartya")}
+    rossz = []
+    for kulcs, ertek, szoveg in con.execute("SELECT kulcs, ertek, ertek_szoveg FROM tudaselem "
+                                            "WHERE tipus='folyamathivatkozas'"):
+        h = json.loads(ertek)
+        kn = nevek.get("folyamathivatkozas|url:" + uk(h["url"]))
+        if not (kn and h.get("kartya_nev") == kn and szoveg == f"{kn} – {h['url']}" and h.get("elofordulasok")):
+            rossz.append((kulcs, szoveg, kn))
+    chk("hivatkozás-kártya", "minden folyamatnál a kártya egységes neve a hivatkozás neve (a tudáselem szövegében és a "
+        "kimenetben is); amit a forrás írt, az előfordulásokban dokumentumonként megmarad", not rossz, rossz[:3])
+    regi_nev = kh.elem_szoveg({"megnevezes": "itt", "url": "https://x.hu", "kartya_nev": "x.hu"})
+    chk("hivatkozás-kártya", "elem_szoveg(): a kártya neve, nem a forrás felirata", regi_nev == "x.hu – https://x.hu",
+        regi_nev)
+    tk = {r[0] for r in con.execute("SELECT kulcs FROM tudaselem WHERE tipus='folyamathivatkozas'")}
+    kart = [json.loads(r[0]) for r in con.execute("SELECT adatok FROM entitas_kartya WHERE tipus='folyamathivatkozas'")]
+    chk("hivatkozás-kártya", "a mintákban: minden hivatkozás-tudáselem pontosan egy kártyán, és a gráf ezeket rajzolja",
+        tk and sorted(f["tudaselem"] for k in kart for f in k["folyamatok"]) == sorted(tk)
+        and {e["id"] for e in graf.build_graph(con, reg)["elemek"] if e.get("kartya") == "Folyamathivatkozások"}
+        == {"e:" + r[0] for r in con.execute("SELECT kulcs FROM entitas_kartya WHERE tipus='folyamathivatkozas'")},
+        len(tk))
+
+
+def _duplikatumok(chk, con):
+    """Ugyanaz a tartalom több fájlban (Word + PDF-export, másolat máshol): csak a legkönnyebben olvashatót."""
+    from eszkoztar.duplikatum import duplikatumok
+    chk("duplikátum", "a mintákban nincs duplikátum (a Számlabefogadás régi és új folyamatleírása két különböző "
+        "változat, nem ugyanaz)",
+        not con.execute("SELECT fajl FROM forrasdokumentum WHERE duplikatum IS NOT NULL").fetchall(),
+        con.execute("SELECT fajl, duplikatum FROM forrasdokumentum WHERE duplikatum IS NOT NULL").fetchall())
+    u = {"minhash": [1] * 64, "szavak": 100}
+    d = duplikatumok([{"fajl": "a.pdf", "ujj": u, "rang": 5, "datum": "2025.01.01."},
+                      {"fajl": "a.xlsx", "ujj": u, "rang": 1, "datum": "2024.01.01."},
+                      {"fajl": "Egyeb/b.docx", "ujj": u, "rang": 2, "datum": "2025.01.01."},
+                      {"fajl": "PL/folyamat/hosszu/b.docx", "ujj": u, "rang": 2, "datum": "2025.01.01.", "mappaban": True},
+                      {"fajl": "c.docx", "ujj": {"minhash": [2] * 64, "szavak": 100}, "rang": 2, "datum": ""},
+                      {"fajl": "rovid.docx", "ujj": {"minhash": [1] * 64, "szavak": 50}, "rang": 2, "datum": ""}])
+    chk("duplikátum", "sorrend: a legkönnyebben olvasható (Excel > Word > HTML > PPTX > PDF > szkennelt); azonos "
+        "formátumnál a frissebb, utána a folyamat mappájában lévő; a más tartalmú és a csak kivonat (rövidebb) nem "
+        "duplikátum", d == {"a.pdf": "a.xlsx", "Egyeb/b.docx": "a.xlsx", "PL/folyamat/hosszu/b.docx": "a.xlsx"}, d)
+    v = [{"fajl": "uj.docx", "ujj": u, "rang": 2, "datum": "2025.11.20.", "datum_fejlecbol": True},
+         {"fajl": "regi.docx", "ujj": u, "rang": 2, "datum": "2021.01.10.", "datum_fejlecbol": True},
+         {"fajl": "v1.docx", "ujj": u, "rang": 2, "datum": "", "verzio": "1.0"},
+         {"fajl": "v2.docx", "ujj": u, "rang": 2, "datum": "", "verzio": "1.1"}]
+    chk("duplikátum", "KÜLÖN VÁLTOZAT, nem duplikátum: a fejlécben más a dátum vagy más a verziószám (a régi változat "
+        "eltérését jelezni kell); fájl-metaadat dátum vagy hiányzó verzió nem választ szét",
+        duplikatumok(v[:2]) == {} and duplikatumok(v[2:]) == {}
+        and duplikatumok([{**v[0], "datum_fejlecbol": False}, {**v[1], "datum_fejlecbol": True}]) != {},
+        (duplikatumok(v[:2]), duplikatumok(v[2:])))
+    sys.path.insert(0, str(HERE / "fejlesztes" / "mintak"))
+    import make_formatumok as mf
+    from make_samples import csatolmanyok
+    tmp = Path(tempfile.mkdtemp(prefix="teszt_dup_"))
+    try:
+        docs = tmp / "docs"
+        shutil.copytree(minta_docs(), docs)
+        cfg = json.load(open(HERE / "config.json", encoding="utf-8"))
+        eredeti = csatolmanyok("torzsadat") + "/FL-PU-01_Szallitoi_torzsadat_folyamatleiras.docx"
+        doc = extract.Dokumentum(docs / eredeti, cfg)
+        sorok = []  # a Word szövege PDF-be (mint egy PDF-export): soronként, tördelve
+        for e in doc.elemek():
+            for sor in e.szoveg.split("\n"):
+                while sor:
+                    sorok.append(sor[:85].translate(str.maketrans("őűŐŰ", "öüÖÜ")))  # cp1252-es minta-PDF
+                    sor = sor[85:]
+        pdf = eredeti[:-5] + ".pdf"
+        mf.pdf_irasa(docs / pdf, [[mf._t(60, 800 - 14 * i, s, 9) for i, s in enumerate(sorok)]])
+        masolat = "Egyéb/FL-PU-01_Szallitoi_torzsadat_folyamatleiras - másolat.docx"
+        shutil.copy(docs / eredeti, docs / masolat)
+        dcon = extract.open_db(tmp / "dup.db")
+        with dcon:
+            extract.sync_folder(dcon, docs, cfg)
+        dup = dict(dcon.execute("SELECT fajl, duplikatum FROM forrasdokumentum WHERE duplikatum IS NOT NULL"))
+        chk("duplikátum", "Word + ugyanannak a PDF-exportja + egy másolat a folyamat mappáján kívül: csak a folyamat "
+            "mappájában lévő Word marad, a másik kettő duplikátum", dup == {pdf: eredeti, masolat: eredeti}, dup)
+        jel = dcon.execute("SELECT jeloltek FROM tudaselem WHERE tipus='folyamatlepesek' AND targy LIKE '%törzsadat%'").fetchone()
+        tj = dcon.execute("SELECT count(*) FROM tudaselem_hiba WHERE eset='tobb_jelolt' AND targy LIKE '%törzsadat%'").fetchone()
+        chk("duplikátum", "a duplikátum jelöltjei nem számítanak: egy jelölt marad, nincs „több jelölt” a hibalistán",
+            jel == (1,) and tj == (0,), (jel, tj))
+        dcon.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main():
@@ -249,11 +560,12 @@ def _tesztek():
     for txt, want in cases:
         chk("forma", f"„{txt}”", parse_persons(txt) == want, parse_persons(txt))
 
-    # alapelv: a tudásbázisban csak tudáselem (és bizonyítéka) van
+    # alapelv: a tudásbázisban csak tudáselem (és bizonyítéka) van; az entitas_kartya csak tudáselemekből fésül
+    # (pl. kontaktkártya: a folyamatonkénti kontakt-tudáselemek egy kártyán)
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    chk("alapelv", "nincs tudáselemen kívüli tartalom-tábla",
+    chk("alapelv", "nincs tudáselemen kívüli tartalom-tábla (a kártya a tudáselemekből áll össze)",
         tables == {"meta", "folyamat", "forrasdokumentum", "tudaselem_jelolt", "tudaselem", "tudaselem_hiba", "valtozas",
-                   "dokumentaltsag"},
+                   "dokumentaltsag", "entitas_kartya"},
         tables)
 
     # keretrendszer: kinyerők betöltése és a Dokumentum kereső metódusai
@@ -501,7 +813,7 @@ def _tesztek():
         return {"fajta": fajta, "megnevezes": megnevezes, "nev": nev, "szerepkor": szerepkor, "email": email, "telefon": telefon,
                 "link": link}
     def tiszta(x):
-        return {k: v for k, v in x.items() if k not in ("dokumentumok", "elofordulasok", "cimke", "tooltip")}
+        return {k: v for k, v in x.items() if k not in ("dokumentumok", "elofordulasok", "cimke", "tooltip", "kartya_nev")}
     def doksi_nelkul(es):
         return [tiszta(x["ertek"]) for x in es]
     es = elemek(con, "folyamatkontakt", "Change Management")
@@ -653,6 +965,11 @@ def _tesztek():
         e and e["forras"] == "raci" and e["megbizhatosag"] == 1.0 and e["ertek"]["lepesek"] == [
             "1. Incidens bejelentése", "2. Incidens kivizsgálása", "3. Incidens lezárása"], e and e["ertek"])
     _atomtagolt_word_raci(chk, reg)
+    _duplikatumok(chk, con)
+    _folyamatabra(chk, con, reg)
+    _megbizhatosag(chk, con, reg)
+    _kontaktkartya(chk, con, reg)
+    _hivatkozaskartya(chk, con, reg)
     sz, lp = elem(con, "folyamatszereplok", "Érintetti kérelmek kezelése"), elem(con, "folyamatlepesek", "Érintetti kérelmek kezelése")
     chk("szereplők", "RACI PDF-ben, rácsvonalak nélkül: az oszlopok a betűk helyéből; a jobb szélső, két szavas fejléc "
         "(„Compliance csapat”) is egyben; a jelmagyarázat-sor nem mátrix",
@@ -677,8 +994,10 @@ def _tesztek():
     chk("hivatkozás", "a hiányzó hivatkozás nem hiba (HIBAK: hianyzik = None)",
         not con.execute("SELECT 1 FROM tudaselem_hiba WHERE tipus='folyamathivatkozas' AND eset='hianyzik'").fetchone(), "")
     kh = extract.load_kinyerok(reg)["folyamathivatkozas"]
-    chk("hivatkozás", "elem_kulcs(): ugyanaz a hivatkozás kis/nagybetű, lekérdezés, záró / és www nélkül",
-        kh.elem_kulcs({"url": "https://www.Pelda.hu/A/?x=1"}) == kh.elem_kulcs({"url": "http://pelda.hu/a/"}), "")
+    chk("hivatkozás", "elem_kulcs(): pontos egyezés, csak a formai különbség nem számít (kis/nagybetű, záró /, www, "
+        "http/https, #horgony); a lekérdezés számít",
+        kh.elem_kulcs({"url": "https://www.Pelda.hu/A/?x=1#r"}) == kh.elem_kulcs({"url": "http://pelda.hu/a?x=1"})
+        and kh.elem_kulcs({"url": "https://pelda.hu/a?x=1"}) != kh.elem_kulcs({"url": "https://pelda.hu/a"}), "")
     egy = kk.ertelmez("Service Desk – servicedesk@pelda.hu")
     chk("kontakt", "elteresek(): az e-mail-cím párosít; ugyanaz a cím más megnevezéssel -> kicsi; hiányzó kontakt -> nagy",
         [x["sulyossag"] for x in kk.elteresek(egy, kk.ertelmez("IT Service Desk – servicedesk@pelda.hu"))] == ["kicsi"]

@@ -69,7 +69,7 @@ HERE = Path(__file__).parent
 
 # Növeld, ha a séma változik (a régi adatbázis ilyenkor újraépül),
 # illetve ha a kinyerő logika változik (ilyenkor minden fájl újrafeldolgozódik).
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "12"
 EXTRACTOR_VERSION = "6"
 EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
                     "dokumentum_tipusok", "rogzitett_tipusok", "tartalom_szerinti_tipusok", "ocr", "pdf", "formatumok", "vsdx")
@@ -79,18 +79,20 @@ CREATE TABLE meta (kulcs TEXT PRIMARY KEY, ertek TEXT);
 CREATE TABLE forrasdokumentum (
   id INTEGER PRIMARY KEY, fajl TEXT UNIQUE, dokumentum_tipus TEXT, azonosito TEXT, cim TEXT, verzio TEXT,
   datum TEXT, datum_forras TEXT, gazda TEXT, fajl_hash TEXT, tartalom_hash TEXT, feldolgozva TEXT,
-  figyelmeztetes TEXT);
+  figyelmeztetes TEXT, ujjlenyomat TEXT, olvashatosag INTEGER, duplikatum TEXT);
 CREATE TABLE tudaselem_jelolt (
   id INTEGER PRIMARY KEY, dokumentum_id INTEGER REFERENCES forrasdokumentum(id), tipus TEXT, forras TEXT,
   targy TEXT, targy_megnevezes TEXT, tudaselem_kulcs TEXT, parositas TEXT,
-  ertek_szoveg TEXT, ertek TEXT, datum TEXT, megbizhatosag REAL, hely TEXT);
+  ertek_szoveg TEXT, ertek TEXT, datum TEXT, megbizhatosag REAL, hely TEXT, egyezes TEXT);
 CREATE INDEX ix_jelolt_dok ON tudaselem_jelolt(dokumentum_id);
 CREATE TABLE folyamat (
   id INTEGER PRIMARY KEY, azonosito TEXT, nev TEXT, terulet TEXT, mappa TEXT UNIQUE);
 CREATE TABLE tudaselem (
   id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tipus TEXT, targy TEXT, targy_megnevezes TEXT,
   ertek TEXT, ertek_szoveg TEXT, forras TEXT, forras_fajl TEXT, forras_hely TEXT, forras_datum TEXT,
-  megbizhatosag REAL, allapot TEXT, jeloltek INTEGER);
+  megbizhatosag REAL, szint TEXT, allapot TEXT, jeloltek INTEGER);
+CREATE TABLE entitas_kartya (
+  id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tipus TEXT, megnevezes TEXT, adatok TEXT);
 CREATE TABLE valtozas (
   id INTEGER PRIMARY KEY, idopont TEXT, fajl TEXT, muvelet TEXT, reszletek TEXT);
 CREATE TABLE tudaselem_hiba (
@@ -196,7 +198,7 @@ def candidates(doc, reg, kinyerok, hibak=None):
                     "parositas": nev_kulcs(targy.get("folyamat")) or None,
                     "ertek_szoveg": text,
                     "ertek": json.dumps(j.ertek if j.ertek is not None else k.ertelmez(text), ensure_ascii=False),
-                    "datum": doc.datum, "megbizhatosag": f["megbizhatosag"]})
+                    "datum": doc.datum, "megbizhatosag": round(f["megbizhatosag"] * (j.szorzo or 1.0), 3)})
     return out, warns
 
 
@@ -280,7 +282,9 @@ def idokorlat(cfg):
 def _kinyeres(doc, reg, kinyerok):
     """A beolvasott dokumentumból ami az adatbázisba kerül (a fő folyamatnak visszaküldhető, egyszerű adat)."""
     cands, kinyero_warns = candidates(doc, reg, kinyerok)
+    from eszkoztar.duplikatum import olvashatosag, ujjlenyomat
     return {"azonositas": doc.azonositas(), "cands": cands,
+            "ujj": json.dumps(ujjlenyomat(doc)), "rang": olvashatosag(doc),
             "warns": validate_doc(doc) + doc.figyelmeztetesek + kinyero_warns,
             "vals": (doc.tipus, doc.azonosito, doc.cim, doc.verzio, doc.datum, doc.datum_forras, doc.gazda)}
 
@@ -395,21 +399,25 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munk
                                    ensure_ascii=False).encode()).hexdigest()[:16]
     warns = json.dumps(eredmeny["warns"], ensure_ascii=False)
     vals = tuple(eredmeny["vals"])
+    ujj, rang = eredmeny["ujj"], eredmeny["rang"]  # a duplikátumkereséshez (eszkoztar/duplikatum.py)
     if row and row[2] == th:
-        con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?", (fh, warns, row[0]))
+        con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=?, ujjlenyomat=?, olvashatosag=? WHERE id=?",
+                    (fh, warns, ujj, rang, row[0]))
         return "valtozatlan", ""
     if row:
         did = row[0]
         details = _diff_summary(con, did, cands)
         con.execute("UPDATE forrasdokumentum SET dokumentum_tipus=?, azonosito=?, cim=?, verzio=?, datum=?, "
-                    "datum_forras=?, gazda=?, fajl_hash=?, tartalom_hash=?, feldolgozva=?, figyelmeztetes=? WHERE id=?",
-                    (*vals, fh, th, now_iso(), warns, did))
+                    "datum_forras=?, gazda=?, fajl_hash=?, tartalom_hash=?, feldolgozva=?, figyelmeztetes=?, "
+                    "ujjlenyomat=?, olvashatosag=? WHERE id=?",
+                    (*vals, fh, th, now_iso(), warns, ujj, rang, did))
         con.execute("DELETE FROM tudaselem_jelolt WHERE dokumentum_id=?", (did,))
         action = "modositott"
     else:
         did = con.execute("INSERT INTO forrasdokumentum (dokumentum_tipus, azonosito, cim, verzio, datum, datum_forras, "
-                          "gazda, fajl, fajl_hash, tartalom_hash, feldolgozva, figyelmeztetes) "
-                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (*vals, fname, fh, th, now_iso(), warns)).lastrowid
+                          "gazda, fajl, fajl_hash, tartalom_hash, feldolgozva, figyelmeztetes, ujjlenyomat, olvashatosag) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (*vals, fname, fh, th, now_iso(), warns, ujj, rang)).lastrowid
         details = f"{len(cands)} jelölt"
         action = "uj"
     for c in cands:
@@ -539,6 +547,7 @@ def szerkezet(path, cfg):
                         "alakzat_tipus": e.alakzat_tipus, "sav": e.sav,
                         "utmutato": _utmutato(e)} for e in doc.mind()],
             "figyelmeztetesek": doc.figyelmeztetesek,
+            "beagyazasok": doc.beagyazasok,
             "tablak": [{"hely": t.hely, "fejlec": t.fejlec, "sorok": len(t.sorok) - 1,
                         "felismert_oszlopok": {k: t.fejlec[i] for k, i in doc.oszlopok(t.fejlec).items()}}
                        for t in doc.elemek().tablazatok()]}
@@ -612,6 +621,11 @@ def print_szerkezet(sz):
         print(f"  {e['index']:>3} {jel:<7} {e['hely'][:38]:<38} {szoveg}")
         if extra or e["utmutato"]:
             print(f"      {'':<7} {extra:<38} {'-> ' + e['utmutato'] if e['utmutato'] else ''}")
+    if sz.get("beagyazasok"):
+        print()
+        print("Beágyazott objektumok és képek (a beágyazott Visio-rajz ábraként olvasható; a képből szerkezet nem jön):")
+        for b in sz["beagyazasok"]:
+            print(f"  {b['tipus']:<45} {b['nev']}")
     if sz["fejlec_sorok"]:
         print()
         print("Fejléc 'Címke: érték' sorai (doc.fejlec / doc.fejlec_cimkevel, vagy doc.elemek().cimkes_ertek(...)):")
@@ -776,6 +790,13 @@ def main():
     print(f"Adatbázis: {a.db}  — {counts['tudaselem']} tudáselem, {counts['jelolt']} jelölt, "
           f"{counts['forrasdokumentum']} forrásdokumentum")
     print("Változások: " + (", ".join(f"{LABELS[k]}: {n}" for k, n in summary.items() if n) or "nincs") + "\n")
+    with sqlite3.connect(a.db) as dcon:
+        dup = dcon.execute("SELECT fajl, duplikatum FROM forrasdokumentum WHERE duplikatum IS NOT NULL ORDER BY fajl").fetchall()
+    if dup:
+        print(f"Duplikátumok ({len(dup)}): ugyanaz a tartalom, csak a könnyebben olvasható fájlt dolgozzuk fel")
+        for fajl, megtartott in dup:
+            print(f"  {fajl}\n       = {megtartott}")
+        print()
     for fname, (action, details) in changes.items():
         if action != "valtozatlan":
             print(f"  [{LABELS[action]}] {fname}" + (f"\n       {details}" if details else ""))

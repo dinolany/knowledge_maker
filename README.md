@@ -117,6 +117,29 @@ A folyamatszereplők típus:
 
 A tudáselem `allapot` mezője: `megbizhato` (az első forrásból jön) vagy `potolt` (egy későbbi forrásból). Ez tájékoztató adat; hibalistára csak akkor kerül (`potolt` eset, info), ha a kinyerő `HIBAK` része bekapcsolja: `"potolt": {}`.
 
+### Sorrend és megbízhatóság: két külön dolog
+
+- **A sorrend** (a kinyerő `FORRASOK` listája) dönti el, **melyik jelölt lesz a tudáselem**. Egy gyengébb forrás akkor sem nyer, ha több forrás egybehangzóan mást mond; ilyenkor a választott marad, a szám esik, és az eltérés a hibalistára kerül.
+- **A megbízhatóság** (0–1) azt mondja meg, **mennyire hihető** a tudáselem értéke. Ebből tudja majd az LLM, hogy biztosként állíthatja-e, vagy jeleznie kell, hogy nem biztos.
+
+**Egy jelölt megbízhatósága:** a forrás szorzója (`FORRASOK`) × a kinyerés szorzója (`Jelolt(..., szorzo=…)`, pl. a PDF-be rajzolt ábra 0.8).
+
+**A tudáselem megbízhatósága** (`tudas.py`, `megbizhatosag_szamitas`): a választott jelöltéből indul, és a többi jelölt a választotthoz mérve módosítja (a jelölt `egyezes` mezője):
+
+| `egyezes` | Mit jelent | Hatás |
+|---|---|---|
+| `valasztott` | ebből lett a tudáselem | kiindulás |
+| `egyezik` | pontosan ugyanazt mondja | **erősít**, független bizonyítékként: `1 − (1 − m)(1 − b)` (két egyező 50%-os forrás: 75%) |
+| `kis_elteres` | csak kicsit tér el | nem változtat (hibalistára kerül) |
+| `elter` | lényegesen ellentmond | **gyengít**: `m − b·(1 − m)`; a 100%-os forrás nem gyengül, a bizonytalanabb annál inkább, minél erősebb az ellentmondó forrás (két ellentmondó 60%-os forrás: 36%) |
+| `nincs_osszevetes` | a típusnál nincs összevetés | nem változtat |
+
+Előbb a megerősítések, aztán az ellentmondások számítanak. Az erősítés csak független forrásra érvényes: ugyanannak a dokumentumnak a másolata vagy PDF-exportja nem két bizonyíték, ezeket a duplikátumkezelés előbb kiszűri.
+
+**Szint** (`szint` mező; a küszöbök a `tudaselemek.json` `megbizhatosagi_szintek` részében állíthatók): legalább 0.8 `biztos` · legalább 0.5 `valoszinu` · alatta `bizonytalan`. A `bizonytalan` tudáselemet később az LLM nem állíthatja biztosra: meg kell mondania, hogy nem elsődleges forrásból van, és hol ellenőrizhető (a forrás fájl és hely a tudáselemben van).
+
+A gyűjtő típusoknál (kontakt, hivatkozás) a megbízhatóság marad a találat módja szerinti (lásd lent); ezek összefésülése (ugyanaz a kontakt e-maillel, telefonnal, pozícióval több folyamatban) későbbi lépés.
+
 ### Függőségek a tudáselemek között: `ellenorzesek`
 
 A kinyerő `ELLENORZESEK` részében mondod meg, hogy a tudáselemet vagy a jelöltjeit **melyik másik tudáselemmel** kell összevetni, és **pontosan mi kerüljön a hibalistára**. A kulcs a hibaeset neve, ez lesz az `eset` a hibalistán:
@@ -160,6 +183,7 @@ A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FO
 | [kinyerok/folyamatkontakt.py](kinyerok/folyamatkontakt.py) | Folyamatkontakt, **gyűjtő** típus: a folyamat **minden** dokumentumából (one pager, folyamatleírás, BIC export, kézikönyvek, útmutatók, RACI). Horgony az **e-mail-cím** (a szövegben vagy a mailto-hivatkozás mögött; a link címe az érvényes). A megnevezés ugyanabból a sorból / a link szövegéből, a link tooltipjéből, vagy a fölötte lévő sorból ugyanabban a szövegdobozban / hasábban, táblázatban a sor többi cellájából. Egy kontakt = egy tudáselem: fajta (személy / csoport), megnevezés vagy név + szerepkör, e-mail, telefon, dokumentumok. Hibakeresés nincs. Ha nincs e-mail-cím, a „Kontakt” címke alatti sorok. |
 | [kinyerok/folyamathivatkozas.py](kinyerok/folyamathivatkozas.py) | Kapcsolódó hivatkozások, **gyűjtő** típus, ugyanazzal a módszerrel: horgony az **URL** (http, www., SharePoint, `\\szerver\...`, `file:`), a szövegben vagy a link mögött. Egy hivatkozás = egy tudáselem, a kontakttal azonos módszerrel (megnevezés: a sor felirata, a link szövege, a **tooltip**, vagy a fölötte lévő sor): megnevezés, URL, fajta (SharePoint / fájl / weboldal), dokumentumok. Hibakeresés nincs. Ugyanaz a cím egyszer szerepel (kis-nagybetű, `http://`, `www.`, záró `/`, `?…` és `#…` nem számít). |
 | [kinyerok/folyamatraci.py](kinyerok/folyamatraci.py) | **Folyamat RACI**: a folyamat RACI-mátrixa egyben, **adatként** (`{szerepkorok, lepesek: [{lepes, kiosztas: {szerepkör: betűk}}]}`), elsőbbségi sorrendben: 1. BIC Word export „Responsibilities in the process” táblázata (a BIC RACI-ja lista alakban, „R - szerepkör” cellákkal), 1.0 · 2. a folyamatleírásba beszúrt RACI-mátrix (forrás: `folyamatleiras_raci`, „Folyamatleírás (RACI-mátrix)”), 1.0 · 3. a RACI dokumentum, 1.0 · 4. egyéb dokumentum (one pager, felhasználói kézikönyv, beállítási útmutató) RACI-mátrixa, 0.9. A folyamatleírásban és az egyéb dokumentumban a RACI nem kötelező (`kotelezo: False`). Ha egy folyamatnak több RACI-ja van, a tudáselem az elsőbbségi sorrendben elsőé. Ha eltérnek, hibalista: más betű, vagy a betű csak az egyikben van → `kis_elteres`; egy lépés vagy szerepkör csak az egyikben van → `elter`. A RACI nem szöveg, hanem a dokumentumba csomagolt „adatbázis”: a kinyerő a kész struktúrát adja (`Jelolt.ertek`), nincs szöveggé lapítás és újraértelmezés. Opcionális: ahol nincs RACI, az nem dokumentációs hiány. A szereplők és a lépések ugyanebből a struktúrából is jönnek (1.0). |
+| [kinyerok/folyamatabra.py](kinyerok/folyamatabra.py) | **Folyamat ábra**: a folyamat menete a folyamatábrából. A RACI a történéseket és a felelősségeket adja (ki mit csinál), az ábra a menetet: sorrend, elágazás, hurok. Adatként: `{lepesek: [{sorszam, szoveg, fajta: start / lepes / dontes / vege, sav}], kapcsolatok: [{honnan, hova, felirat}], elagazasok: [{lepes, agak}], hurkok: [{honnan, hova}]}`. A számok a lépések sorszámai a menet sorrendjében. A hurok a visszatérő nyíl (mélységi bejárásból). Források, elsőbbségi sorrendben, mind nem kötelező: **BIC Word export 1.0** · BIC-ábra (Visio, „Folyamatábra” nevű fájl) 1.0 · folyamatleírásba rajzolt ábra 0.9 · egyéb dokumentum 0.8. Wordben, PowerPointban és Excelben a beillesztett Visio-objektum is ábra: a fájlon belül ott van a teljes .vsdx, ugyanúgy olvassuk ([eszkoztar/beagyazott.py](eszkoztar/beagyazott.py)). Ha az ábra csak kép (PNG, EMF, SVG), abból nincs szerkezet: a BIC exportnál ezt a futási riport jelzi, a `py extract.py --szerkezet <fájl>` pedig kiírja a fájl képeit és beágyazásait. A Visio a fájlban tárolt szerkezet; a PDF-be rajzolt ábra a rajzból következtetett, ezért még ×0.8 (`Jelolt.szorzo`). Azonos forrásnál a megbízhatóbb jelölt nyer, utána a frissebb. Több ábránál: lépés vagy hurok csak az egyiken → `elter`; nyíl, nyílfelirat, sáv eltér → `kis_elteres`. Opcionális: ahol nincs ábra, az nem dokumentációs hiány. |
 | [kinyerok/_raci.py](kinyerok/_raci.py) | Közös rész: RACI-mátrix felismerése (Excel, Word, PDF, HTML): a fejléc a szerepkörök (több soros is), a sorok a tevékenységek, a cellákban R / A / C / I (akár „A/R”, „(c)”). A jelmagyarázat nem mátrix (legalább 2 szerepkör-oszlop kell); a fejléc nélküli, azonos oszlopszámú táblázat (új oldal, üres sor utáni blokk) folytatás; több mátrixból a legnagyobb. Rácsvonal nélküli PDF-ben az oszlopok a különálló betűk helyéből. Elforgatott oszlopfejléc (PDF-ben a keskeny szerepkör-oszlopok fejléce gyakran 90°-ban áll): nem kell tudni előre, melyik van elforgatva. Minden betű a saját irányában olvasódik (lásd lent: PDF, elforgatott szöveg), rácsos táblázatban cellánként, rácsvonal nélkül oszloponként a betűs sorok fölött; a két sorba tördelt forgatott fejléc is egyben. A RACI dokumentum: a fájlnévben „RACI” a Process Landscape alatt. |
 | [kinyerok/_horgonyok.py](kinyerok/_horgonyok.py) | Közös rész a kontakthoz és a hivatkozáshoz: horgony (e-mail / URL) keresése szövegben és link mögött, megnevezés a környezetből. |
 | [kinyerok/_targyak.py](kinyerok/_targyak.py) · [kinyerok/_szemelyek.py](kinyerok/_szemelyek.py) · [kinyerok/_bic.py](kinyerok/_bic.py) | Közös részek: a folyamat (tárgy) leírása; szerepkör és személy egy cellából; a BIC export folyamatneve. |
@@ -187,7 +211,7 @@ A forrás szorzója (megbízhatósága) típusonként más lehet: a kinyerő `FO
 | (választható) nem az elsődleges forrásból jön | `potolt` | info |
 | ellenőrzés (`ELLENORZESEK`) | az ellenőrzés neve | a `talalat()` szerint, alapból az ellenőrzés `sulyossag`-a |
 
-**Gyűjtő típus** (`GYUJTO = True`, pl. kontakt, hivatkozás): nem egy értéket keresünk több forrásban, hanem mindent összegyűjtünk, és **egy elem = egy tudáselem** (egy kontakt, egy hivatkozás). Kulcsa `<típus>|<folyamat>|<elem_kulcs>`; hogy két találat ugyanaz-e, az `elem_kulcs()` dönti el (kontaktnál az e-mail, hivatkozásnál a normalizált URL). Ugyanaz az elem egyszer szerepel, a `dokumentumok` listájában az összes fájllal, ahol előfordult; az üres mezőit a többi dokumentum tölti ki (pl. a telefonszámot a one pagerről). **Megbízhatóság elemenként** (`elem_megbizhatosag()`, a kinyerő `MEGBIZHATOSAG` táblája): kontaktnál és hivatkozásnál **nem a forrástól függ**, hanem a találat módjától: a cím **link mögött** van (mailto: / hiperhivatkozás, bármelyik dokumentumban) **100%**; e-mail- / URL-szerű szöveg link nélkül **80%**; kontaktnál e-mail-cím nélkül, csak felsorolva (pl. „Kontakt: team leader”) **50%**. Az elem `link` mezője mutatja, volt-e link. **A gyűjtő típusoknál nincs hibakeresés**: a `HIBAK`-ban minden eset ki van kapcsolva (`None`), és a forrásaik nem oszlopok a dokumentáltsági mátrixban. Az elem `elofordulasok` listája dokumentumonként megmondja, **hol** (hely) és **milyen címkével / felirattal** szerepelt, linkként vagy szövegként (`ELOFORDULAS_MEZOK`). A gráfban típusonként egy doboz (pl. a folyamat kontaktjai), élekkel minden dokumentumhoz; a kontakt és a hivatkozás **saját entitás-kártya**: adatok, megbízhatóság, és folyamatonként az előfordulások.
+**Gyűjtő típus** (`GYUJTO = True`, pl. kontakt, hivatkozás): nem egy értéket keresünk több forrásban, hanem mindent összegyűjtünk, és **egy elem = egy tudáselem** (egy kontakt, egy hivatkozás). Kulcsa `<típus>|<folyamat>|<elem_kulcs>`; hogy két találat ugyanaz-e, az `elem_kulcs()` dönti el (kontaktnál az e-mail, hivatkozásnál az URL, pontos egyezéssel: lásd a hivatkozáskártyát). Ugyanaz az elem egyszer szerepel, a `dokumentumok` listájában az összes fájllal, ahol előfordult; az üres mezőit a többi dokumentum tölti ki (pl. a telefonszámot a one pagerről). **Megbízhatóság elemenként** (`elem_megbizhatosag()`, a kinyerő `MEGBIZHATOSAG` táblája): kontaktnál és hivatkozásnál **nem a forrástól függ**, hanem a találat módjától: a cím **link mögött** van (mailto: / hiperhivatkozás, bármelyik dokumentumban) **100%**; e-mail- / URL-szerű szöveg link nélkül **80%**; kontaktnál e-mail-cím nélkül, csak felsorolva (pl. „Kontakt: team leader”) **50%**. Az elem `link` mezője mutatja, volt-e link. **A gyűjtő típusoknál nincs hibakeresés**: a `HIBAK`-ban minden eset ki van kapcsolva (`None`), és a forrásaik nem oszlopok a dokumentáltsági mátrixban. Az elem `elofordulasok` listája dokumentumonként megmondja, **hol** (hely) és **milyen címkével / felirattal** szerepelt, linkként vagy szövegként (`ELOFORDULAS_MEZOK`). A gráfban típusonként egy doboz (pl. a folyamat kontaktjai), élekkel minden dokumentumhoz; a kontakt és a hivatkozás **saját entitás-kártya**: adatok, megbízhatóság, és folyamatonként az előfordulások.
 
 Rögzített (a betöltő leállít, ha egy kinyerő mégis megpróbálja): az `osszevet()`, `azonos()`, `talalat()` és `egyesit()` nem írható felül, a `HIBAK`-ban nem adható meg súlyosság, és csak ismert eset szerepelhet.
 
@@ -255,6 +279,13 @@ Több soros címkés rész (pl. „Kontakt” + név, e-mail, telefon soronként
 
 **PDF, elforgatott szöveg:** a pdfplumber szóépítése csak vízszintes szövegre jó, a 90°-ban álló fejlécből „ylátzso igoJ” lenne. Ezért minden betűnél a saját iránya számít (a betű mátrixa), és a forgatott betűket a saját irányukba vetítve olvassuk: a soron belül az irány mentén, a sorokat a rá merőleges tengely szerint. Bármilyen szögre jó (90°, 270°, 180°, ferde), több sorban is. Táblázatban cellánként, táblázaton kívül soronként külön bekezdésként. Korlát: ha az egész lap oldalra fordítva látszik (pl. oldalra szkennelve), azt nem forgatjuk vissza.
 
+**PDF-be rajzolt folyamatábra** ([eszkoztar/olvaso_pdf_abra.py](eszkoztar/olvaso_pdf_abra.py)): a Visio / BIC ábrából exportált PDF-ben a rajz vektorként megmarad. Ebből ugyanazt rakjuk vissza, amit a Visio-olvasó ad (`alakzat` és `kapcsolat` elemek), így a kinyerőnek mindegy, honnan jön az ábra:
+- **doboz:** zárt alakzat, benne szöveg. A fajtája az alakjából jön: téglalap → Process, rombusz → Decision, lekerekített / ovális → Start/End.
+- **sáv:** nagy keret, amelyben dobozok állnak. A felirata a bal vagy a felső szélén álló fejlécdoboz, gyakran 90°-os szöveggel.
+- **nyíl:** a vonal és a megtört vonal darabjai összefűzve, a két vége egy-egy dobozhoz ér. Az iránya a nyílhegyből (kis kitöltött háromszög) jön; ha nincs nyílhegy, fentről lefelé és balról jobbra. A felirata a vonal mellett álló szövegsor (pl. „igen”).
+
+Csak akkor ábra, ha legalább két doboz van, és legalább egy nyíl összeköti őket, így egy keretes szövegdoboz vagy egy vonalas táblázat nem ábra. Az elemek az `abra` területre kerülnek, a szöveges kinyerőket nem zavarják; a doboz szövege a bekezdések között is megmarad. Korlát: kereszteződő vonalaknál, a két végén nyílhegyes vonalnál és a nem a dobozba futó nyílnál bizonytalan.
+
 A kinyerési érték `Talalat` (`.ertek`, `.hely`, `.elem`), a `hely` közvetlenül a `Jelolt`-be tehető. A teljes leírás és egy kidolgozott példa a [kinyerok/_minta.py](kinyerok/_minta.py) elején van.
 
 **Formátumok ki/bekapcsolása** (`config.json` → `formatumok`, pl. `"kep": false`):
@@ -304,12 +335,50 @@ Két nézet:
 
 **Automatikus, típusfüggetlen:** a gráf a tudáselemek szerkezetéből rajzol, egy új tudáselem-típus beállítás nélkül megjelenik rajta. Ha a tudáselem értéke elemek listája, minden elem egy entitás; az entitást a `szerepkor` mező azonosítja (ha nincs, a `nev`), **nem a személy**: a név csak kiegészítő adat (`ELEM_AZONOSITO`, `EL_MINOSITO` a graf.py elején).
 
+### Kontakt- és hivatkozáskártya: egy entitás folyamatokon át
+
+A kontakt és a hivatkozás folyamatonként külön tudáselem (a folyamat a horgony). A **kártya** ezeket fésüli össze folyamatokon át (a kinyerő 6. része, `kartyak()`; tábla: `entitas_kartya`; a gráf ezt rajzolja).
+
+**Kontaktkártya:**
+
+| | Szabály |
+|---|---|
+| **Azonosság** | **ugyanaz az e-mail-cím = ugyanaz a kontakt** (kis- és nagybetű nem számít). Más nem von össze: a **telefonszám önmagában nem** (egy központi szám több kontaktnál is lehet), és az **e-mail nélküli** kontakt (pl. „Kontakt: team leader”) a saját folyamatánál marad. |
+| **Fő sor** | az egységes megnevezés: személynél a **név** (a legtöbb folyamatban szereplő alak), különben az egységes **pozíció** |
+| **Pozíció** | az előfordulások szerepkör-megnevezéseiből: a biztosan egyező megnevezések egy csoport (lent); az a csoport, amelyik **a legtöbb folyamatban** szerepel (egyenlőnél a megbízhatóbb), annak **legteljesebb alakja** („gov. leader” helyett „Governance leader”). A változatok a kártyán: „így is írják”. |
+| **Folyamatonként** | az **ott betöltött szerepkör**, ahogy az adott folyamat dokumentumai írják (pl. Change Management: szabályzat elfogadó · Audit követés: folyamatgazda) |
+| **Hibalista** | `kontakt_nev_elter` (kicsi): ugyanazon az e-mailen más név · `kontakt_megnevezes_javaslat` (info): két megnevezés valószínűleg ugyanaz · `kontakt_lehet_ugyanaz` (info): egy e-mail nélküli kontakt lehet egy kártyáé (egyező név, megnevezés vagy telefonszám). Ezeket nem vonjuk össze automatikusan. |
+
+**Hivatkozáskártya:**
+
+| | Szabály |
+|---|---|
+| **Azonosság** | **pontosan ugyanaz az URL** (`url_kulcs`) = ugyanaz a hivatkozás, **mindig** összevonjuk. A lekérdezés (`?…`) is számít, mert SharePointon gyakran az azonosítja a dokumentumot (`AllItems.aspx?id=…`). Csak a formai különbség nem: http / https, `www.`, kis- és nagybetű, záró `/`, `#horgony`, `%20` = szóköz, a lekérdezés tagjainak sorrendje, `utm_*`, és SharePointon a megosztási kiegészítők (`web=1`, `e=…`, `csf=1`). |
+| **Név** | az előfordulások feliratai (a link szövege, a tooltip, a mellette álló szöveg); a semmitmondók („itt”, „link”, „megnyitás” …) és az URL-szerű feliratok nem számítanak. Ugyanaz a csoportosítás, mint a kontakt pozíciójánál: a legtöbb folyamatban szereplő felirat legteljesebb alakja. **Ha nincs felirat, a linkből rövidítve:** a hely (SharePoint / domain / szerver) › az útvonal utolsó két beszédes része, pl. „SharePoint › penzugy › szamlarogzites.docx”, „portal.pelda.hu › szallitok”, „szerver › mappa › Utmutato.pdf” (a `sites`, `Shared Documents`, `Forms`, `AllItems.aspx` kimarad; SharePointon az `?id=` útvonala számít). |
+| **Folyamatonként** | **mindenhol az egységes név** látszik (a kártya címe, a folyamat hivatkozáslistája, a gráf, a kimenet: a tudáselem `kartya_nev` mezője és szövege). A **lebontásban** pedig dokumentumonként az, **minek nevezte a forrás** (a link szövege, a tooltip vagy a mellette álló szöveg; „felirat nélkül”, ha csak a link volt): a hivatkozást mindenhonnan kiszedjük, de a körülötte álló szöveg nem mindig beszédes. |
+| **Hibalista** | **nincs**: ami egyezik, az biztosan ugyanoda mutat, mindig összevonjuk; ami nem egyezik (akár csak a lekérdezésben), az másik hivatkozás. A felirat csak megjelenítés. |
+
+**Mikor ugyanaz két megnevezés?** ([kinyerok/_egyezes.py](kinyerok/_egyezes.py), közös modul; később a szereplők is használhatják)
+
+| Sáv | Szabály | Példa |
+|---|---|---|
+| **biztos** (összevonja) | azonos: kis- és nagybetű, ékezet, írásjel nem számít | „Governance Leader” = „governance leader” |
+| | kötőjel: kötőjel, egybe- és különírás | „change-manager” = „changemanager” = „change manager” |
+| | szórend | „leader governance” = „governance leader” |
+| | rövidítés: a **ponttal** rövidített szó (legalább 2 betű) a másik szó eleje, a többi szó egyezik | „gov. leader” = „governance leader”; „ig. helyettes” = „igazgató helyettes” |
+| | szótár: az [egyezesek.json](egyezesek.json) rövidítései és szinonimái | „mgr” = „manager”; „folyamatgazda” = „process owner” |
+| **javaslat** (csak hibalista) | betűszó: csupa nagybetű, 2–5 betű = a szavak kezdőbetűi | „GL” ~ „governance leader” |
+| | hasonló írásmód (elírás), 85% felett | „governance leadr” ~ „governance leader” |
+
+**A szótárat a hibalistából bővíted:** ha egy javaslat tényleg ugyanaz, vedd fel az `egyezesek.json`-ba (rövidítésként vagy szinonimacsoportként), és a következő futástól biztosan egynek számít. A fájl a tiéd, mint a `config.json`: frissítéskor ne írd felül a sajátodat.
+
 ## Táblák
 
 | | Tábla | Szerep |
 |---|---|---|
 | Tudásbázis | `folyamat` | a folyamatlista a Process Landscape mappaszerkezetéből: a tudáselemek horgonya |
 | | `tudaselem`, `tudaselem_jelolt` | ebből készül a kimenet |
+| | `entitas_kartya` | folyamatokon átívelő kártya (pl. kontaktkártya), csak a tudáselemekből összefésülve: kulcs (`folyamatkontakt\|email:…`), egységes megnevezés, adatok (pozíció, változatok, e-mail, telefonok, folyamatonként a szerepkör) |
 | | `tudaselem_hiba` | a tudáselemek hibalistája: eset, leírás, az érintett jelöltek (forrás, fájl, hely, dátum, érték), első észlelés. Csak tényeket rögzít, senkinek nem küld semmit: ebből dolgozik az LLM és a Power Automate. A pillanatnyi állapotot mutatja: ami megszűnt, lekerül; ami megmaradt, megtartja az azonosítóját és az `eszlelve` dátumát. |
 | Technikai | `forrasdokumentum` | melyik fájlt milyen ujjlenyomattal dolgoztuk fel (inkrementális frissítés) |
 | | `valtozas` | napló: melyik fájl miatt mi változott |
@@ -333,6 +402,20 @@ A frissítés szabályai:
 - Egy futás egyetlen tranzakció.
 - Ha a `tudaselemek.json`, egy kinyerő vagy a kinyerési beállítások változnak, a következő szinkron minden fájlt újraolvas.
 - Minden frissítés után újra elkészül a teljes `kimenet/` mappa (`--kimenet <mappa>`: máshová, `--kimenet ""`: ne készüljön). A `-wal` és `-shm` fájlok a `szabalyzat.db` mellett a WAL mód részei.
+
+### Duplikátumok: ugyanaz a tartalom több fájlban
+
+A forrásmappába mindenki mindent betesz, ezért ugyanaz a dokumentum gyakran több formátumban (Word + PDF-export) vagy több helyen (másolat) is ott van. Ilyenkor csak egyet dolgozunk fel, azt, amelyiket a legkönnyebb olvasni ([eszkoztar/duplikatum.py](eszkoztar/duplikatum.py)):
+
+1. Beolvasáskor minden dokumentum szövegéből tartalmi ujjlenyomat készül (MinHash a szópárokból). A sortörés, az oldaltörés, az ismétlődő élőfej és a formátum nem számít.
+2. A tudásbázis építésekor a legalább 90%-ban azonos szövegű dokumentumok egy csoportba kerülnek, mindegy, hol vannak és mi a nevük. Csoportonként az marad meg, amelyik:
+   - **a legkönnyebben olvasható**: Excel > Word > HTML > PowerPoint, Visio > PDF > szkennelt PDF és kép;
+   - azonos formátumnál **a frissebb**;
+   - utána **a folyamat mappájában lévő**;
+   - végül a rövidebb útvonalú.
+3. A többi **duplikátum**: az adatbázisban megmarad (`forrasdokumentum.duplikatum` = a megtartott fájl), de a jelöltjei nem számítanak. Nem lesz belőlük tudáselem, eltérés és hiba sem. A futás végén a program kiírja a duplikátumokat, a gráf dokumentumpanelje is jelzi.
+
+**Külön változat, nem duplikátum:** ha mindkét dokumentum magában hordozza a dátumát (a fejlécben, nem a fájl metaadatában) vagy a verziószámát, és ezek eltérnek. Egy régi változat szövege lehet 90% felett azonos (például csak egy név más), de az eltérését jelezni kell. A Word és a PDF-exportja viszont ugyanazt a fejlécdátumot hordozza. A rövid szöveg (30 szó alatt, például egy üres sablon) nem duplikátum.
 
 ## Beállítás (`config.json`)
 
@@ -406,7 +489,8 @@ A CSV és a JSON ugyanaz a tábla: a CSV a Dataverse-importhoz és a dataflow-ho
 | `targy` | szöveg | a tárgy mezői JSON-ként |
 | `ertek` | többsoros szöveg | a kinyert érték |
 | `allapot` | választék / szöveg | `megbizhato` (elsődleges forrásból) · `potolt` (más forrásból) |
-| `megbizhatosag` | tizedes | 0–1, a forrás szorzója |
+| `megbizhatosag` | tizedes | 0–1: a választott jelölt forrás- és kinyerési szorzója, az egyező források erősítik, az ellentmondók gyengítik |
+| `szint` | választék / szöveg | `biztos` · `valoszinu` · `bizonytalan` (küszöbök: `tudaselemek.json`, `megbizhatosagi_szintek`) |
 | `forras_fajl`, `forras_hely`, `forras_datum` | szöveg | honnan jön az érték |
 | `hibak_szama`, `hibak` | egész, többsoros szöveg | a tudáselem hibái |
 | `leiras` | **többsoros szöveg** | önmagában érthető szöveg: típus, tárgy, érték, forrás, állapot, ismert problémák. **Ezt keresi és ebből idéz a Copilot.** |

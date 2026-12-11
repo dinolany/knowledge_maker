@@ -329,6 +329,8 @@ def main():
             fm.hianyzik(rossz, "kep"))
 
     _forgatott_pdf()
+    _pdf_abra()
+    _beagyazott_visio()
 
     print(f"\n{total - fails}/{total} sikeres")
     sys.exit(1 if fails else 0)
@@ -378,6 +380,74 @@ def _forgatott_pdf():
         sz = [e.szoveg for e in Dokumentum(p, CFG).elemek() if e.tipus == "bekezdes"]
         chk("pdf", "a táblázaton kívüli elforgatott szöveg is olvasható (nem „ylátzso igoJ”)",
             "Jogi osztály" in sz and not any("igoJ" in x for x in sz), sz)
+
+
+def _pdf_abra():
+    """PDF-be rajzolt (vektoros) folyamatábra: dobozok, sávok, nyilak a rajzelemekből; más PDF-en nincs ábra."""
+    if not hasznalhato(CFG, "pdf"):
+        print("KIHAGYVA [pdf ábra]: a formátum ezen a gépen nem használható / ki van kapcsolva")
+        return
+    import tempfile
+    import make_formatumok as mf
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "Folyamatábra.pdf"
+        mf.pdf_folyamatabra(p)
+        d = Dokumentum(p, CFG)
+        al = {e.szoveg: e for e in d.mind().alakzatok()}
+        kap = {(k.forras.szoveg, k.cel.szoveg): k.szoveg for k in d.mind().kapcsolatok()}
+    chk("pdf ábra", "alakzatok a dobozokból, a szövegük (több soros is egyben), a fajtájuk az alakjukból (téglalap: "
+        "Process, rombusz: Decision, lekerekített: Start/End), a sávjuk a 90°-os sávfeliratból",
+        {k: (v.alakzat_tipus, v.sav) for k, v in al.items()} == {
+            "Számla beérkezik": ("Start/End", "Pénzügyi csoport"), "Számla iktatása": ("Process", "Pénzügyi csoport"),
+            "Egyezik a megrendeléssel?": ("Decision", "Pénzügyi csoport"),
+            "Visszaküldés a szállítónak": ("Process", "Pénzügyi csoport"),
+            "Utalás jóváhagyása": ("Process", "Gazdasági igazgató"), "Lezárva": ("Start/End", "Gazdasági igazgató")}
+        and all(e.terulet == "abra" for e in al.values()), {k: (v.alakzat_tipus, v.sav) for k, v in al.items()})
+    chk("pdf ábra", "nyilak: az irány a nyílhegyből (a megtört, visszafelé futó nyíl is: hurok), a felirat a vonal "
+        "melletti szöveg egészben („igen”, „nem”)",
+        kap == {("Számla beérkezik", "Számla iktatása"): "", ("Számla iktatása", "Egyezik a megrendeléssel?"): "",
+                ("Egyezik a megrendeléssel?", "Visszaküldés a szállítónak"): "nem",
+                ("Egyezik a megrendeléssel?", "Utalás jóváhagyása"): "igen",
+                ("Visszaküldés a szállítónak", "Számla iktatása"): "", ("Utalás jóváhagyása", "Lezárva"): ""}, kap)
+    tobbi = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        mf.pdf_szabalyzat(Path(tmp) / "szabalyzat.pdf")
+        mf.pdf_one_pager(Path(tmp) / "one_pager.pdf")
+        for nev in ("szabalyzat.pdf", "one_pager.pdf"):
+            tobbi[nev] = len(Dokumentum(Path(tmp) / nev, CFG).mind().alakzatok())
+        for nev, racs in (("raci_racs.pdf", True), ("raci.pdf", False)):
+            mf.pdf_raci_forgatott(Path(tmp) / nev, racs=racs)
+            tobbi[nev] = len(Dokumentum(Path(tmp) / nev, CFG).mind().alakzatok())
+    chk("pdf ábra", "más PDF-ben (szabályzat vonalas táblázattal, one pager, RACI rácsvonallal és anélkül) nincs ábra",
+        set(tobbi.values()) == {0}, tobbi)
+
+
+def _beagyazott_visio():
+    """Wordbe / PowerPointba beillesztett Visio-objektum: a fájlon belüli .vsdx ábraként olvasható; a képek listája."""
+    import tempfile
+    import zipfile
+    import make_formatumok as mf
+    import make_samples as ms
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        mf.vsdx_folyamat(t / "a.vsdx")
+        ms.write_bic_docx(t / "bic.docx", "3.1.3.1 Számlabefogadás", "X", [("Pénzügyi csoport", "")], [("Iktatás", "Pénzügyi csoport")])
+        mf.pptx_kepzes(t / "dia.pptx")
+        for f, mappa in (("bic.docx", "word"), ("dia.pptx", "ppt")):
+            with zipfile.ZipFile(t / f, "a") as z:
+                z.write(t / "a.vsdx", f"{mappa}/embeddings/Microsoft_Visio_Drawing1.vsdx")
+                z.writestr(f"{mappa}/media/image1.png", b"x")
+        eredmeny = {}
+        for f in ("bic.docx", "dia.pptx"):
+            d = Dokumentum(t / f, CFG)
+            al = d.mind().alakzatok()
+            kap = [(k.forras.szoveg, k.cel.szoveg) for k in d.mind().kapcsolatok() if k.forras and k.cel]
+            eredmeny[f] = (len(al), len(kap), {e.terulet for e in al}, sorted(b["tipus"] for b in d.beagyazasok),
+                           [e.szoveg for e in al.savban("Gazdasági igazgató")])
+    chk("beágyazás", "Wordbe és PowerPointba beillesztett Visio-rajz: az alakzatai, a nyilai és a sávjai az 'abra' "
+        "területen, mint egy önálló Visio-fájlé; a képek és beágyazások listája (doc.beagyazasok)",
+        all(v == (5, 4, {"abra"}, ["PNG kép", "beágyazott Visio-rajz"], ["Utalás jóváhagyása"]) for v in eredmeny.values()),
+        eredmeny)
 
 
 def _hiba(path, cfg=None):

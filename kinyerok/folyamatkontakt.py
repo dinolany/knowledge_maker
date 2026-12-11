@@ -12,6 +12,8 @@ A fájl felépítése (felülről lefelé):
   3. KINYERÉS         a forrásmetódusok (itt mind ugyanaz), ertelmez()
   4. ÖSSZEHASONLÍTÁS  GYUJTO = True, elem_kulcs(): mikor ugyanaz két kontakt (e-mail-cím); elteresek()
   5. HIBALISTA        HIBAK: minden eset kikapcsolva (egy kontakt = egy tudáselem, nincs hibakeresés)
+  6. KÁRTYA           kartyak(): a folyamatonkénti kontaktok kártyába fésülve, folyamatokon át (azonosság: e-mail-cím;
+                      egységes megnevezés; folyamatonként a szerepkör); KARTYA_HIBAK
 A hibakezelés menete a sablon kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 """
 import re
@@ -148,6 +150,13 @@ class Folyamatkontakt(Kinyero):
     def elem_szoveg(self, k):
         return _cimke(k) + (f", {k['telefon']}" if k.get("telefon") else "")
 
+    # ==============================================================================================
+    # 6. KÁRTYA — a folyamatokon átívelő kontaktkártya (a folyamatonkénti kontakt-tudáselemekből)
+    # ==============================================================================================
+    def kartyak(self, elemek):
+        """A folyamatonkénti kontaktok kártyákba fésülve: lásd _kartyak()."""
+        return _kartyak(elemek)
+
     def elteresek(self, a, b):
         """(Ha egyszer nem gyűjtő lenne.) Az e-mail-cím párosít: ugyanaz a cím, más megnevezés / név / telefon ->
         kicsi; egy kontakt csak az egyik forrásban van -> nagy."""
@@ -223,3 +232,121 @@ HIBAK = {  # egy kontakt = egy tudáselem; a kontaktoknál nincs hibakeresés
     "tobb_jelolt": None,
     "nem_parositott": None,
 }
+
+
+# ==================================================================================================
+# 6. KÁRTYA — egy kontakt = egy kártya, folyamatokon át
+#   AZONOSSÁG   ugyanaz az e-mail-cím -> ugyanaz a kontakt (más nem von össze: a telefonszám önmagában nem, mert
+#               egy központi szám több kontaktnál is lehet; e-mail nélkül a kontakt a saját folyamatánál marad)
+#   FŐ SOR      a megnevezés, egységesen: személynél a név, különben az egységes pozíció
+#   POZÍCIÓ     az előfordulások szerepkör-megnevezéseiből: a megnevezések csoportjai a BIZTOS egyezési szabályok
+#               szerint (kinyerok/_egyezes.py: kötőjel, szórend, rövidítés, szótár); az a csoport, amelyik a legtöbb
+#               folyamatban szerepel (egyenlőnél a megbízhatóbb), annak legteljesebb alakja. Ami csak egy folyamatban
+#               fordul elő (pl. „szabályzat elfogadó”), az ott betöltött szerepe.
+#   FOLYAMATONKÉNT  a szerepkör, ahogy az adott folyamat dokumentumai írják
+#   HIBALISTA   KARTYA_HIBAK: ugyanazon az e-mailen más név; valószínűleg ugyanaz a megnevezés (betűszó, hasonló
+#               írásmód: ha igen, az egyezesek.json-ba); e-mail nélküli kontakt, amely lehet egy kártyáé
+# ==================================================================================================
+KARTYA_HIBAK = {
+    "kontakt_nev_elter": {
+        "sulyossag": "kicsi",
+        "leiras": "Ugyanahhoz az e-mail-címhez különböző nevek tartoznak a dokumentumokban (közös postafiók? "
+                  "cserélődött a személy? elírás?). A kártyán a több folyamatban szereplő név áll.",
+        "szoveg": "A(z) {email} kontaktnál különböző nevek: {nevek}. A kártyán: {nev}.",
+    },
+    "kontakt_megnevezes_javaslat": {
+        "sulyossag": "info",
+        "leiras": "Egy kontakt két megnevezése valószínűleg ugyanaz, de egyik biztos szabály sem köti össze "
+                  "(betűszó, hasonló írásmód). Ha ugyanaz: vedd fel az egyezesek.json-ba, és onnantól egynek számít.",
+        "szoveg": "A(z) {kontakt} kontakt megnevezései valószínűleg ugyanazt jelentik ({szabaly}): „{a}” ({a_hol}) "
+                  "és „{b}” ({b_hol}). Ha igen, vedd fel az egyezesek.json-ba.",
+    },
+    "kontakt_lehet_ugyanaz": {
+        "sulyossag": "info",
+        "leiras": "Egy e-mail-cím nélküli kontakt (pl. „Kontakt: team leader”) lehet ugyanaz, mint egy e-mail-címes "
+                  "kontakt (egyezik a megnevezése vagy a telefonszáma). Nem vonjuk össze automatikusan: ugyanaz a "
+                  "szerepkör több személyt is jelenthet, és egy telefonszám lehet központi szám.",
+        "szoveg": "A(z) {folyamat} e-mail-cím nélküli kontaktja („{kontakt}”) lehet ugyanaz, mint {masik} ({ok}).",
+    },
+}
+
+
+def _kartyak(elemek):
+    """elemek: [{"tudaselem": kulcs, "folyamat": folyamat kulcs, "folyamat_nev": megnevezés, "ertek": kontakt,
+    "megbizhatosag": m}] -> (kártyák, talált hibák). Egy kártya: {"kulcs", "megnevezes", "adatok": {fajta, nev,
+    pozicio, pozicio_valtozatok, email, telefonok, megbizhatosag, folyamatok: [{folyamat, folyamat_nev, tudaselem,
+    szerepkor, megbizhatosag}]}}."""
+    from kinyerok import _egyezes as eg
+    csop = {}
+    for e in elemek:
+        k = e["ertek"]
+        kulcs = f"email:{k['email'].lower()}" if k.get("email") else f"folyamat:{e['folyamat']}|{_kulcs(k)}"
+        csop.setdefault(kulcs, []).append(e)
+    kartyak, hibak = [], []
+    for kulcs, es in csop.items():
+        folyamatok = [{"folyamat": e["folyamat"], "folyamat_nev": e["folyamat_nev"], "tudaselem": e["tudaselem"],
+                       "szerepkor": e["ertek"].get("szerepkor") or (e["ertek"].get("megnevezes")
+                                                                    if not e["ertek"].get("nev") else None),
+                       "megbizhatosag": e["megbizhatosag"]} for e in es]
+        # név: a legtöbb folyamatban szereplő (egyenlőnél a megbízhatóbb)
+        nevek = {}
+        for e in es:
+            if e["ertek"].get("nev"):
+                n = nevek.setdefault(norm(e["ertek"]["nev"]), {"alak": e["ertek"]["nev"], "f": set(), "m": 0})
+                n["f"].add(e["folyamat"])
+                n["m"] = max(n["m"], e["megbizhatosag"] or 0)
+        nev = max(nevek.values(), key=lambda n: (len(n["f"]), n["m"]))["alak"] if nevek else None
+        # pozíció: a megnevezések csoportjai; a legtöbb folyamatban szereplő csoport legteljesebb alakja
+        pozicio, valtozatok, csoportok = eg.egyseges([(f["szerepkor"], f["folyamat"], f["megbizhatosag"])
+                                                      for f in folyamatok])
+        email = es[0]["ertek"].get("email")
+        telefonok = list(dict.fromkeys(e["ertek"]["telefon"] for e in es if e["ertek"].get("telefon")))
+        fajta = "személy" if nev else ("csoport" if pozicio else None)
+        megnevezes = nev or pozicio or email or "?"
+        kartyak.append({"kulcs": kulcs, "megnevezes": megnevezes, "adatok": {
+            "fajta": fajta, "nev": nev, "pozicio": pozicio, "pozicio_valtozatok": valtozatok, "email": email,
+            "telefonok": telefonok, "megbizhatosag": max(e["megbizhatosag"] or 0 for e in es),
+            "folyamatok": folyamatok}})
+        elso = folyamatok[0]
+
+        def hol(m):
+            return ", ".join(dict.fromkeys(f["folyamat_nev"] for f in folyamatok if f["szerepkor"] == m))
+        if len(nevek) > 1:
+            hibak.append({"eset": "kontakt_nev_elter", "kulcs": f"{kulcs}|nev", "tudaselem": elso["tudaselem"],
+                          "targy_megnevezes": megnevezes, "email": email, "nev": nev,
+                          "nevek": ", ".join(n["alak"] for n in nevek.values())})
+        for x, y, sz in eg.javaslatok(csoportok):
+            hibak.append({"eset": "kontakt_megnevezes_javaslat", "kulcs": f"{kulcs}|{norm(x)}|{norm(y)}",
+                          "tudaselem": elso["tudaselem"], "targy_megnevezes": megnevezes, "kontakt": megnevezes,
+                          "szabaly": sz, "a": x, "b": y, "a_hol": hol(x), "b_hol": hol(y)})
+    # e-mail nélküli kontakt, amely lehet egy e-mail-címes kártyáé: egyező megnevezés vagy telefonszám
+    emailes = [k for k in kartyak if k["kulcs"].startswith("email:")]
+    for k in kartyak:
+        if k["kulcs"].startswith("email:"):
+            continue
+        a = k["adatok"]
+        for m in emailes:
+            b = m["adatok"]
+            ok = None
+            if a["nev"] and b["nev"] and eg.egyezik(a["nev"], b["nev"]):
+                ok = "ugyanaz a név"
+            elif a["pozicio"] and any(eg.egyezik(a["pozicio"], f["szerepkor"]) for f in b["folyamatok"] if f["szerepkor"]):
+                ok = "egyező megnevezés"
+            elif set(_tel(t) for t in a["telefonok"]) & set(_tel(t) for t in b["telefonok"]):
+                ok = "ugyanaz a telefonszám"
+            if ok:
+                f = a["folyamatok"][0]
+                hibak.append({"eset": "kontakt_lehet_ugyanaz", "kulcs": f"{k['kulcs']}|{m['kulcs']}",
+                              "tudaselem": f["tudaselem"], "targy_megnevezes": k["megnevezes"],
+                              "folyamat": f["folyamat_nev"], "kontakt": k["megnevezes"],
+                              "masik": f"{m['megnevezes']} ({b['email']})", "ok": ok})
+    return kartyak, hibak
+
+
+def _tel(t):
+    """A telefonszám összevethető alakja: a számjegyek az országkód / előhívó nélkül (+36, 36, 06, 0)."""
+    d = re.sub(r"\D", "", t or "")
+    for elo in ("0036", "36", "06", "0"):
+        if d.startswith(elo) and len(d) - len(elo) >= 7:
+            return d[len(elo):]
+    return d

@@ -190,10 +190,17 @@ class Dokumentum:
         ellenoriz(cfg, self.formatum, self.fajl)  # kikapcsolt formátum / hiányzó csomag: érthető hiba
         self.tipus = doc_type(self.fajl, cfg)
         elemek, meta = _olvaso(self.formatum).olvas(self.path, cfg)
+        # beágyazott Visio-rajz (az ábrája az 'abra' területre) és a képek listája (eszkoztar/beagyazott.py)
+        self.beagyazasok = []
+        if self.formatum in ("docx", "pptx", "xlsx"):
+            from eszkoztar.beagyazott import beagyazasok
+            be, self.beagyazasok = beagyazasok(self.path, cfg)
+            elemek = list(elemek) + be
         self.figyelmeztetesek = meta.get("figyelmeztetesek", [])  # pl. kimaradt szkennelt oldal
         self.oldal_ismert = meta.get("oldal_ismert", False)
         self.oldal_nev = meta.get("oldal_nev", "oldal")
         self.modositva = meta.get("modositva")
+        self.ocr_oldalak = meta.get("ocr_oldalak", [])  # OCR-rel olvasott oldalak (szkennelt PDF)
         self._elemek = elemek
         fejezetek, tabla = [], 0  # fejezetek: a nyitott címsorok veremként
         for i, e in enumerate(elemek):

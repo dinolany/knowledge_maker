@@ -370,12 +370,16 @@ def main(cel=None, csendes=False):
         write_bic_docx(OUT / fname, cim, felelos, szerepkorok, lepesek)
         csendes or print("  ", OUT / fname)
     # one pagerek (a kontakt forrása): PPTX és PPT-ből generált PDF, a folyamat Csatolmányok mappájában
-    from make_formatumok import pdf_one_pager, pdf_raci, pptx_one_pager, xlsx_raci
+    from make_formatumok import pdf_folyamatabra, pdf_one_pager, pdf_raci, pptx_one_pager, vsdx_folyamat, xlsx_raci
     for fname, gyart in ((csatolmanyok("change") + "/Change Management one pager.pptx", pptx_one_pager),
                          # BIC-ben meg nem rajzolt folyamat, csak RACI-ja van: szereplők és lépések a RACI-ból
                          (csatolmanyok("incidens") + "/Biztonsági incidenskezelés RACI.xlsx", xlsx_raci),
                          (csatolmanyok("erintett") + "/Érintetti kérelmek RACI.pdf", pdf_raci),
-                         (csatolmanyok("szamlabefogadas") + "/Szamlabefogadas_one_pager.pdf", pdf_one_pager)):
+                         (csatolmanyok("szamlabefogadas") + "/Szamlabefogadas_one_pager.pdf", pdf_one_pager),
+                         # folyamatábra: Visio (a fájlban tárolt szerkezet) és egy PDF-be rajzolt, ETTŐL ELTÉRŐ ábra
+                         # (van benne „Lezárva” lépés és egy hurok) -> Folyamat ábra a Visióból, 'elter' a hibalistán
+                         (FOLYAMAT_MAPPAK["szamlabefogadas"] + "/Számlabefogadás folyamatábra.vsdx", vsdx_folyamat),
+                         (FOLYAMAT_MAPPAK["szamlabefogadas"] + "/Számlabefogadás Folyamatábra.pdf", pdf_folyamatabra)):
         gyart(OUT / fname)
         csendes or print("  ", OUT / fname)
     return OUT

@@ -521,6 +521,55 @@ def pdf_raci_forgatott(path, racs=True, szogek=(90, 90, 270, 90), tordelt=False)
     pdf_irasa(path, [t])
 
 
+def _teglalap(x, y, w, h):
+    return f"0.8 w {x} {y} {w} {h} re S"
+
+
+def pdf_folyamatabra(path):
+    """Folyamatábra PDF-be rajzolva (vektorosan, mint egy Visio / BIC PDF-export): két sáv 90°-os szerepkör-
+    felirattal, téglalap lépések, rombusz döntés („igen” / „nem” ágakkal), lekerekített kezdet / vég, nyilak
+    nyílheggyel, egy megtört nyíl, amely visszavezet egy korábbi lépéshez (hurok)."""
+    def sokszog(pts, kitolt=False): return "0.8 w " + " ".join(f"{x} {y} {'m' if i == 0 else 'l'}" for i, (x, y) in enumerate(pts)) + (" h f" if kitolt else " h S")
+    def tort(pts): return "0.8 w " + " ".join(f"{x} {y} {'m' if i == 0 else 'l'}" for i, (x, y) in enumerate(pts)) + " S"
+    def kerek(x, y, w, h, r=8):
+        k = 0.55 * r
+        return (f"0.8 w {x + r} {y} m {x + w - r} {y} l {x + w - r + k} {y} {x + w} {y + r - k} {x + w} {y + r} c "
+                f"{x + w} {y + h - r} l {x + w} {y + h - r + k} {x + w - r + k} {y + h} {x + w - r} {y + h} c "
+                f"{x + r} {y + h} l {x + r - k} {y + h} {x} {y + h - r + k} {x} {y + h - r} c "
+                f"{x} {y + r} l {x} {y + r - k} {x + r - k} {y} {x + r} {y} c h S")
+    def nyil(pts):  # megtört vonal + nyílhegy a végén
+        (x1, y1), (x2, y2) = pts[-2], pts[-1]
+        d = math.hypot(x2 - x1, y2 - y1); ux, uy = (x2 - x1) / d, (y2 - y1) / d
+        b = (x2 - 7 * ux, y2 - 7 * uy)
+        return [tort(pts), sokszog([(x2, y2), (b[0] - 3 * uy, b[1] + 3 * ux), (b[0] + 3 * uy, b[1] - 3 * ux)], kitolt=True)]
+    def doboz(t, x, y, w, h, szoveg, fajta="p"):
+        if fajta == "p": t.append(_teglalap(x, y, w, h))
+        elif fajta == "k": t.append(kerek(x, y, w, h))
+        else: t.append(sokszog([(x + w / 2, y), (x + w, y + h / 2), (x + w / 2, y + h), (x, y + h / 2)]))
+        sorok = szoveg.split("\n")
+        for i, s in enumerate(sorok):
+            t.append(_t(x + w / 2 - len(s) * 2.2, y + h / 2 + 3 - i * 10 + (len(sorok) - 1) * 5, s, 8))
+        return (x, y, w, h)
+    t = [_t(60, 800, "Számlabefogadás – folyamatábra", 14, True)]
+    # két sáv: Pénzügyi csoport (felső), Gazdasági igazgató (alsó), a felirat 90°-ban a bal szélen
+    t += [_teglalap(40, 480, 520, 260), _teglalap(40, 330, 520, 150)]
+    t += [_teglalap(40, 480, 22, 260), _teglalap(40, 330, 22, 150)]
+    t += [_tf(55, 560, "Pénzügyi csoport", 9, True, 90), _tf(55, 360, "Gazdasági igazgató", 9, True, 90)]
+    A = doboz(t, 80, 690, 90, 30, "Számla beérkezik", "k")
+    B = doboz(t, 220, 690, 100, 30, "Számla iktatása")
+    C = doboz(t, 220, 580, 100, 60, "Egyezik a\nmegrendeléssel?", "d")
+    D = doboz(t, 380, 495, 120, 30, "Visszaküldés a\nszállítónak")
+    E = doboz(t, 220, 400, 100, 30, "Utalás jóváhagyása")
+    F = doboz(t, 400, 400, 80, 30, "Lezárva", "k")
+    t += nyil([(170, 705), (220, 705)])
+    t += nyil([(270, 690), (270, 640)])
+    t += nyil([(320, 610), (440, 610), (440, 525)]); t.append(_t(380, 614, "nem", 8))
+    t += nyil([(270, 580), (270, 430)]); t.append(_t(274, 500, "igen", 8))
+    t += nyil([(500, 510), (530, 510), (530, 730), (300, 730), (300, 720)])  # hurok: vissza az iktatáshoz
+    t += nyil([(320, 415), (400, 415)])
+    pdf_irasa(path, [t])
+
+
 def xlsx_bic_process_matrix(path):
     """A BIC Process Matrix / Matrix Report felépítése a gyártói leírás szerint: kiértékelő munkalapok (kimutatás),
     'Data' (lapos táblázat: diagram, tevékenység, hozzá kapcsolt objektum, Entity ID, Occurrence ID), 'Matrix'

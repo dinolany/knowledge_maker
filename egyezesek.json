@@ -1,0 +1,5 @@
+{
+  "_leiras": "Mikor ugyanaz két, másképp leírt megnevezés (szerepkör, pozíció, csoportnév). Ezt a fájlt te bővíted, jellemzően a hibalista „valószínűleg ugyanaz” javaslataiból (kinyerok/_egyezes.py). 'roviditesek': egy szó rövidítése -> kifejtése, pl. \"mgr\": \"manager\", \"vez\": \"vezető\" (a ponttal rövidített szó, pl. „gov.”, enélkül is egyezik a teljes szóval). 'szinonimak': csoportok, a csoport minden tagja ugyanaz, az első a megjelenített alak, pl. [\"folyamatgazda\", \"process owner\"]. Kis- és nagybetű, ékezet, írásjel nem számít.",
+  "roviditesek": {},
+  "szinonimak": []
+}

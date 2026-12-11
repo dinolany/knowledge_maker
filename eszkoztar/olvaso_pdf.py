@@ -247,6 +247,9 @@ def olvas(path, cfg):
                                                                          oldal=n, sorok=rows, doboz=t.bbox)))
             _linkek_hozza(page, [e for _, e in folyam])
             elemek += [e for _, e in sorted(folyam, key=lambda x: x[0])]
+            # vektoros folyamatábra (dobozok, nyilak, sávok) az 'abra' területre (eszkoztar/olvaso_pdf_abra.py)
+            from eszkoztar.olvaso_pdf_abra import abra
+            elemek += abra(page, n)
             for terulet, ss in (("elofej", fej), ("elolab", lab)):
                 elemek += [Elem("bekezdes", s["szoveg"], oldal=n, terulet=terulet, betumeret=round(s["meret"], 1),
                                 felkover=s["felkover"]) for s in ss]
