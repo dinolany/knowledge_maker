@@ -12,6 +12,9 @@ Elemi eszköz a mátrixhoz: t.matrix(fejlec_sorok=2, cimke_oszlopok=2) (eszkozta
 Kimutatás (pivot tábla, pl. a BIC Matrix Report „Matrix” munkalapja): az értékeit az Excel megnyitáskor számolja,
 a fájlban jellemzően nincsenek benne; ezt figyelmeztetés jelzi, a forrás-munkalap nevével (BIC-nél „Data”: lapos
 táblázat, soronként egy tevékenység és egy hozzá kapcsolt objektum -> t.sorok_szotar / t.oszlop).
+Hivatkozások (Elem.linkek, táblázatnál cellánként "sor" / "oszlop"): a cellára tett hivatkozás (a cél a munkalap
+kapcsolataiból, a „display” a látható szöveg, a „tooltip” az elemleírás) és a HYPERLINK("cél"; "szöveg") képlet.
+A munkafüzeten belüli hivatkozás (pl. egy másik munkalapra) nem kerül be.
 Korlát: a képleteknek az Excel által utoljára elmentett értéke jön (újraszámolás nincs); a régi .xls-t nem olvassa.
 """
 import datetime
@@ -120,6 +123,36 @@ def _munkalap(root, megosztott, datum_stilus):
     return racs
 
 
+_KEPLET_LINK = re.compile(r'HYPERLINK\(\s*"([^"]+)"', re.I)
+
+
+def _cella_linkek(root, z, lap_resz):
+    """A munkalap hivatkozásai cellánként: {(sor, oszlop): {cim, szoveg, tooltip}}: a <hyperlink> elemek (külső cél a
+    munkalap kapcsolataiból) és a HYPERLINK() képletek."""
+    out = {}
+    hl = root.find(S + "hyperlinks")
+    if hl is not None:
+        utv = posixpath.join(posixpath.dirname(lap_resz), "_rels", posixpath.basename(lap_resz) + ".rels")
+        try:
+            celok = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read(utv)).iter(PR + "Relationship")
+                     if r.get("TargetMode") == "External"}
+        except KeyError:
+            celok = {}
+        for h in hl.iter(S + "hyperlink"):
+            cel = celok.get(h.get(R + "id"))
+            if not cel or not h.get("ref"):  # munkafüzeten belüli hivatkozás (location): nem kell
+                continue
+            a = h.get("ref").split(":")[0]
+            out[_cella_poz(a)] = {"cim": cel, "szoveg": h.get("display") or "",
+                                  "tooltip": (h.get("tooltip") or "").strip() or None}
+    for c in root.iter(S + "c"):
+        f = c.find(S + "f")
+        m = _KEPLET_LINK.search(f.text or "") if f is not None else None
+        if m and c.get("r") and _cella_poz(c.get("r")) not in out:
+            out[_cella_poz(c.get("r"))] = {"cim": m.group(1), "szoveg": "", "tooltip": None}
+    return out
+
+
 def _tablak(racs):
     """A kitöltött cellák -> táblázatok: az üres sorok mentén tagolva, mindegyik a saját kitöltött oszlopaival."""
     if not racs:
@@ -199,13 +232,22 @@ def olvas(path, cfg):
                 figy.append(f"„{nev}” munkalap: kimutatás (pivot tábla); az értékeit az Excel megnyitáskor számolja, "
                             "a fájlban nincsenek benne, vagy nem frissek. Az adatok forrása: "
                             + (", ".join(f"„{f}” munkalap" for f in forras) if forras else "nem derül ki a fájlból"))
-            for origo, rows in _tablak(_munkalap(ET.fromstring(z.read(cel)), megosztott, datum_stilus)):
+            root = ET.fromstring(z.read(cel))
+            racs = _munkalap(root, megosztott, datum_stilus)
+            clink = _cella_linkek(root, z, cel)
+            for (r, c), l in clink.items():  # a látható szöveg a cella értéke (ha a hivatkozás nem adja meg)
+                l["szoveg"] = l["szoveg"] or racs.get((r, c), "")
+            for origo, rows in _tablak(racs):
+                (r0, c0), nr, nc = origo, len(rows), max(len(x) for x in rows)
+                linkek = [{**l, "sor": r - r0, "oszlop": c - c0} for (r, c), l in clink.items()
+                          if r0 <= r < r0 + nr and c0 <= c < c0 + nc]
                 if len(rows) == 1 and len([c for c in rows[0] if c]) == 1:  # magányos cella: bekezdés
                     elemek.append(Elem("bekezdes", next(c for c in rows[0] if c), oldal=n, origo=origo,
-                                       munkalap=nev))
+                                       munkalap=nev, linkek=[{k: v for k, v in l.items() if k not in ("sor", "oszlop")}
+                                                             for l in linkek] or None))
                 else:
                     elemek.append(Elem("tablazat", "\n".join(" | ".join(r) for r in rows), oldal=n, sorok=rows,
-                                       origo=origo, munkalap=nev))
+                                       origo=origo, munkalap=nev, linkek=linkek or None))
         modositva = _modositva(z)
     return elemek, {"oldal_ismert": True, "oldal_nev": "munkalap", "modositva": modositva,
                      "figyelmeztetesek": figy}

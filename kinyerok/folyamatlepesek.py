@@ -17,6 +17,7 @@ from difflib import SequenceMatcher
 from common import norm
 from kinyerok._sablon import Jelolt, Kinyero, kicsi, nagy
 from kinyerok._bic import bic_folyamat
+from kinyerok._raci import matrixok
 from kinyerok._targyak import FOLYAMAT
 
 # ==================================================================================================
@@ -42,6 +43,7 @@ DEFINICIO = {
 # ==================================================================================================
 FORRASOK = [
     {"forras": "bic_word", "szorzo": 1.0},        # ELSŐDLEGES: BIC Word export, „Responsibilities in the process”
+    {"forras": "raci", "szorzo": 0.9},            # RACI-mátrix: a sorok a lépések (ami nincs BIC-ben, de van RACI-ja)
     {"forras": "folyamatleiras", "szorzo": 0.7},  # folyamatleírás, „Lépések” fejezet
 ]
 
@@ -108,6 +110,17 @@ class Folyamatlepesek(Kinyero):
         nev = bic_folyamat(doc)
         return [Jelolt(targy={"folyamat": nev} if nev else {}, ertek_szoveg="\n".join(lepesek), hely=fz.hely)]
 
+    def raci(self, doc):
+        """RACI-mátrix (kinyerok/_raci.py): soronként egy lépés, a BIC-hez hasonló jelöléssel:
+        "1. Incidens kivizsgálása (A - Információbiztonsági vezető; R - IT üzemeltetés)". A folyamatot a dokumentum
+        mappája dönti el."""
+        for t, sorok in matrixok(doc)[:1]:  # egy dokumentum egy RACI-mátrixa
+            lepesek = [f"{i}. {tev}" + (" (" + "; ".join(f"{', '.join(b)} - {szk}" for szk, b in kiosztas.items()) + ")"
+                                        if kiosztas else "")
+                       for i, (tev, kiosztas) in enumerate(sorok, start=1)]
+            return [Jelolt(targy={}, ertek_szoveg="\n".join(lepesek), hely=t.hely)]
+        return []
+
     def folyamatleiras(self, doc):
         """Folyamatleírás, „Lépések” fejezet: bekezdésenként egy lépés; lépéstáblázatnál soronként."""
         nev = doc.fejlec(FEJLEC_FOLYAMAT)  # ha nincs, a dokumentum mappája dönti el a folyamatot
@@ -125,6 +138,8 @@ class Folyamatlepesek(Kinyero):
         """Figyelmeztetés a futási riportba (nem a hibalista): a forrásdokumentum hiányossága."""
         if forras == "bic_word" and not jeloltek:
             return ["BIC Word export, de nincs „Responsibilities in the process” táblázat"]
+        if forras == "raci" and not jeloltek:
+            return ["RACI dokumentum, de nincs benne R / A / C / I betűs mátrix"]
         return []
 
     # ==============================================================================================

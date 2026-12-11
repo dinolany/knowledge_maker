@@ -32,11 +32,12 @@ CASES = [
     ("folyamatlepesek", "Számlabefogadás", "egyezteti a megrendeléssel"),
     ("folyamatlepesek", "Szállítói törzsadat karbantartása", "négy szem elve"),
     ("folyamatlepesek", "Jogosultságkezelés", "Service desk felületén"),
-    ("folyamatlepesek", "Biztonsági incidenskezelés", None),
+    ("folyamatlepesek", "Biztonsági incidenskezelés", "Incidens kivizsgálása (A - Információbiztonsági vezető"),
     ("folyamatlepesek", "Change Management", "Change jegy nyitása (R - Igénylő)"),
     ("folyamatszereplok", "Szerződéskötés", "Résztvevő: Vezérigazgató"),
     ("folyamatszereplok", "Számlabefogadás", "Jóváhagyó: Költséghely-gazda"),
     ("folyamatszereplok", "Havaria Handling", None),
+    ("folyamatszereplok", "Biztonsági incidenskezelés", "Jóváhagyó: Információbiztonsági vezető"),
 ]
 SZAB = "02_BIR/SZ/SZ-PU-001_Beszerzesi_szabalyzat.docx"
 FL_SZAMLA = ("01_EDTHU Process Landscape/3_Beszerzés/3.1_Beszerzés/3.1.3_Számlabefogadás/3.1.3_Csatolmányok/"
@@ -157,13 +158,14 @@ def _tesztek():
         elem(con, "folyamatfelelos", "Keretszerződések felülvizsgálata") is None
         and tudas.hibak_of(con, "folyamatfelelos|3.1.6") == []
         and nem_kereshetok(con, "Keretszerződések felülvizsgálata") ==
-        {"folyamatfelelos": ["folyamatleiras"], "folyamatlepesek": ["bic_word", "folyamatleiras"],
-         "folyamatszereplok": ["bic_word", "folyamatleiras"], "folyamatkontakt": ["bic_word", "folyamatleiras"],
-         "folyamathivatkozas": ["bic_word", "folyamatleiras"]},
+        {"folyamatfelelos": ["folyamatleiras"], "folyamatlepesek": ["bic_word", "folyamatleiras", "raci"],
+         "folyamatszereplok": ["bic_word", "folyamatleiras", "raci"], "folyamatkontakt": ["bic_word", "folyamatleiras", "raci"],
+         "folyamathivatkozas": ["bic_word", "folyamatleiras", "raci"]},
         nem_kereshetok(con, "Keretszerződések felülvizsgálata"))
     chk("dokumentaltsag", "a jobb forrás dokumentuma hiányzik -> 'csak gyengébb forrásból' (Számlabefogadás: "
-        "nincs BIC export, a lépések és szereplők a folyamatleírásból)",
-        gyengebbek(con, "Számlabefogadás") == {"bic_word": ["folyamatlepesek", "folyamatszereplok"]},
+        "nincs BIC export és RACI, a lépések és szereplők a folyamatleírásból)",
+        gyengebbek(con, "Számlabefogadás") == {"bic_word": ["folyamatlepesek", "folyamatszereplok"],
+                                               "raci": ["folyamatlepesek", "folyamatszereplok"]},
         gyengebbek(con, "Számlabefogadás"))
     chk("dokumentaltsag", "egy hiányzó dokumentum csak azt a tudáselemet teszi nem kereshetővé, amelynek nincs más "
         "forrása (Change Management: nincs folyamatleírás -> csak a felelős)",
@@ -502,6 +504,32 @@ def _tesztek():
     kk_ = next(x["ertek"] for x in es if x["ertek"]["url"].endswith("/kezikonyv"))
     sd = next(x["ertek"] for x in elemek(con, "folyamatkontakt", "Change Management")
               if x["ertek"]["email"] == "servicedesk@pelda.hu")
+    xl = {x["ertek"]["url"]: x["ertek"] for x in elemek(con, "folyamathivatkozas", "Biztonsági incidenskezelés")}
+    bk = [x["ertek"] for x in elemek(con, "folyamatkontakt", "Biztonsági incidenskezelés")]
+    chk("hivatkozás", "Excel (RACI): cellára tett hivatkozás (látható szöveg + tooltip) és HYPERLINK() képlet; a "
+        "megnevezés a link saját cellája; a munkafüzeten belüli hivatkozás nem kell; a mailto: cellalink a kontakthoz",
+        {u: (x["megnevezes"], x["elofordulasok"][0]["tooltip"], x["link"]) for u, x in xl.items()} == {
+            "https://pelda.sharepoint.com/sites/it/incidens_eljarasrend.docx":
+                ("Incidenskezelési eljárásrend", "Az incidenskezelés részletes eljárásrendje", True),
+            "https://wiki.pelda.hu/incidens": ("Incidens wiki", None, True)}
+        and [(x["megnevezes"], x["email"], x["link"]) for x in bk] == [("Biztonsági csoport", "biztonsag@pelda.hu", True)]
+        and con.execute("SELECT dokumentum_tipus FROM forrasdokumentum WHERE fajl LIKE '%RACI.xlsx'").fetchone()[0] == "raci",
+        (xl, bk))
+    e = elem(con, "folyamatszereplok", "Biztonsági incidenskezelés")
+    chk("szereplők", "RACI-mátrix (nincs BIC-ábra): a szerepkör-oszlopok a szereplők; a szerep a betűkből (A > R > C > I); "
+        "0.9-es súllyal, gyengébb forrásként",
+        e and e["forras"] == "raci" and e["megbizhatosag"] == 0.9
+        and e["ertek"] == [{"szerep": "felelős", "szerepkor": "IT üzemeltetés", "nev": None},
+                           {"szerep": "felelős", "szerepkor": "Service Desk", "nev": None},
+                           {"szerep": "jóváhagyó", "szerepkor": "Információbiztonsági vezető", "nev": None}], e and e["ertek"])
+    e = elem(con, "folyamatlepesek", "Biztonsági incidenskezelés")
+    chk("lépések", "RACI-mátrix: a sorok a lépések, a BIC-hez hasonló jelöléssel („(R, A - szerepkör; …)”), 0.9-es súllyal",
+        e and e["forras"] == "raci" and e["megbizhatosag"] == 0.9 and e["ertek"]["lepesek"] == [
+            "1. Incidens bejelentése (I - IT üzemeltetés; R - Service Desk)",
+            "2. Incidens kivizsgálása (A - Információbiztonsági vezető; R - IT üzemeltetés; I - Service Desk)",
+            "3. Incidens lezárása (R, A - Információbiztonsági vezető; C - IT üzemeltetés; I - Service Desk)"]
+        and __import__("kinyerok.folyamatlepesek", fromlist=["_lepes_kulcs"])._lepes_kulcs(e["ertek"]["lepesek"][2])
+        == "incidens lezarasa", e and e["ertek"])
     chk("hivatkozás", "tooltip: a link elemleírása megmarad (DOCX w:tooltip, PPTX hlinkClick tooltip); ha a link szövege "
         "maga az URL, a tooltip lesz a megnevezés; a kontaktnál is ugyanígy",
         kk_["megnevezes"] == "Számlázási kézikönyv" and kk_["elofordulasok"][0]["tooltip"] == "Számlázási kézikönyv"

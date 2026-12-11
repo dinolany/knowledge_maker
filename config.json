@@ -24,9 +24,9 @@
   },
   "dokumentum_tipusok": {
     "one_pager": ["*Process Landscape/*one*pager*"],
+    "raci": ["*Process Landscape/*RACI*"],
     "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm",
                  "*Process Landscape/*Folyamatábra*", "*Process Landscape/*Folyamatabra*"],
-    "raci": ["*Process Landscape/*RACI*"],
     "beallitasi_utmutato": ["*beállítási útmutató*", "*beallitasi utmutato*", "*konfigurációs útmutató*", "*telepítési útmutató*",
                             "*admin guide*", "*installation guide*", "*setup guide*", "*configuration guide*"],
     "felhasznaloi_kezikonyv": ["*Process Landscape/Oktató és segéd anyagok/*",

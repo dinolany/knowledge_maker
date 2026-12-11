@@ -13,11 +13,16 @@ from kinyerok._sablon import kicsi, nagy
 _PAREN = re.compile(r"^(.*?)\s*\(([^()]*)\)\s*$")
 _NAME_WORD = re.compile(r"^(dr\.?|[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]+(-[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]+)?)$", re.I)
 _SPLIT = re.compile(r"\s*(?:;|\n| és |/)\s*")
+# ha egy megnevezésben ilyen szó van, az csoport / szervezeti egység / postafiók, nem személynév (pl. „Service Desk”)
+CSOPORT_SZAVAK = ["desk", "servicedesk", "helpdesk", "service", "support", "board", "team", "csapat", "csoport",
+                  "osztály", "főosztály", "részleg", "iroda", "központ", "igazgatóság", "bizottság", "ügyfélszolgálat",
+                  "titkárság", "group", "center", "centre", "office", "unit", "department", "admin", "info"]
+_CSOPORT = {norm(c) for c in CSOPORT_SZAVAK}
 
 
 def _looks_like_name(s):
     words = s.split()
-    if not 2 <= len(words) <= 4:
+    if not 2 <= len(words) <= 4 or any(norm(w) in _CSOPORT for w in words):
         return False
     return all(_NAME_WORD.match(w) and (w[0].isupper() or w.lower().startswith("dr")) for w in words)
 

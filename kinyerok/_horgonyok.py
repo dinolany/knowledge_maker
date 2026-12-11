@@ -164,19 +164,32 @@ def bekezdes_tetelek(e, h, tel=False):
 
 
 def tabla_tetelek(e, h, tel=False):
-    """Táblázat: soronként a horgonyok (a cellákban vagy a cella hivatkozásában); a megnevezés a sor többi cellája."""
+    """Táblázat: soronként a horgonyok (a cellák szövegében vagy a cella hivatkozásában). A megnevezés sorrendje:
+    a horgony saját cellája (a link látható szövege / a cella szövege a cím nélkül) -> ha a sorban csak ez az egy
+    horgony van: a sor többi cellája -> a link tooltipje."""
     out = []
     for ri, sor in enumerate(e.sorok):
-        linkek = {c.lower(): l for l in e.linkek or [] if l.get("sor") == ri for c in [h.link_cim(l["cim"])] if c}
-        cimek = list(dict.fromkeys([h.szovegbol(m.group(0)) for c in sor for m in h.minta.finditer(c)]
-                                   + [h.link_cim(l["cim"]) for l in linkek.values()]))
+        cimek = {}  # cím -> (oszlop vagy None, link vagy None)
+        for oi, cella in enumerate(sor):
+            for m in h.minta.finditer(cella):
+                cimek.setdefault(h.szovegbol(m.group(0)).lower(), [h.szovegbol(m.group(0)), oi, None])
+        for l in e.linkek or []:
+            c = h.link_cim(l["cim"]) if l.get("sor") == ri else None
+            if c:
+                x = cimek.setdefault(c.lower(), [c, l.get("oszlop"), None])
+                x[0], x[2] = c, l  # a link címe az érvényes
+                x[1] = x[1] if l.get("oszlop") is None else l["oszlop"]
         if not cimek:
             continue
-        nevek = [n for n in (megnevezes(c, h)[0] for c in sor) if n]
         t = next((x for x in (telefon(c) for c in sor) if x), None) if tel else None
-        for c in cimek:
-            link = linkek.get(c.lower())
-            megnev = "; ".join(nevek) if len(cimek) == 1 and nevek else None
+        for c, oi, link in cimek.values():
+            megnev = None
+            if link and link.get("szoveg") and norm(link["szoveg"]) not in {norm(x) for x in ALTALANOS_LINKSZOVEG}:
+                megnev = megnevezes(link["szoveg"], h)[0]
+            if not megnev and oi is not None and oi < len(sor):
+                megnev = megnevezes(sor[oi], h)[0]
+            if not megnev and len(cimek) == 1:
+                megnev = "; ".join(n for i, x in enumerate(sor) if i != oi for n in [megnevezes(x, h)[0]] if n) or None
             if not megnev and link and link.get("tooltip"):
                 megnev = megnevezes(link["tooltip"], h)[0]
             out.append((megnev, c, t, link))

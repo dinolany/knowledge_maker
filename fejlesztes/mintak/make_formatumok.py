@@ -408,8 +408,9 @@ def xlsx_bic_matrix(path):
     _xlsx(path, [("Mátrix", matrix, None), ("Objektumok", objektumok, None), ("Segéd", rejtett, "hidden")])
 
 
-def _xlsx(path, lapok, kimutatasok=()):
-    """lapok: [(név, munkalap-XML, állapot)]; kimutatasok: [(munkalap sorszáma 1-től, forrás-munkalap neve)]."""
+def _xlsx(path, lapok, kimutatasok=(), lap_linkek=None):
+    """lapok: [(név, munkalap-XML, állapot)]; kimutatasok: [(munkalap sorszáma 1-től, forrás-munkalap neve)];
+    lap_linkek: {munkalap sorszáma 1-től: {rId: külső cél}} (a munkalap hivatkozásainak kapcsolatai)."""
     rels = '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
     t = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
     with zipfile.ZipFile(path, "w") as z:
@@ -424,6 +425,10 @@ def _xlsx(path, lapok, kimutatasok=()):
                    '<xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>')
         for i, (_, lap, _) in enumerate(lapok, start=1):
             z.writestr(f"xl/worksheets/sheet{i}.xml", lap)
+        for lap_i, celok in (lap_linkek or {}).items():
+            z.writestr(f"xl/worksheets/_rels/sheet{lap_i}.xml.rels", rels + "".join(
+                f'<Relationship Id="{rid}" Type="{t}hyperlink" Target="{cel}" TargetMode="External"/>'
+                for rid, cel in celok.items()) + "</Relationships>")
         for k, (lap_i, forras) in enumerate(kimutatasok, start=1):
             z.writestr(f"xl/worksheets/_rels/sheet{lap_i}.xml.rels", rels
                        + f'<Relationship Id="rId1" Type="{t}pivotTable" Target="../pivotTables/pivotTable{k}.xml"/></Relationships>')
@@ -432,6 +437,30 @@ def _xlsx(path, lapok, kimutatasok=()):
                        + f'<Relationship Id="rId1" Type="{t}pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition{k}.xml"/></Relationships>')
             z.writestr(f"xl/pivotCache/pivotCacheDefinition{k}.xml", f'<?xml version="1.0" encoding="UTF-8"?><pivotCacheDefinition {_X}>'
                        f'<cacheSource type="worksheet"><worksheetSource ref="A1:J4" sheet="{forras}"/></cacheSource></pivotCacheDefinition>')
+
+
+def xlsx_raci(path):
+    """RACI-mátrix egy BIC-ben meg nem rajzolt folyamathoz (szereplők és lépések forrása), alatta hivatkozásokkal:
+    cellára tett hivatkozás (látható szöveg + tooltip), mailto: hivatkozás egy csoport nevén, HYPERLINK() képlet, és
+    egy munkafüzeten belüli hivatkozás (nem kell)."""
+    c = lambda ref, v: f'<c r="{ref}" t="inlineStr"><is><t>{v}</t></is></c>'
+    lap = (f'<?xml version="1.0" encoding="UTF-8"?><worksheet {_X}><sheetData>'
+           f'<row r="1">{c("A1", "Tevékenység")}{c("B1", "Információbiztonsági vezető")}{c("C1", "IT üzemeltetés")}'
+           f'{c("D1", "Service Desk")}</row>'
+           f'<row r="2">{c("A2", "Incidens bejelentése")}{c("C2", "I")}{c("D2", "R")}</row>'
+           f'<row r="3">{c("A3", "Incidens kivizsgálása")}{c("B3", "A")}{c("C3", "R")}{c("D3", "I")}</row>'
+           f'<row r="4">{c("A4", "Incidens lezárása")}{c("B4", "A/R")}{c("C4", "C")}{c("D4", "I")}</row>'
+           f'<row r="6">{c("A6", "Kapcsolódó anyagok")}</row>'
+           f'<row r="7">{c("A7", "Incidenskezelési eljárásrend")}{c("B7", "Biztonsági csoport")}'
+           '<c r="C7" t="str"><f>HYPERLINK("https://wiki.pelda.hu/incidens","Incidens wiki")</f><v>Incidens wiki</v></c>'
+           f'{c("D7", "Lásd: Data")}</row>'
+           '</sheetData><hyperlinks>'
+           '<hyperlink ref="A7" r:id="rId1" tooltip="Az incidenskezelés részletes eljárásrendje"/>'
+           '<hyperlink ref="B7" r:id="rId2"/>'
+           '<hyperlink ref="D7" location="Data!A1" display="Lásd: Data"/>'
+           '</hyperlinks></worksheet>')
+    _xlsx(path, [("RACI", lap, None)], lap_linkek={1: {"rId1": "https://pelda.sharepoint.com/sites/it/incidens_eljarasrend.docx",
+                                                        "rId2": "mailto:biztonsag@pelda.hu"}})
 
 
 def xlsx_bic_process_matrix(path):

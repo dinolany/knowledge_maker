@@ -19,7 +19,7 @@ import re
 from common import norm
 from kinyerok import _horgonyok as hg
 from kinyerok._sablon import Jelolt, Kinyero, kicsi, nagy
-from kinyerok._szemelyek import _looks_like_name
+from kinyerok._szemelyek import CSOPORT_SZAVAK, _looks_like_name
 from kinyerok._targyak import FOLYAMAT
 
 # ==================================================================================================
@@ -70,10 +70,7 @@ BELSO_CIMKEK = {
     "email": ["e-mail", "email", "e-mail cím", "mail"],
     "telefon": ["tel", "tel.", "telefon", "telefonszám", "mobil", "mobile", "phone"],
 }
-# ha a megnevezésben ilyen szó van, az csoport (szervezeti egység, postafiók), nem személynév
-CSOPORT_SZAVAK = ["desk", "servicedesk", "helpdesk", "service", "support", "board", "team", "csapat", "csoport",
-                  "osztály", "főosztály", "részleg", "iroda", "központ", "igazgatóság", "bizottság", "ügyfélszolgálat",
-                  "titkárság", "group", "center", "centre", "office", "unit", "department", "admin", "info"]
+# ha a megnevezésben ilyen szó van, az csoport, nem személynév: CSOPORT_SZAVAK (kinyerok/_szemelyek.py)
 LEGFELJEBB_SOR = 12
 
 EMAIL, TELEFON = hg.EMAIL, hg.TELEFON

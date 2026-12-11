@@ -360,8 +360,10 @@ def main(cel=None, csendes=False):
         write_bic_docx(OUT / fname, cim, felelos, szerepkorok, lepesek)
         csendes or print("  ", OUT / fname)
     # one pagerek (a kontakt forrása): PPTX és PPT-ből generált PDF, a folyamat Csatolmányok mappájában
-    from make_formatumok import pdf_one_pager, pptx_one_pager
+    from make_formatumok import pdf_one_pager, pptx_one_pager, xlsx_raci
     for fname, gyart in ((csatolmanyok("change") + "/Change Management one pager.pptx", pptx_one_pager),
+                         # BIC-ben meg nem rajzolt folyamat, csak RACI-ja van: szereplők és lépések a RACI-ból
+                         (csatolmanyok("incidens") + "/Biztonsági incidenskezelés RACI.xlsx", xlsx_raci),
                          (csatolmanyok("szamlabefogadas") + "/Szamlabefogadas_one_pager.pdf", pdf_one_pager)):
         gyart(OUT / fname)
         csendes or print("  ", OUT / fname)

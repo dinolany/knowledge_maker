@@ -15,6 +15,7 @@ kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 from common import norm
 from kinyerok._sablon import Jelolt, Kinyero
 from kinyerok._bic import bic_folyamat
+from kinyerok._raci import matrixok
 from kinyerok._targyak import FOLYAMAT
 from kinyerok._szemelyek import parse_persons, szemely_elteresek
 
@@ -41,6 +42,7 @@ DEFINICIO = {
 # ==================================================================================================
 FORRASOK = [
     {"forras": "bic_word", "szorzo": 1.0},           # ELSŐDLEGES: BIC Word export, „Description of used resources”
+    {"forras": "raci", "szorzo": 0.9},               # RACI-mátrix (ami nincs BIC-ben megrajzolva, de van RACI-ja)
     {"forras": "folyamatleiras", "szorzo": 0.7},     # folyamatleírás, „Szereplők” fejezet
 ]
 # A szabályzatok (BIR) felelősségi mátrixa egyelőre NEM forrás: a szabályzat folyamatai nem mindig Process Landscape
@@ -57,6 +59,9 @@ SZEREPLO_FEJEZETEK = ["szereplők", "résztvevők", "szerepkörök"]
 OSZLOP_SZEREPLO = ["szereplő", "résztvevő", "szerepkör", "munkakör"]
 OSZLOP_SZEREP = ["szerep", "szerepe", "feladat", "felelősség"]
 FEJLEC_FOLYAMAT = "folyamat"
+# RACI: a betű -> szerep; ha egy szerepkör több lépésnél más-más betűt kap, az első ebben a sorrendben számít
+# (A: a végső felelős / jóváhagyó a legerősebb, utána R: végrehajtó, C, I)
+RACI_SZEREP = {"A": "Jóváhagyó", "R": "Felelős", "C": "Közreműködő", "I": "Tájékoztatandó"}
 
 # a szerep egységes neve (normalizált előtag -> név), hogy a források összevethetők legyenek
 _SZEREP_NEV = [("felel", "felelős"), ("vegrehajt", "felelős"), ("jovahagy", "jóváhagyó"), ("engedely", "jóváhagyó"),
@@ -90,6 +95,21 @@ class Folyamatszereplok(Kinyero):
                     sorok.append(f"{BIC_SZEREP}: {szerepkor}")
         return [Jelolt(targy={"folyamat": nev}, ertek_szoveg="\n".join(sorok), hely=fz.hely)]
 
+    def raci(self, doc):
+        """RACI-mátrix (kinyerok/_raci.py): minden szerepkör-oszlop egy szereplő; a szerepe a betűiből (A jóváhagyó,
+        R felelős, C közreműködő, I tájékoztatandó; több betű esetén a RACI_SZEREP sorrendjében az első).
+        A folyamatot a dokumentum mappája dönti el."""
+        out = []
+        for t, sorok in matrixok(doc):
+            betuk = {}
+            for _, kiosztas in sorok:
+                for szerepkor, b in kiosztas.items():
+                    betuk[szerepkor] = betuk.get(szerepkor, "") + b
+            sz = [f"{next(RACI_SZEREP[x] for x in RACI_SZEREP if x in b)}: {szerepkor}" for szerepkor, b in betuk.items()]
+            if sz:
+                out.append(Jelolt(targy={}, ertek_szoveg="\n".join(sz), hely=t.hely))
+        return out[:1]  # egy dokumentum egy RACI-mátrixa
+
     def folyamatleiras(self, doc):
         """Folyamatleírás, „Szereplők” fejezet: táblázat (Szereplő | Szerep) vagy 'Szerep: szereplő' bekezdések."""
         nev = doc.fejlec(FEJLEC_FOLYAMAT)
@@ -122,6 +142,8 @@ class Folyamatszereplok(Kinyero):
         """Figyelmeztetés a futási riportba (nem a hibalista): a forrásdokumentum hiányossága."""
         if forras == "bic_word" and not jeloltek:
             return ["BIC Word export, de nincs „Description of used resources” táblázat szerepkörökkel"]
+        if forras == "raci" and not jeloltek:
+            return ["RACI dokumentum, de nincs benne R / A / C / I betűs mátrix"]
         return []
 
     # ==============================================================================================
