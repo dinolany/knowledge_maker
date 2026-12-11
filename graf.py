@@ -68,16 +68,12 @@ def _elem_tobbi(item):
 
 
 def _elem_lista(ertek):
-    if isinstance(ertek, dict) and any(ertek.get(m) for m in ELEM_AZONOSITO):  # gyűjtő típus: egy elem
-        return True
     return isinstance(ertek, list) and ertek and all(isinstance(x, dict) for x in ertek)
 
 
 def _darab(ertek):
     if isinstance(ertek, list):
         return len(ertek)
-    if isinstance(ertek, dict) and any(ertek.get(m) for m in ELEM_AZONOSITO):  # gyűjtő típus: egy elem
-        return None
     if isinstance(ertek, dict):
         return next((len(v) for v in ertek.values() if isinstance(v, list)), None)
     return None
@@ -145,9 +141,7 @@ def build_graph(con, reg=None):
         for tk, kulcs, r in _folyamat_tudaselemei(fk, tipusok, reg, sorok):
             tdef = reg["tipusok"][tk]
             ertek = json.loads(r["ertek"]) if r and r["ertek"] else None
-            jk = f"{tk}|{fk}"  # a jelöltek a folyamat szintjén vannak; gyűjtő elemnél csak az elem dokumentumai
-            js = [j for j in jeloltek.get(jk, [])
-                  if kulcs == jk or j["fajl"] in ((ertek or {}).get("dokumentumok") or [])]
+            js = jeloltek.get(kulcs, [])
             te = {"kulcs": kulcs, "tipus": tk, "megnevezes": tdef["megnevezes"], "szin": tipus_szin[tk],
                   "gyujto": bool(tdef.get("gyujto")),
                   "hibak": hibak.get(kulcs, []), "jeloltek": js, "elemek": []}
@@ -157,7 +151,7 @@ def build_graph(con, reg=None):
                           forras_hely=r["forras_hely"], forras_datum=r["forras_datum"],
                           megbizhatosag=r["megbizhatosag"], darab=_darab(ertek))
                 if _elem_lista(ertek):
-                    for item in ([ertek] if isinstance(ertek, dict) else ertek):
+                    for item in ertek:
                         ek = _elem_kulcs(item)
                         e = elemek.setdefault(ek, {"id": ek, "label": _elem_cimke(item), "kapcsolatok": []})
                         minosito = next((item[m] for m in EL_MINOSITO if item.get(m)), None)
@@ -189,17 +183,28 @@ def build_graph(con, reg=None):
 
 
 def _folyamat_tudaselemei(fk, tipusok, reg, sorok):
-    """Egy folyamat tudáselem-helyei típusonként: [(típus, kulcs, DB-sor vagy None)]. Gyűjtő típusnál (pl. kontakt)
-    elemenként egy tudáselem ("<típus>|<folyamat>|<elem>"); ha nincs egy sem, egy üres hely a hiány okával."""
+    """Egy folyamat tudáselemei típusonként: [(típus, kulcs, DB-sor vagy None)]. Gyűjtő típusnál (kontakt,
+    hivatkozás) a DB-ben elemenként egy tudáselem van ("<típus>|<folyamat>|<elem>"); a gráfban ezek EGY dobozba
+    kerülnek típusonként (pl. „Kontaktok”), a dokumentumaikhoz menő élekkel, és mindegyik elem külön entitás."""
     out = []
     for tk in tipusok:
         kulcs = f"{tk}|{fk}"
         if reg["tipusok"][tk].get("gyujto"):
-            elemek = [(tk, k, r) for k, r in sorok.items() if k.startswith(kulcs + "|")]
-            out += elemek or [(tk, kulcs, None)]
+            rs = [r for k, r in sorok.items() if k.startswith(kulcs + "|")]
+            out.append((tk, kulcs, _gyujto_doboz(rs) if rs else None))
         else:
             out.append((tk, kulcs, sorok.get(kulcs)))
     return out
+
+
+def _gyujto_doboz(rs):
+    """A gyűjtő típus elemenkénti tudáselemei egy dobozként: érték = az elemek listája (elemenként a megbízhatósággal),
+    szöveg = soronként egy elem (megbízhatósággal), megbízhatóság = a legjobb elemé."""
+    elso = rs[0]
+    ertek = [json.loads(r["ertek"]) for r in rs if r["ertek"]]
+    szoveg = "\n".join(f"{r['ertek_szoveg']} ({round((r['megbizhatosag'] or 0) * 100)}%)" for r in rs)
+    return {**{k: elso[k] for k in elso.keys()}, "ertek": json.dumps(ertek, ensure_ascii=False),
+            "ertek_szoveg": szoveg, "megbizhatosag": max(r["megbizhatosag"] or 0 for r in rs)}
 
 
 HTML = r"""<!DOCTYPE html>
