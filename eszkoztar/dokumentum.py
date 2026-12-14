@@ -7,7 +7,7 @@ import importlib
 import unicodedata
 from pathlib import Path
 
-from common import norm
+from common import hosszu_ut, norm, sima_ut
 from eszkoztar.elem import Kijeloles, cim_szoveg, datum_normal
 from eszkoztar.formatumok import FORMATUMOK, KITERJESZTES, REGI_FORMATUM, bekapcsolva, ellenoriz
 
@@ -18,7 +18,7 @@ def forras_fajlok(mappa, cfg=None):
     """A mappa és MINDEN almappája feldolgozható fájljai: támogatott és (ha cfg meg van adva) bekapcsolt formátum;
     a ~$ kezdetű Office zárolási fájlok és a . kezdetű (rejtett) fájlok / mappák nélkül.
     Sorrend: a mappán belüli útvonal szerint."""
-    mappa = Path(mappa)
+    mappa = hosszu_ut(mappa)  # hosszú (\\?\) útvonal: a 260 karakternél hosszabbak is (common.hosszu_ut)
     out = []
     for f in mappa.rglob("*"):
         resz = f.relative_to(mappa).parts
@@ -32,8 +32,8 @@ def forras_fajlok(mappa, cfg=None):
 def relativ_ut(fajl, mappa):
     """A fájl útvonala a forrásmappán belül, / elválasztással (pl. 'Szabályzatok/Pénzügy/SZ-PU-001.pdf');
     ez azonosítja a dokumentumot az adatbázisban. Ha a fájl nincs a mappán belül: csak a neve."""
-    try:
-        return Path(fajl).resolve().relative_to(Path(mappa).resolve()).as_posix()
+    try:  # előtag (\\?\) nélkül vetjük össze: a mappa és a fájl lehet egyik így, másik úgy megadva
+        return Path(sima_ut(hosszu_ut(fajl))).relative_to(Path(sima_ut(hosszu_ut(mappa)))).as_posix()
     except ValueError:
         return Path(fajl).name
 
@@ -179,7 +179,7 @@ class Dokumentum:
 
     def __init__(self, path, cfg, relativ=None):
         """relativ: a fájl útvonala a forrásmappán belül (ez lesz doc.fajl, és ebből jön a típus); alapból a neve."""
-        self.path, self.cfg = Path(path), cfg
+        self.path, self.cfg = hosszu_ut(path), cfg  # hosszú (\\?\) útvonal: a 260 karakternél hosszabb is nyílik
         self.fajl = relativ or self.path.name
         ext = self.path.suffix.lower()
         if ext in REGI_FORMATUM:

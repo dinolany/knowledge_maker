@@ -13,7 +13,7 @@ A fájl felépítése (felülről lefelé):
                       formai különbség nem számít)
   5. HIBALISTA        HIBAK: minden eset kikapcsolva (egy hivatkozás = egy tudáselem, nincs hibakeresés)
   6. KÁRTYA           kartyak(): a folyamatonkénti hivatkozások kártyába fésülve, folyamatokon át (azonosság: az URL;
-                      egységes név a feliratokból, ha nincs: a linkből rövidítve); hibalista nincs
+                      a név mindig a linkből képezve; folyamatonként a forrás feliratai); hibalista nincs
 A hibakezelés menete a sablon kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 """
 import re
@@ -198,11 +198,10 @@ HIBAK = {  # egy hivatkozás = egy tudáselem; a hivatkozásoknál nincs hibaker
 # ==================================================================================================
 # 6. KÁRTYA — egy hivatkozás = egy kártya, folyamatokon át (mint a kontaktkártya, kinyerok/folyamatkontakt.py)
 #   AZONOSSÁG   pontosan ugyanaz az URL (url_kulcs) -> mindig összevonjuk; más URL -> más hivatkozás
-#   NÉV         az előfordulások feliratai (a link szövege, tooltip, a mellette álló szöveg); a semmitmondók („itt”,
-#               „link”, „megnyitás” …: _horgonyok.ALTALANOS_LINKSZOVEG) és az URL-szerű feliratok nem számítanak.
-#               A biztosan egyező feliratok egy csoport (kinyerok/_egyezes.py); az a csoport, amelyik a legtöbb
-#               folyamatban szerepel, annak legteljesebb alakja. Ha nincs felirat: a linkből rövidítve (url_rovid).
-#   FOLYAMATONKÉNT  a felirat, ahogy az adott folyamat dokumentumai írják
+#   NÉV         MINDIG a linkből képezve (url_rovid), akkor is, ha a forrásban van felirat: a link melletti szöveg
+#               sokszor nem név (pl. „0-24 elérhető”), a link viszont egyértelmű
+#   FOLYAMATONKÉNT  minek nevezte a forrás: a feliratok (a link szövege, tooltip, a mellette álló szöveg), ahogy az
+#               adott folyamat dokumentumai írják; a semmitmondók („itt”, „link” …) és az URL-szerűek nélkül
 #   HIBALISTA   nincs: ami egyezik, az biztosan ugyanaz (összevonjuk); ami nem, az másik hivatkozás
 # ==================================================================================================
 KARTYA_HIBAK = {}  # nincs: két egyező link biztosan ugyanoda mutat; a felirat csak megjelenítés
@@ -219,9 +218,8 @@ def _felirat(h):
 
 def _kartyak(elemek):
     """elemek: [{"tudaselem", "folyamat", "folyamat_nev", "ertek": hivatkozás, "megbizhatosag"}] -> (kártyák, []).
-    Egy kártya: {"kulcs": "url:<url_kulcs>", "megnevezes", "adatok": {url, fajta, nev_forras: felirat | link,
-    valtozatok, megbizhatosag, folyamatok: [{folyamat, folyamat_nev, tudaselem, felirat, megbizhatosag}]}}."""
-    from kinyerok import _egyezes as eg
+    Egy kártya: {"kulcs": "url:<url_kulcs>", "megnevezes": a linkből (url_rovid), "adatok": {url, fajta,
+    megbizhatosag, folyamatok: [{folyamat, folyamat_nev, tudaselem, felirat: a forrás feliratai, megbizhatosag}]}}."""
     csop = {}
     for e in elemek:
         csop.setdefault(url_kulcs(e["ertek"].get("url")), []).append(e)
@@ -233,15 +231,11 @@ def _kartyak(elemek):
             feliratok = [f for f in [_felirat(h)] + [_felirat({**o, "url": h.get("url")})
                                                      for o in h.get("elofordulasok") or []] if f]
             folyamatok.append({"folyamat": e["folyamat"], "folyamat_nev": e["folyamat_nev"], "tudaselem": e["tudaselem"],
-                               "felirat": feliratok[0] if feliratok else None, "feliratok": list(dict.fromkeys(feliratok)),
+                               "felirat": " · ".join(dict.fromkeys(feliratok)) or None,
                                "megbizhatosag": e["megbizhatosag"]})
-        nev, valtozatok, _ = eg.egyseges([(x, f["folyamat"], f["megbizhatosag"])
-                                                  for f in folyamatok for x in f["feliratok"]])
         url = es[0]["ertek"].get("url")
-        megnevezes = nev or url_rovid(url)
-        kartyak.append({"kulcs": f"url:{k}", "megnevezes": megnevezes, "adatok": {
-            "url": url, "fajta": es[0]["ertek"].get("fajta"), "nev_forras": "felirat" if nev else "link",
-            "valtozatok": valtozatok, "megbizhatosag": max(e["megbizhatosag"] or 0 for e in es),
-            "folyamatok": [{x: v for x, v in f.items() if x != "feliratok"} for f in folyamatok]}})
+        kartyak.append({"kulcs": f"url:{k}", "megnevezes": url_rovid(url), "adatok": {
+            "url": url, "fajta": es[0]["ertek"].get("fajta"),
+            "megbizhatosag": max(e["megbizhatosag"] or 0 for e in es), "folyamatok": folyamatok}})
 
     return kartyak, hibak

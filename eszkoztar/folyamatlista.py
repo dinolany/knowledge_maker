@@ -15,7 +15,7 @@ import fnmatch
 import re
 from pathlib import Path
 
-from common import norm
+from common import hosszu_ut, norm
 from eszkoztar.dokumentum import _hajtogat
 
 _SORSZAM = re.compile(r"^\s*(\d+(?:\.\d+)*)\.?[\s_.-]*")  # "6.2.2.3_", "6.2.2.3.1 ", "3.1.4 "
@@ -49,7 +49,7 @@ def folyamatok(forras_mappa, cfg):
     beall = cfg.get("folyamatlista") or {}
     if not beall.get("gyoker") or not forras_mappa:
         return []
-    alap = Path(forras_mappa)
+    alap = hosszu_ut(forras_mappa)  # a 260 karakternél hosszabb útvonal is (common.hosszu_ut)
     out = []
     for gyoker in sorted(p for p in alap.rglob("*") if p.is_dir() and _illik(p.name, beall["gyoker"])):
         for mappa in sorted([gyoker] + [p for p in gyoker.rglob("*") if p.is_dir()]):

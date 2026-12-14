@@ -345,16 +345,16 @@ def _hivatkozaskartya(chk, con, reg):
         el("Szerződés", sp + "Shared%20Documents%2FB.docx", "B útmutató")])
     by = {k["kulcs"]: k for k in kartyak}
     portal = by.get("url:portal.pelda.hu/szallitok")
-    chk("hivatkozás-kártya", "ugyanaz az URL (formai különbséggel) -> egy kártya 4 folyamattal; név: a legtöbb "
-        "folyamatban szereplő felirat legteljesebb alakja; az „itt” helyett a tooltip; folyamatonként a felirat",
-        portal and portal["megnevezes"] == "Szállítói portál" and portal["adatok"]["nev_forras"] == "felirat"
+    chk("hivatkozás-kártya", "ugyanaz az URL (formai különbséggel) -> egy kártya 4 folyamattal; a név MINDIG a linkből "
+        "(akkor is, ha van felirat); folyamatonként minek nevezte a forrás (az „itt” helyett a tooltip)",
+        portal and portal["megnevezes"] == "portal.pelda.hu › szallitok"
         and [(f["folyamat"], f["felirat"]) for f in portal["adatok"]["folyamatok"]] == [
             ("Számla", "Szállítói portál"), ("Szerződés", "szállítói-portál"), ("Beszerzés", "Szállítói portál"),
-            ("Törzsadat", "SP")] and portal["adatok"]["valtozatok"] == [{"szoveg": "szállítói-portál", "szabaly": "azonos"}],
-        portal)
+            ("Törzsadat", "SP")], portal)
     nf = by.get("url:pelda.sharepoint.com/sites/penzugy/szamlarogzites.docx")
-    chk("hivatkozás-kártya", "csak semmitmondó felirat („megnyitás”): a név a linkből rövidítve",
-        nf and nf["megnevezes"] == "SharePoint › penzugy › szamlarogzites.docx" and nf["adatok"]["nev_forras"] == "link", nf)
+    chk("hivatkozás-kártya", "csak semmitmondó felirat („megnyitás”): a név a linkből, a forrás felirata üres",
+        nf and nf["megnevezes"] == "SharePoint › penzugy › szamlarogzites.docx"
+        and nf["adatok"]["folyamatok"][0]["felirat"] is None, nf)
     chk("hivatkozás-kártya", "SharePoint: ?web=1 nem számít (egy kártya), más ?id= más dokumentum (két kártya, "
         "összevonás és hibalista nélkül)",
         len(kartyak) == 4 and len(by["url:" + uk(sp + "Shared%20Documents%2FA.docx")]["adatok"]["folyamatok"]) == 2,
@@ -381,6 +381,98 @@ def _hivatkozaskartya(chk, con, reg):
         and {e["id"] for e in graf.build_graph(con, reg)["elemek"] if e.get("kartya") == "Folyamathivatkozások"}
         == {"e:" + r[0] for r in con.execute("SELECT kulcs FROM entitas_kartya WHERE tipus='folyamathivatkozas'")},
         len(tk))
+
+
+def _hosszu_utvonal(chk, con, cfg0):
+    r"""260 karakternél hosszabb útvonalak (Windows MAX_PATH): a program a \\?\ előtagú útvonalon nyit meg mindent,
+    így a LongPathsEnabled beállítás nélkül is működik; az azonosító (a forrásmappán belüli útvonal) előtag nélküli."""
+    import os
+    from common import hosszu_ut, sima_ut
+    from eszkoztar.dokumentum import Dokumentum, forras_fajlok
+    if os.name != "nt":
+        return
+    tmp = Path(tempfile.mkdtemp(prefix="hosszu_"))
+    try:
+        mely = hosszu_ut(tmp) / ("Közös dokumentumtár – nagyon hosszú, beszédesnek szánt mappanév " * 3).strip() / (
+            "Folyamatok és szabályzatok gyűjteménye a teljes szervezet számára, minden verzióval " * 2).strip()
+        shutil.copytree(hosszu_ut(minta_docs()), mely)
+        fajlok = forras_fajlok(mely, cfg0)
+        leghosszabb = max(len(sima_ut(f)) for f in fajlok)
+        chk("hosszú útvonal", "a mappa bejárása 260 karakternél hosszabb útvonalakon is (kiterjesztett, előtagos formában)",
+            leghosszabb > 400 and all(str(f).startswith("\\\\?\\") for f in fajlok), leghosszabb)
+        d = Dokumentum(sima_ut(fajlok[0]), cfg0)
+        chk("hosszú útvonal", "a dokumentum az előtag nélküli útvonalon megadva is a hosszú formában nyílik",
+            str(d.path).startswith("\\\\?\\") and d._elemek, str(d.path)[:12])
+        hcon = extract.open_db(Path(tmp) / "h.db")
+        with hcon:
+            extract.sync_folder(hcon, sima_ut(mely), cfg0)
+        q = "SELECT kulcs, ertek_szoveg, forras_fajl FROM tudaselem ORDER BY kulcs"
+        q2 = "SELECT fajl, dokumentum_tipus, duplikatum FROM forrasdokumentum ORDER BY fajl"
+        def sorok(c, sql):
+            return [tuple(r) for r in c.execute(sql)]
+        qm = "SELECT mappa FROM folyamat ORDER BY mappa"
+        elter = [(sql, [x for x in sorok(hcon, sql) if x not in sorok(con, sql)][:2]) for sql in (q, q2, qm)
+                 if sorok(hcon, sql) != sorok(con, sql)]
+        chk("hosszú útvonal", "ugyanaz a tudásbázis, mint rövid útvonalon: ugyanazok a dokumentumok (az azonosító a "
+            "forrásmappán belüli útvonal, előtag nélkül), a folyamatlista és a tudáselemek",
+            not elter and sorok(con, q), elter)
+        hcon.close()
+    finally:
+        shutil.rmtree(hosszu_ut(tmp), ignore_errors=True)
+
+
+def _forraszip(chk, con, cfg0):
+    r"""A SharePointról letöltött ZIP mint forrás (eszkoztar/forraszip.py): a Windows ZIP-kezelője a hosszú
+    útvonalaknál elakad, a program a \\?\ útvonallal bontja ki; az azonosító a ZIP-en belüli útvonal."""
+    import os
+    import zipfile
+    from types import SimpleNamespace
+    from common import hosszu_ut, sima_ut
+    from eszkoztar import forraszip
+    tmp = Path(tempfile.mkdtemp(prefix="zip_"))
+    try:
+        mely = "/".join([("Közös dokumentumtár – nagyon hosszú, beszédesnek szánt mappanév " * 3).strip(),
+                         ("Folyamatok és szabályzatok gyűjteménye a teljes szervezet számára " * 2).strip()])
+        zip_ut = tmp / "Letoltes.zip"
+        minta = minta_docs()
+        with zipfile.ZipFile(zip_ut, "w", zipfile.ZIP_DEFLATED) as zf:
+            for f in sorted(minta.rglob("*")):  # a mappák is (az üres „_Csatolmányok” is: dokumentum nélküli folyamat)
+                zf.write(f, f"{mely}/{f.relative_to(minta).as_posix()}")
+            zf.writestr("../kivul.txt", "nem kerülhet a munkamappán kívülre")
+        leghosszabb = max(len(i.filename) for i in zipfile.ZipFile(zip_ut).infolist())
+        mappa = forraszip.forras(str(zip_ut))
+        chk("ZIP forrás", "a .zip forrás a ZIP melletti munkamappába bomlik ki (a ZIP-beli útvonal hossza: "
+            f"{leghosszabb} karakter)", Path(mappa) == tmp / "Letoltes.kibontva" and leghosszabb > 200, mappa)
+        chk("ZIP forrás", "a ZIP-ből a munkamappán kívülre mutató bejegyzés ('..') kimarad",
+            not (tmp / "kivul.txt").exists(), None)
+        hcon = extract.open_db(tmp / "z.db")
+        with hcon:
+            extract.sync_folder(hcon, mappa, cfg0)
+        def sorok(c, sql):
+            return [tuple(r) for r in c.execute(sql)]
+        q = "SELECT kulcs, ertek_szoveg FROM tudaselem ORDER BY kulcs"
+        chk("ZIP forrás", "ugyanazok a tudáselemek, mint a mappából; a dokumentum azonosítója a ZIP-en belüli útvonal",
+            sorok(hcon, q) == sorok(con, q) and sorok(con, q)
+            and all(f.startswith(mely + "/") for (f,) in hcon.execute("SELECT fajl FROM forrasdokumentum")),
+            [x for x in sorok(hcon, q) if x not in sorok(con, q)][:2])
+        chk("ZIP forrás", "a folyamatlista a ZIP mappaszerkezetéből (Process Landscape)",
+            [m[len(mely) + 1:] for (m,) in hcon.execute("SELECT mappa FROM folyamat ORDER BY mappa")]
+            == [m for (m,) in con.execute("SELECT mappa FROM folyamat ORDER BY mappa")], None)
+        jelolo = hosszu_ut(mappa) / "jelolo.txt"
+        jelolo.write_text("x", encoding="utf-8")
+        forraszip.forras(str(zip_ut))
+        chk("ZIP forrás", "változatlan ZIP: nem bontja ki újra", jelolo.exists(), None)
+        with zipfile.ZipFile(zip_ut, "a") as zf:
+            zf.writestr(f"{mely}/uj.txt", "új")
+        forraszip.forras(str(zip_ut))
+        chk("ZIP forrás", "megváltozott ZIP: újra kibontja, a ZIP-ben már nem szereplő fájl eltűnik",
+            not jelolo.exists() and (hosszu_ut(mappa) / mely / "uj.txt").exists(), None)
+        nev = "Szabályzatok/Pénzügy/Számla.docx".encode("utf-8").decode("cp437")
+        chk("ZIP forrás", "UTF-8 jelző nélküli ZIP-név (cp437-ként olvasva) helyesen: ékezetekkel",
+            forraszip._nev(SimpleNamespace(filename=nev, flag_bits=0)) == "Szabályzatok/Pénzügy/Számla.docx", None)
+        hcon.close()
+    finally:
+        shutil.rmtree(hosszu_ut(tmp), ignore_errors=True)
 
 
 def _duplikatumok(chk, con):
@@ -970,6 +1062,8 @@ def _tesztek():
     _megbizhatosag(chk, con, reg)
     _kontaktkartya(chk, con, reg)
     _hivatkozaskartya(chk, con, reg)
+    _hosszu_utvonal(chk, con, json.load(open(HERE / "config.json", encoding="utf-8")))
+    _forraszip(chk, con, json.load(open(HERE / "config.json", encoding="utf-8")))
     sz, lp = elem(con, "folyamatszereplok", "Érintetti kérelmek kezelése"), elem(con, "folyamatlepesek", "Érintetti kérelmek kezelése")
     chk("szereplők", "RACI PDF-ben, rácsvonalak nélkül: az oszlopok a betűk helyéből; a jobb szélső, két szavas fejléc "
         "(„Compliance csapat”) is egyben; a jelmagyarázat-sor nem mátrix",

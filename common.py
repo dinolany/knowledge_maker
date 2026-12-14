@@ -7,8 +7,10 @@ kiszámítható szabályokat használunk:
     vagy az első 6 karakterük megegyezik ("beszerzest" ~ "beszerzesi").
 Ez lefedi a ragozást és az összetett szavakat ("incidenskezeles" ~ "incidens").
 """
+import os
 import re
 import unicodedata
+from pathlib import Path
 
 STOP = set("""
 a az es s is ki kik kinek kit kie mi mit mik mikor hogyan hol hova honnan meddig
@@ -18,6 +20,34 @@ vagy de hogy mert szerint alapjan eseten soran illetve valamint vagyis on te en
 """.split())
 
 PREFIX_LEN = 6
+
+
+# ---------- hosszú útvonalak (Windows) ----------
+# A Windows alapból 260 karakternél elakad (MAX_PATH), és a LongPathsEnabled beállítás céges gépen gyakran ki van
+# kapcsolva. A \\?\ előtagú („kiterjesztett”) útvonalra ez a korlát nem vonatkozik: a fájlokat így nyitjuk meg.
+# Az adatbázisba, a riportba és a kijelzésbe az előtag nélküli útvonal kerül (sima_ut).
+_ELO, _ELO_UNC = "\\\\?\\", "\\\\?\\UNC\\"
+
+
+def hosszu_ut(p):
+    r"""Az útvonal a hosszú (\\?\ előtagú) formában, abszolútként; Windowson kívül változatlan. None -> None."""
+    if p is None:
+        return None
+    if os.name != "nt":
+        return Path(p)
+    s = str(p)
+    if s.startswith(_ELO):
+        return Path(s)
+    s = os.path.abspath(s)
+    return Path(_ELO_UNC + s[2:] if s.startswith("\\\\") else _ELO + s)
+
+
+def sima_ut(p):
+    r"""Az útvonal előtag nélkül (kijelzéshez, összevetéshez): \\?\C:\x -> C:\x, \\?\UNC\szerver\x -> \\szerver\x."""
+    s = str(p)
+    if s.startswith(_ELO_UNC):
+        return "\\\\" + s[len(_ELO_UNC):]
+    return s[len(_ELO):] if s.startswith(_ELO) else s
 
 
 def norm(s: str) -> str:

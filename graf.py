@@ -243,7 +243,7 @@ def _kartya(elemek, item, fk, tdef, szin, te, kartya=None, hibak=None):
             "fajta": kd.get("fajta"), "nev": kd.get("nev"), "pozicio": kd.get("pozicio"),
             "valtozatok": ", ".join(f"{v['szoveg']} ({v['szabaly']})" for v in valt),
             "email": kd.get("email"), "telefon": ", ".join(kd.get("telefonok") or []), "url": kd.get("url"),
-            "nev_forras": {"link": "a linkből rövidítve (nincs felirat)"}.get(kd.get("nev_forras"))}.items() if v}
+}.items() if v}
         esetek = set(tdef.get("kartya_hibak", {}))  # a kártya saját hibái (KARTYA_HIBAK)
         e["hibak"] = list({id(h): h for fo2 in kd["folyamatok"] for h in (hibak or {}).get(fo2["tudaselem"], [])
                            if h["eset"] in esetek}.values())
@@ -513,7 +513,7 @@ function folyamatPanel(f) {
       ${t.hibak.map(hibaHtml).join("")}</div>`).join("")}`;
 }
 const MEZO_NEV = {fajta: "fajta", megnevezes: "megnevezés", nev: "név", szerepkor: "szerepkör", email: "e-mail",
-                 pozicio: "pozíció (egységes)", valtozatok: "így is írják", felirat: "a forrás így nevezi", nev_forras: "név",
+                 pozicio: "pozíció (egységes)", valtozatok: "így is írják", felirat: "a forrás így nevezi",
                  telefon: "telefon", url: "cím", cimke: "címke"};
 function kartyaPanel(e) {  // kontakt / hivatkozás: maga az entitás egy kártya
   // fejben a közös, azonosító adatok; folyamatonként külön a szerep (megnevezés, szerepkör), a címkék, a forrás és a

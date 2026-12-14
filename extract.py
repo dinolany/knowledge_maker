@@ -58,9 +58,10 @@ import time
 import traceback
 from pathlib import Path
 
-from common import norm
+from common import hosszu_ut, norm
 from eszkoztar import Dokumentum, doc_type, forras_fajlok, relativ_ut, tipus_fajlhoz
 from eszkoztar.folyamatlista import folyamatok, mappa_folyamata, nev_kulcs
+from eszkoztar import forraszip
 from eszkoztar.formatumok import allapot as formatum_allapot
 from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
 import tudas
@@ -353,7 +354,7 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munk
     """Egy forrásfájl felvétele vagy frissítése. fajl: az azonosítója (a forrásmappán belüli útvonal; alapból
     fajl_azonosito). munkas: Munkas (háttérfolyamat időkorláttal); ha nincs, a fő folyamatban fut.
     Visszatérés: (művelet, részletek). művelet: uj | modositott | valtozatlan | hiba"""
-    path = Path(path)
+    path = hosszu_ut(path)  # a 260 karakternél hosszabb útvonal is (common.hosszu_ut)
     fname = fajl or fajl_azonosito(path, cfg)
     row = con.execute("SELECT id, fajl_hash, tartalom_hash FROM forrasdokumentum WHERE fajl=?", (fname,)).fetchone()
     try:
@@ -669,7 +670,7 @@ LABELS = {"uj": "ÚJ", "modositott": "MÓDOSÍTOTT", "torolt": "TÖRÖLT", "hiba
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description="Tudásbázis frissítése a forrásdokumentumokból (inkrementális).")
-    ap.add_argument("src", nargs="?", help="a forrásdokumentumok mappája (szinkron); ha nincs megadva: config.json forras_mappa")
+    ap.add_argument("src", nargs="?", help="a forrásdokumentumok mappája, vagy a SharePointról letöltött .zip; ha nincs megadva: config.json forras_mappa")
     ap.add_argument("--full", action="store_true", help="minden fájl újrafeldolgozása")
     ap.add_argument("--file", action="append", default=[], help="egy fájl felvétele / frissítése")
     ap.add_argument("--remove", action="append", default=[], help="egy fájl törlése (fájlnév)")
@@ -701,7 +702,7 @@ def main():
                     print(f"        hiányzik: {h}")
         return
     if a.tipusok:
-        mappa = a.src or forras_mappa(cfg)
+        mappa = forraszip.forras(a.src or forras_mappa(cfg))  # .zip: kibontva (eszkoztar/forraszip.py)
         if not mappa or not Path(mappa).is_dir():
             ap.error(f"a forrásmappa nem létezik: {mappa}")
         res = []
@@ -746,6 +747,8 @@ def main():
         a.src = forras_mappa(cfg)
         if not a.src:
             ap.error("nincs forrásmappa: adj meg egyet, vagy állítsd be a config.json forras_mappa értékét")
+    if a.src:
+        a.src = forraszip.forras(a.src)  # .zip: kibontva (eszkoztar/forraszip.py)
     if a.src and not Path(a.src).is_dir():
         ap.error(f"a forrásmappa nem létezik: {a.src}")
 
