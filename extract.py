@@ -60,6 +60,7 @@ import sqlite3
 import sys
 import time
 import traceback
+from collections import Counter
 from pathlib import Path
 
 from common import hosszu_ut, norm
@@ -476,6 +477,12 @@ def docx_files(src_dir, cfg=None):
     return forras_fajlok(src_dir, cfg)
 
 
+def forrastipusok(reg, csak_gyujto=False):
+    """A dokumentumtípusok, amelyekben legalább egy bekapcsolt kinyerő keres."""
+    return {tudas.forras_def(reg, t, f)["dokumentum_tipus"] for t in reg["tipusok"].values()
+            if t.get("gyujto") or not csak_gyujto for f in t["forrasok"]}
+
+
 def _eleje_cfg(cfg):
     """A nagy fájlok olvasása a 3. lépésben: ugyanannyit, mint a kategorizálás (kategoriak.json "olvasas")."""
     o = json.loads((HERE / "kategoriak.json").read_text(encoding="utf-8")).get("olvasas", {})
@@ -488,7 +495,8 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False, nagyok=None, tipusok=No
     A dokumentumot a mappán belüli útvonala azonosítja (pl. 'Szabályzatok/Pénzügy/x.pdf'): az áthelyezett fájl
     a régi helyén törlődik, az újon új dokumentum lesz. Visszatérés: {útvonal: (művelet, részletek)}.
     nagyok: {útvonal: ("eleje" | "kihagy", ok)} a kategorizálásból (elokeszites);
-    tipusok: {útvonal: (dokumentumtípus, indok)} ugyanonnan."""
+    tipusok: {útvonal: (dokumentumtípus, indok)} ugyanonnan. Amelyik típusban egyik bekapcsolt kinyerő sem keres, azt
+    a fájlt meg sem nyitjuk ("nincs_kinyero")."""
     reg = reg or tudas.load_registry()
     force = full or get_meta(con, "config_hash") != cfg_hash(cfg, reg)
     files = {relativ_ut(f, src_dir): f for f in docx_files(src_dir, cfg)}
@@ -497,6 +505,11 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False, nagyok=None, tipusok=No
     eleje = {rel: ok for rel, (mod, ok) in nagyok.items() if mod == "eleje"}
     elozo = set(json.loads(get_meta(con, "csak_eleje") or "[]"))  # ha egy fájl módja változott: újra kell olvasni
     files = {rel: f for rel, f in files.items() if rel not in kihagy}
+    kell, kell_eleje = forrastipusok(reg), forrastipusok(reg, csak_gyujto=True)
+    nem_kell = {rel: tipusok[rel][0] for rel in files if rel in (tipusok or {})
+                and tipusok[rel][0] not in (kell_eleje if rel in eleje else kell)}
+    files = {rel: f for rel, f in files.items() if rel not in nem_kell}
+    eleje = {rel: ok for rel, ok in eleje.items() if rel not in nem_kell}
     names = set(files)
     kinyerok = load_kinyerok(reg)
     changes = {}
@@ -520,6 +533,7 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False, nagyok=None, tipusok=No
     for (fname,) in con.execute("SELECT fajl FROM forrasdokumentum").fetchall():
         if fname not in names:
             changes[fname] = remove_file(con, fname)
+    changes.update({rel: ("nincs_kinyero", t) for rel, t in nem_kell.items()})
     changes.update({rel: ("kihagyva", ok) for rel, ok in kihagy.items()})
     set_meta(con, "config_hash", cfg_hash(cfg, reg))
     set_meta(con, "utolso_szinkron", now_iso())
@@ -702,7 +716,8 @@ def print_proba(res):
 
 
 LABELS = {"uj": "ÚJ", "modositott": "MÓDOSÍTOTT", "torolt": "TÖRÖLT", "hiba": "HIBA", "kihagyva": "KIHAGYVA (nagy)",
-          "valtozatlan": "változatlan", "nem_volt": "nem volt az adatbázisban"}
+          "valtozatlan": "változatlan", "nem_volt": "nem volt az adatbázisban",
+          "nincs_kinyero": "nincs hozzá kinyerő"}
 
 
 def elokeszites(mappa, cfg, kimenet=None, forras=None, kategorizal=True, ujra=False):
@@ -898,8 +913,12 @@ def main():
             print(f"  {fajl}\n       = {megtartott}")
         print()
     for fname, (action, details) in changes.items():
-        if action != "valtozatlan":
+        if action not in ("valtozatlan", "nincs_kinyero"):
             print(f"  [{LABELS[action]}] {fname}" + (f"\n       {details}" if details else ""))
+    nincs = Counter(tudas.dokumentumtipus_nev(reg, r) for m, r in changes.values() if m == "nincs_kinyero")
+    if nincs:
+        print(f"\nNem nyitottuk meg, mert egyik kinyerő sem keres bennük: {sum(nincs.values())} fájl ("
+              + ", ".join(f"{t}: {n}" for t, n in nincs.most_common()) + ")")
     problems = {k: v for k, v in report.items() if v != ["OK"]}
     if problems:
         print("\nEllenőrzés (forrásdokumentumok):")

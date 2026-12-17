@@ -157,6 +157,49 @@ def extract_teszt(tmp):
     chk("extract.py --json: a gépi kimenet tiszta JSON marad", json.loads(r.stdout)["adatbazis"], r.stdout[-200:])
 
 
+def sor_teszt(tmp):
+    """A 3. lépés csak azt a fájlt nyitja meg, amelyikben van mit keresni, és a PDF-et is csak egyszer."""
+    src, db = tmp / "sor", tmp / "sor.db"
+    cs = src / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok"
+    docx(cs / "Próba folyamatleírás.docx", "Próba folyamatleírás", "Folyamatgazda: Kiss Anna")
+    docx(cs / "Meeting minutes 2026-01-02.docx", "Meeting", "info@pelda.hu")
+    docx(cs / "Nagy jegyzőkönyv 2026-01-02.docx", "Nagy", "info@pelda.hu", toltelek=6)
+    docx(src / "02_BIR" / "SZ" / "SZ-1_X" / "SZ-1 X.docx", "X szabályzat", "info@pelda.hu")
+
+    def extract(**kapcsolok):
+        (tmp / "v.json").write_text(json.dumps(kapcsolok), encoding="utf-8")
+        r = subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(src), "--db", str(db), "--kimenet", str(tmp / "sorki"),
+                            "--vezerlo", str(tmp / "v.json")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        con = sqlite3.connect(db)
+        fajlok = {f.rsplit("/", 1)[-1] for (f,) in con.execute("SELECT fajl FROM forrasdokumentum")}
+        con.close()
+        return r, fajlok
+    r, fajlok = extract()
+    chk("sor: csak az a fájl nyílik meg a kinyeréshez, amelyikben van mit keresni", fajlok == {"Próba folyamatleírás.docx"}
+        and "[1/1]" in r.stderr and "egyik kinyerő sem keres bennük: 3 fájl (Jegyzőkönyv: 2, SZ (szabályzat): 1)" in r.stdout,
+        (fajlok, r.stdout[-900:], r.stderr[-600:]))
+    r, fajlok = extract(kategorizalas="N")
+    chk("sor: kikapcsolt kategorizálásnál a korábbi típusok szerint", fajlok == {"Próba folyamatleírás.docx"}
+        and r.stderr.count(".docx ...") == 1, r.stderr)
+    r, fajlok = extract(kinyerok={k: "N" for k in ("folyamatfelelos", "folyamatlepesek", "folyamatszereplok", "folyamatkontakt",
+                                                   "folyamathivatkozas", "folyamatraci", "folyamatabra")})
+    chk("sor: ha minden kinyerő ki van kapcsolva, semmit sem nyit meg", r.returncode == 0 and not fajlok
+        and ".docx ..." not in r.stderr, (fajlok, r.stderr[-600:]))
+
+    import pdfplumber
+    from eszkoztar.dokumentum import Dokumentum
+    from extract import candidates, load_kinyerok
+    import tudas
+    reg, eredeti, n = tudas.load_registry(kapcsolok={}), pdfplumber.open, []
+    pdfplumber.open = lambda *a, **k: n.append(1) or eredeti(*a, **k)
+    try:
+        cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))
+        candidates(Dokumentum(tmp / "hosszu.pdf", cfg, tipus=("folyamatleiras", "")), reg, load_kinyerok(reg))
+    finally:
+        pdfplumber.open = eredeti
+    chk("sor: egy PDF egyszer nyílik meg, akárhány kinyerő fut rajta", len(n) == 1, n)
+
+
 def vezerlo_teszt(tmp):
     """vezerlo.json: lépések, adatbázistörlés, kinyerők ki- és bekapcsolása."""
     src, ki, db = tmp / "vz", tmp / "vzki", tmp / "vz.db"
@@ -337,6 +380,7 @@ def main():
         extract_teszt(tmp)
         nagy_teszt(tmp)
         vezerlo_teszt(tmp)
+        sor_teszt(tmp)
 
         chk("teljes dátum: formák", all(teljes_datum(x) == "2026-01-02" for x in
             ("x 20260102", "2026-01-02", "2026.01.02.", "2026_01_02 x", "02.01.2026", "2026. 01. 02.")))

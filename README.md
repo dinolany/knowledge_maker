@@ -425,7 +425,7 @@ A `py extract.py` teljes futásának kapcsolói, `"Y"` vagy `"N"`:
 
 | Kapcsoló | Mit tesz | Alap |
 |---|---|---|
-| `kategorizalas` | 2. lépés: `kategoriak.html` és `.csv`. `N` esetén csak a nagy fájlokba néz bele, hogy a kinyerők ne dolgozzák fel őket végig | Y |
+| `kategorizalas` | 2. lépés: `kategoriak.html` és `.csv`. `N` esetén csak a nagy fájlokba néz bele, hogy a kinyerők ne dolgozzák fel őket végig; a többi fájl típusát a korábbi kategorizálásból veszi, ha van | Y |
 | `kinyeres` | 3. lépés. `N`: az adatbázis és a tudásbázis kimenete változatlan | Y |
 | `adatbazis_torlese` | a 3. lépés előtt törli a `szabalyzat.db`-t, és üresről indul. Futás után vissza kell állítani `N`-re | N |
 | `minden_ujra` | minden fájl újraolvasása (mint a `--full`), a kategorizálásnál is | N |
@@ -453,7 +453,7 @@ Az `extract.py` teljes futása három lépés:
 
 1. **Mappaszerkezet:** létrejön a három landscape (folyamat, szabályzat, security) és az objektumaik.
 2. **Kategorizálás:** minden fájlba belenéz egy kicsit, és megmondja a típusát. A `kategoriak.html` már itt elkészül.
-3. **Kinyerők.**
+3. **Kinyerők.** Csak azokat a fájlokat nyitja meg, amelyeknek a típusában legalább egy bekapcsolt kinyerő keres. Egy fájlt egyszer olvas be, és amíg a memóriában van, minden hozzá tartozó kinyerő lefut rajta. A többi (pl. SZ, ISS, jegyzőkönyv) csak a kategóriák között látszik, az adatbázisba nem kerül.
 
 Az első két lépés önállóan is futtatható (`kategorizalas.py`): a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A 3. lépés ugyanezt a típust használja. Két független kérdés:
 

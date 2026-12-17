@@ -208,7 +208,8 @@ def olvas(path, cfg):
     import pdfplumber
     pcfg = cfg.get("pdf", {})
     fej_sav, lab_sav = pcfg.get("elofej_sav", 0.07), pcfg.get("elolab_sav", 0.07)
-    elemek, ocr_oldalak, kihagyott, kepek = [], [], [], 0
+    from kinyerok._raci import pdf_oldal
+    elemek, ocr_oldalak, kihagyott, kepek, raci = [], [], [], 0, []
     with pdfplumber.open(path) as pdf:
         oldalszam = len(pdf.pages)  # a teljes, akkor is, ha csak az első oldalakat olvassuk (max_oldal: kategorizalas.py)
         for n, page in enumerate(pdf.pages[:pcfg.get("max_oldal")], start=1):
@@ -223,6 +224,10 @@ def olvas(path, cfg):
                 else:
                     kihagyott.append(n)
                 continue
+            try:  # a rácsvonal nélküli RACI-hoz a szavak helye kell: most, amíg az oldal nyitva van (kinyerok/_raci.py)
+                raci += filter(None, [pdf_oldal(page, n)])
+            except Exception:  # sérült oldal: nincs mátrix
+                pass
             tablak = page.find_tables()
             dobozok = [t.bbox for t in tablak]
 
@@ -262,5 +267,5 @@ def olvas(path, cfg):
     figy = [f"szkennelt oldal(ak) OCR nélkül kimaradt(ak): {', '.join(map(str, kihagyott))}. oldal "
             f"(az OCR ki van kapcsolva vagy nem elérhető: config.json formatumok.kep)"] if kihagyott else []
     return elemek, {"oldal_ismert": True, "oldal_nev": "oldal", "modositva": modositva, "ocr_oldalak": ocr_oldalak,
-                    "oldalszam": oldalszam, "kepek": kepek,
+                    "oldalszam": oldalszam, "kepek": kepek, "raci_szavak": raci,
                     "figyelmeztetesek": figy}

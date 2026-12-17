@@ -68,7 +68,7 @@ def _csak_eleje(j, b, szabalyok):
 
 
 def felmeres(mappa, cfg, szabalyok, tar_ut=None, ujra=False, csak_nagy=False):
-    """Minden (csak_nagy: csak a nagy) fájl jellemzői: mindegyikbe belenéz, de csak egy kicsit (kategoriak.json "olvasas").
+    """Minden (csak_nagy: csak a nagy és a már ismert) fájl jellemzői: mindegyikbe belenéz, de csak egy kicsit (kategoriak.json "olvasas").
     tar_ut: gyorsítótár (méret + módosítás ideje szerint)."""
     olvasas = szabalyok.get("olvasas", {})
     from extract import Munkas
@@ -84,7 +84,9 @@ def felmeres(mappa, cfg, szabalyok, tar_ut=None, ujra=False, csak_nagy=False):
             pass
     lista, uj = fajlok(mappa), {}
     if csak_nagy:
-        lista = [(rel, f) for rel, f in lista if _nagy(f.stat().st_size, szabalyok)]
+        def ismert(rel, st):  # a korábbi kategorizálásból, megnyitás nélkül
+            return rel in tar and tar[rel]["jel"] == [st.st_size, st.st_mtime_ns]
+        lista = [(rel, f) for rel, f in lista if _nagy((st := f.stat()).st_size, szabalyok) or ismert(rel, st)]
     munkas, korlat = Munkas(cfg, olvasas, fo=_munkas), olvasas.get("idokorlat_mp", 60)
     try:
         for i, (rel, f) in enumerate(lista, 1):
@@ -297,8 +299,9 @@ def landscapek(mappa, cfg):
 
 
 def csak_nagyok(mappa, cfg, szabalyok, ki, ujra=False):
-    """Ha a kategorizálás ki van kapcsolva: csak a nagy fájlokba néz bele, hogy a kinyerők ne rágják végig őket.
-    Visszatérés, mint a futas()-é, de csak a nagy fájlokról."""
+    """Ha a kategorizálás ki van kapcsolva: csak a nagy fájlokba néz bele, hogy a kinyerők ne rágják végig őket;
+    a többi típusa a korábbi kategorizálásból, ha volt és a fájl azóta nem változott.
+    Visszatérés, mint a futas()-é, de csak ezekről a fájlokról."""
     jell = felmeres(mappa, cfg, szabalyok, ki and Path(ki) / "kategoriak_gyorsitotar.json", ujra, csak_nagy=True)
     bes = [besorol(j, szabalyok) for j in jell]
     return ({j["fajl"]: m for j, b in zip(jell, bes) if (m := _csak_eleje(j, b, szabalyok))},

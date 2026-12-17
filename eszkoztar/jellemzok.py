@@ -15,7 +15,7 @@ from pathlib import Path
 
 from common import norm
 
-VERZIO = 1            # ha a rekord tartalma változik: növelni kell (a gyorsítótár elavul)
+VERZIO = 2            # ha a rekord tartalma változik: növelni kell (a gyorsítótár elavul)
 SZOVEG_MAX = 30000    # ennyi karakter kerül a rekordba
 SZO_PER_OLDAL = 500   # Word: becslés, ha a fájl nem tárolja az oldalszámot
 SOK_LEPES = 5
@@ -70,14 +70,6 @@ def _pptx_szamozott(path):
         return sum(z.read(n).count(b"buAutoNum") for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n))
 
 
-def _van_raci(doc, oldalak):
-    from kinyerok import _raci
-    if doc.formatum == "pdf" and (oldalak or 0) > 10:  # a rácsvonal nélküli keresés az egész PDF-et végigolvasná
-        return bool(_raci._tablakbol([(t.hely, t.sorok, t.racs) for t in doc.elemek()
-                                      if t.tipus == "tablazat" and t.sorok]))
-    return bool(_raci.matrix(doc))
-
-
 def tartalmi(doc, path):
     """A beolvasott dokumentum (Dokumentum) jellemzői."""
     torzs = list(doc.elemek())
@@ -97,7 +89,8 @@ def tartalmi(doc, path):
         kepek = doc.meta.get("kepek", 0)
     cellak = [c for e in torzs if e.tipus == "tablazat" for r in e.sorok or [] for c in r]
     ures = sum(not (c or "").strip() for c in cellak)
-    raci = _van_raci(doc, oldalak)
+    from kinyerok import _raci
+    raci = bool(_raci.matrix(doc))
     alakzatok = [e for e in doc._elemek if e.tipus == "alakzat"]
     abra = len(alakzatok) >= 2 and any(e.tipus == "kapcsolat" for e in doc._elemek)
     # a rajz feliratai nem „más szöveg”: Visiónál a törzsben vannak, PDF-nél az ábra a törzs szövegét ismétli
