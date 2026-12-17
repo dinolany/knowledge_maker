@@ -44,6 +44,11 @@ def load_registry(path=REGISTRY_PATH, kapcsolok=None):
     kapcsolok: {típuskód: bool}, a vezerlo.json "kinyerok" része (alapból onnan); a kikapcsolt típus kimarad, és
     az a más típusnál lévő ellenőrzés is, amely vele vetne össze."""
     reg = json.load(open(path, encoding="utf-8"))
+    from eszkoztar.kategoria import alap_szabalyok
+    nevek = {k["kod"]: k["nev"] for k in alap_szabalyok()["kategoriak"]}  # a dokumentumtípus neve mindenhol a kategóriáé
+    for kod, f in reg["forrasok"].items():
+        if kod == f["dokumentum_tipus"] and kod in nevek:
+            f["megnevezes"] = nevek[kod]
     if kapcsolok is None:
         from eszkoztar.vezerlo import betolt
         kapcsolok = betolt()["kinyerok"]

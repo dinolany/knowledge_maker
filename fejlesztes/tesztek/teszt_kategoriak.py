@@ -129,7 +129,7 @@ def objektum_teszt(tmp):
     ob = {t["nev"]: t for t in json.loads((tmp / "ki3" / "objektumok.json").read_text(encoding="utf-8"))}
     szab = {x["nev"]: x for x in ob["Szabályzat landscape"]["objektumok"]}
     chk("gráf füleihez: objektumok a befoglalójukkal, kategóriánként a dokumentumaik, és ami objektumon kívül van",
-        list(ob) == ["Szabályzat landscape", "Security landscape"] and len(szab) == 4 and len(ob["Security landscape"]["objektumok"]) == 2
+        list(ob) == ["Folyamat landscape", "Szabályzat landscape", "Security landscape"] and len(szab) == 4 and len(ob["Security landscape"]["objektumok"]) == 2
         and szab["UT-034 Elszámolás"]["szulo"] == szab["SZ-PU-001"]["id"]
         and [d[1] for d in szab["SZ-012 Beszerzés"]["dok"]] == [["Szabályzat melléklet"], ["SZ"]]
         and [d[0] for d in ob["Szabályzat landscape"]["kivul"]] == ["02_BIR/SZ/gazdátlan.docx"], ob)
@@ -233,6 +233,8 @@ def hibrid_teszt(tmp):
     cs = src / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok"
     for nev, mb in (("Kézikönyv, folyamatleírás, űrlap sablon.docx", 0), ("Nagy folyamatleírás kézikönyv.docx", 6)):
         docx(cs / nev, "Próba", "Folyamatgazda: Kiss Anna", "Helpdesk: helpdesk@pelda.hu", toltelek=mb)
+    docx(cs / "Igénylő.docx", "Valami", "Szöveg.")
+    (cs / "lista.html").write_text("<html><body><p>adat</p></body></html>", encoding="utf-8")
     r = subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(src), "--db", str(db), "--kimenet", str(ki)],
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
     con = sqlite3.connect(db)
@@ -244,9 +246,16 @@ def hibrid_teszt(tmp):
         (jel, r.stderr[-600:]))
     mx = json.loads((ki / "kategoriak.html").read_text(encoding="utf-8").split("var MATRIX=", 1)[1].split(";\n", 1)[0])
     f = next(f for f in mx[0]["sorok"][0]["f"] if f[0].startswith("Kézik"))
+    gr = json.loads((ki / "tudasgraf.html").read_text(encoding="utf-8").split("const DATA = ", 1)[1].split(";\n", 1)[0])
+    dk = {d["nev"]: (d["kat"], d["megnyitva"]) for d in gr["dokumentumok"].values()}
+    chk("gráf: a folyamat minden dokumentuma a saját kategóriáival; a besorolatlan az, nem BIC-ábra; a nem megnyitott is látszik",
+        dk == {"Kézikönyv, folyamatleírás, űrlap sablon.docx": (["Kérvény / űrlap", "User guide", "Folyamatleírás"], True),
+               "Nagy folyamatleírás kézikönyv.docx": (["Nagy felhasználói segédlet", "Folyamatleírás"], True),
+               "lista.html": ([], True), "Igénylő.docx": (["Kérvény / űrlap"], False)}
+        and len(gr["folyamatok"][0]["dokumentumok"]) == 4, dk)
     chk("hibrid: a mátrixban minden oszlopánál, az összesítőben minden kategóriánál",
         [mx[0]["oszlopok"][x] for x in f[2]] == ["Kérvény / űrlap", "User guide", "Folyamatleírás"]
-        and "2 fájl, ebből 2 besorolva" in (ki / "kategoriak.html").read_text(encoding="utf-8"), (mx[0]["oszlopok"], f))
+        and "4 fájl, ebből 3 besorolva" in (ki / "kategoriak.html").read_text(encoding="utf-8"), (mx[0]["oszlopok"], f))
 
 
 def sor_teszt(tmp):

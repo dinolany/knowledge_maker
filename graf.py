@@ -14,7 +14,7 @@ Folyamatközpontú tudásgráf (tulajdonsággráf eredetkövetéssel):
 
 Három fül: Folyamatok (az alábbi két nézettel), Szabályzatok (SZ, UT, IE) és Security (ISS, CSD). A két utóbbi NEM az
 adatbázisból jön, hanem a kategorizálás kimenetéből (kimenet/objektumok.json): az objektumok és a dokumentumaik,
-kategóriánként színezve; tudáselem még nincs hozzájuk.
+kattintásra kategóriánként; tudáselem még nincs hozzájuk.
 
 A Folyamatok két nézete:
   Áttekintés     a folyamatok (szín: Process Landscape terület) és a közös entitások: mely folyamatokat köt össze
@@ -40,6 +40,7 @@ from pathlib import Path
 
 from common import norm
 from eszkoztar.folyamatlista import folyamat_kulcs
+from eszkoztar.objektumlista import FOLYAMAT_TERULET
 import tudas
 
 HERE = Path(__file__).parent
@@ -47,9 +48,8 @@ HERE = Path(__file__).parent
 ELEM_AZONOSITO = ("szerepkor", "url", "megnevezes", "nev", "email")
 EL_MINOSITO = ("szerep",)
 
-TIPUS_SZINEK = ["#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#4f46e5"]  # tudáselem-típusonként
+TIPUS_SZINEK = ["#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#1d4ed8", "#a16207", "#0f766e", "#be123c", "#475569"]  # tudáselem-típusonként
 TERULET_SZINEK = ["#2563eb", "#0d9488", "#9333ea", "#ea580c", "#db2777", "#65a30d", "#0891b2", "#b45309", "#4f46e5"]
-DOK_SZINEK = ["#1d4ed8", "#0f766e", "#7e22ce", "#c2410c", "#be185d", "#4d7c0f", "#0e7490", "#a16207", "#475569"]
 
 
 FULEK = [  # a Folyamatok melletti fülek: (kód, cím, a config.json objektumlista "terulet" neve, mik az objektumai)
@@ -65,9 +65,31 @@ def objektum_fulek(path):
         mikor = time.strftime("%Y.%m.%d %H:%M", time.localtime(Path(path).stat().st_mtime))
     except (OSError, ValueError):
         t, mikor = {}, ""
-    return {"van_objektum": bool(t), "kategorizalva": mikor, "kat_szinek": KAT_SZINEK,
+    return {"van_objektum": bool(t), "kategorizalva": mikor, "kat_szinek": KAT_SZINEK, "ob_szinek": TERULET_SZINEK,
             "fulek": [{"kod": k, "cim": c, "mi": mi, "objektumok": t.get(n, {}).get("objektumok", []),
                        "kivul": t.get(n, {}).get("kivul", [])} for k, c, n, mi in FULEK]}
+
+
+def dokumentumok_kategoriai(g, path):
+    """A folyamatok dokumentumai a kategorizálásból (kimenet/objektumok.json): a folyamat mappájának MINDEN fájlja, a kategóriáival; az is, amelyiket a
+    kinyerés nem nyitotta meg (a kategóriájában egyik kinyerő sem keres). Az üres kategórialista: besorolatlan."""
+    tovabbi = g.pop("tovabbi_dokumentumok", {})
+    try:
+        t = next(x for x in json.loads(Path(path).read_text(encoding="utf-8")) if x["nev"] == FOLYAMAT_TERULET)
+    except (OSError, ValueError, StopIteration):
+        return g
+    mappak = {f["mappa"]: f for f in g["folyamatok"]}
+    for o in t["objektumok"]:
+        for fajl, kat in o["dok"]:
+            d = g["dokumentumok"].get(fajl)
+            if d:
+                d["kat"] = kat
+            elif o["id"] in mappak:
+                g["dokumentumok"][fajl] = {**tovabbi.get(fajl, {"id": fajl, "nev": fajl.rsplit("/", 1)[-1], "megnyitva": False,
+                                                                "figyelmeztetes": []}), "kat": kat}
+                mappak[o["id"]]["dokumentumok"].append(fajl)
+    g["folyamaton_kivul"] = t["kivul"]
+    return g
 
 
 def _elem_kulcs(item):
@@ -120,12 +142,12 @@ def build_graph(con, reg=None):
 
     # dokumentumok
     dokumentumok = {}
-    dok_tipusok = sorted({r[0] or "" for r in con.execute("SELECT DISTINCT dokumentum_tipus FROM forrasdokumentum")})
     for d in con.execute("SELECT * FROM forrasdokumentum"):
         dokumentumok[d["fajl"]] = {
             "id": d["fajl"], "nev": d["fajl"].rsplit("/", 1)[-1], "tipus": d["dokumentum_tipus"],
-            "tipus_nev": tudas.dokumentumtipus_nev(reg, d["dokumentum_tipus"]),
-            "szin": DOK_SZINEK[dok_tipusok.index(d["dokumentum_tipus"] or "") % len(DOK_SZINEK)],
+            # kat: a kategóriái (kategoriak.json); a kategorizálás pontosítja (dokumentumok_kategoriai)
+            "kat": [tudas.dokumentumtipus_nev(reg, t).split(" (")[0] for t in (d["dokumentum_tipus"] or "").split("+") if t],
+            "megnyitva": True, "duplikatum": bool(d["duplikatum"]), "kereses": tudas.dokumentumtipus_nev(reg, d["dokumentum_tipus"]),
             "cim": d["cim"], "datum": d["datum"], "azonosito": d["azonosito"],
             "figyelmeztetes": ([f"DUPLIKÁTUM: ugyanaz a tartalom, mint {d['duplikatum']} (könnyebben olvasható "
                                 f"formátum vagy frissebb), ezért ezt nem dolgozzuk fel"] if d["duplikatum"] else [])
@@ -137,7 +159,7 @@ def build_graph(con, reg=None):
         f = folyamatok.get(s["folyamat_kulcs"])
         if not f:
             continue
-        f["dokumentumok"] = [x for fs in s["dokumentumok"].values() for x in fs if x in dokumentumok]
+        f["dokumentumok"] = list(dict.fromkeys(x for fs in s["dokumentumok"].values() for x in fs if x in dokumentumok))  # a hibrid egyszer
         for h in s["hianyzo"]:
             for tk in h["nem_kereshetok"]:
                 nincs_dok[(f["id"], tk)].append(h["megnevezes"])
@@ -220,6 +242,7 @@ def build_graph(con, reg=None):
         "teruletek": [{"nev": t, "szin": TERULET_SZINEK[i % len(TERULET_SZINEK)]} for i, t in enumerate(teruletek)],
         "folyamatok": list(folyamatok.values()),
         "dokumentumok": {k: v for k, v in dokumentumok.items() if k in hasznalt},
+        "tovabbi_dokumentumok": {k: v for k, v in dokumentumok.items() if k not in hasznalt},  # pl. duplikátum
         "elemek": list(elemek.values()),
         "egyeb_hibak": egyeb_hibak,
     }
@@ -317,12 +340,13 @@ HTML = r"""<!DOCTYPE html>
   #bar h1 { font-size:15px; margin:0 6px 0 0; }
   .btn { border:1px solid var(--line); background:#fff; border-radius:8px; padding:4px 10px; cursor:pointer; font:inherit; }
   .btn:hover { background:#f1f5f9; } .btn.primary { background:#2563eb; color:#fff; border-color:#2563eb; }
-  #filters { display:contents; }
+  #filters { display:flex; gap:8px; flex-wrap:wrap; flex:1 1 320px; max-height:66px; overflow-y:auto; }  /* sok terület: görgethető, ne takarja ki a gráfot */
   .chip { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--line); border-radius:999px;
           padding:2px 9px; font-size:12.5px; cursor:pointer; user-select:none; background:#fff; white-space:nowrap; }
   .chip.off { opacity:.4; } .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
   #q { padding:5px 10px; border:1px solid var(--line); border-radius:8px; min-width:190px; font:inherit; }
   #panel { border-left:1px solid var(--line); background:#fff; overflow:auto; padding:18px 18px 40px; }
+  #panel { overflow-wrap:anywhere; }
   #panel h2 { margin:0 0 4px; font-size:18px; } #panel h3 { margin:18px 0 6px; font-size:12px; text-transform:uppercase;
           color:var(--muted); letter-spacing:.05em; }
   .meta { color:var(--muted); font-size:12.5px; } .mono { font-family:Consolas,monospace; font-size:12px; word-break:break-all; }
@@ -415,8 +439,8 @@ svg.addEventListener("pointerdown", ev => { if (drag) return; pan = [ev.clientX 
 svg.addEventListener("pointermove", ev => { if (drag) { [drag.x, drag.y] = toWorld(ev); nezet === "objektum" ? obRender() : ovRender(); }
   else if (pan) { view.x = ev.clientX - pan[0]; view.y = ev.clientY - pan[1]; applyView(); } });
 svg.addEventListener("pointerup", () => { drag = null; pan = null; svg.style.cursor = "grab"; });
-function fitBox(x0, y0, x1, y1) { const top = Math.max(70, bar.offsetHeight + 36), pad = 40;
-  const k = Math.min((W() - 2 * pad) / Math.max(1, x1 - x0), (H() - top - pad) / Math.max(1, y1 - y0), 1.6);
+function fitBox(x0, y0, x1, y1) { const top = Math.min(Math.max(70, bar.offsetHeight + 36), H() * .4), pad = 40;  // a sáv sosem veheti el a gráf helyét
+  const k = Math.max(.03, Math.min((W() - 2 * pad) / Math.max(1, x1 - x0), (H() - top - pad) / Math.max(1, y1 - y0), 1.6));
   view = {k, x: (W() - (x1 - x0) * k) / 2 - x0 * k, y: top + (H() - top - pad - (y1 - y0) * k) / 2 - y0 * k}; applyView(); }
 
 // ================= ÁTTEKINTÉS: folyamatok és közös entitások =================
@@ -523,6 +547,7 @@ function attekintesPanel() {
     <h3>Leggyakoribb közös entitások</h3><ul class=lista>${kozos.sort((a, b) => b.kapcsolatok.length - a.kapcsolatok.length).slice(0, 12)
       .map(e => `<li><a class=link onclick="ovValaszt(OV.byId['e:${e.id}'])">${esc(e.label)}</a> <span class=meta>${new Set(e.kapcsolatok.map(k => k.folyamat)).size} folyamat</span></li>`).join("") || "<li class=meta>nincs</li>"}</ul>
     ${DATA.egyeb_hibak.length ? `<h3>Folyamathoz nem köthető hibák (${DATA.egyeb_hibak.length})</h3>` + DATA.egyeb_hibak.map(hibaHtml).join("") : ""}
+    ${(DATA.folyamaton_kivul || []).length ? `<h3>Egyik folyamat mappájában sincs benne: ${DATA.folyamaton_kivul.length} fájl</h3><details><summary class=link>Lista</summary>${dokLista(DATA.folyamaton_kivul)}</details>` : ""}
     <h3>Jelmagyarázat</h3><div class=meta>kör = folyamat (mérete: hány tudáselem van meg; szaggatott, üres: egy sincs) ·
     piros keret + szám = hibák · sárga = közös entitás · él színe = a tudáselem típusa · görgő: nagyítás, húzás: mozgatás</div>`;
 }
@@ -610,6 +635,9 @@ svg.addEventListener("click", () => { if (nezet === "attekintes") ovValaszt(null
 
 // ================= FOLYAMATNÉZET: Dokumentumok -> Tudáselemek -> Entitások =================
 let FN = null;
+const katNev = d => d.kat.length ? d.kat.join(" + ") : BESNEK;
+// mi lett a dokumentummal a kinyeréskor: jött belőle adat | kerestek benne, de nem volt | a kategóriájában egyik kinyerő sem keres
+const dokSors = (d, adott) => adott ? "" : d.duplikatum ? " · duplikátum" : d.megnyitva ? " · nincs benne adat" : " · nem keresünk benne";
 function folyamatNezet(fk) {
   const f = F[fk]; if (!f) return;
   nezet = "folyamat"; fulJelol("folyamatok"); history.replaceState(null, "", "#f=" + encodeURIComponent(fk));
@@ -621,7 +649,7 @@ function folyamatNezet(fk) {
   // dokumentumok: előbb amelyik forrás, utána a többi típus szerint
   const forras = new Set(f.tudaselemek.flatMap(t => t.jeloltek.map(j => j.fajl)));
   const doks = f.dokumentumok.map(id => DATA.dokumentumok[id]).filter(Boolean)
-    .sort((a, b) => (forras.has(b.id) - forras.has(a.id)) || a.tipus_nev.localeCompare(b.tipus_nev) || a.nev.localeCompare(b.nev));
+    .sort((a, b) => (forras.has(b.id) - forras.has(a.id)) || (b.megnyitva - a.megnyitva) || (!a.kat.length - !b.kat.length) || katNev(a).localeCompare(katNev(b)) || a.nev.localeCompare(b.nev));
   const entIds = []; f.tudaselemek.forEach(t => t.elemek.forEach(x => { if (!entIds.includes(x.id)) entIds.push(x.id); }));
   const DH = 46, TH = 70, EH = 36, GAP = 12;
   const mag = [doks.length * (DH + GAP), f.tudaselemek.length * (TH + GAP), entIds.length * (EH + GAP)], max = Math.max(...mag, 100);
@@ -633,7 +661,7 @@ function folyamatNezet(fk) {
     const c = el("g", {class: "card", transform: `translate(${x},${y})`, style: "cursor:pointer"}, ng);
     el("rect", {class: "box", width: w, height: h, rx: 10, fill: opts.fill || "#fff", stroke: opts.stroke || "#e2e8f0",
                 "stroke-width": opts.sw || 1, "stroke-dasharray": opts.dash || "", opacity: opts.opacity || 1}, c);
-    if (opts.csik) el("rect", {width: 5, height: h, rx: 2.5, fill: opts.csik}, c);
+    [].concat(opts.csik || []).forEach((sz, i, m) => el("rect", {y: i * h / m.length, width: 5, height: h / m.length, rx: m.length > 1 ? 0 : 2.5, fill: sz}, c));
     (opts.sorok || []).forEach((s, i) => el("text", {x: 14, y: 18 + i * 16, class: i ? "cimke" : "", style: i ? "" : "font-size:13px;font-weight:600;fill:#0f172a"}, c).textContent = s);
     if (opts.jel) { el("rect", {x: w - opts.jel.w - 10, y: 8, width: opts.jel.w, height: 18, rx: 9, fill: opts.jel.bg}, c);
       el("text", {x: w - opts.jel.w / 2 - 10, y: 21, "text-anchor": "middle", style: `font-size:10.5px;fill:${opts.jel.fg}`}, c).textContent = opts.jel.t; }
@@ -644,8 +672,8 @@ function folyamatNezet(fk) {
     FN.kartyak[id] = {g: c, x, y, w, h};
   };
   doks.forEach((d, i) => kartya("d:" + d.id, X.dok, y0(0) + i * (DH + GAP), DW, DH, {
-    csik: d.szin, opacity: forras.has(d.id) ? 1 : .75, dash: forras.has(d.id) ? "" : "4 3",
-    sorok: [rov(d.nev, 38), d.tipus_nev + (forras.has(d.id) ? "" : " · nem forrás")], title: d.id }));
+    csik: d.kat.length ? d.kat.map(k => KAT_SZIN[k]) : "#cbd5e1", opacity: forras.has(d.id) ? 1 : .75, dash: forras.has(d.id) ? "" : "4 3",
+    sorok: [rov(d.nev, 38), rov(katNev(d) + dokSors(d, forras.has(d.id)), 48)], title: d.id + "\n" + katNev(d) + dokSors(d, forras.has(d.id)) }));
   const JEL = {megbizhato: {t: "elsődleges", bg: "#dcfce7", fg: "#166534", w: 70}, potolt: {t: "gyengébb forrás", bg: "#fef9c3", fg: "#854d0e", w: 96},
                hianyzik: {t: "nincs benne", bg: "#fee2e2", fg: "#991b1b", w: 78}, nincs_dokumentum: {t: "nincs dokumentum", bg: "#f1f5f9", fg: "#475569", w: 104}};
   f.tudaselemek.forEach((t, i) => { const van = t.allapot === "megbizhato" || t.allapot === "potolt";
@@ -690,12 +718,13 @@ function fnValaszt(id) {
   const [tip, kulcs] = [id.slice(0, 1), id.slice(2)];
   if (tip === "d") { const d = DATA.dokumentumok[kulcs];
     const ad = FN.f.tudaselemek.filter(t => t.jeloltek.some(j => j.fajl === kulcs));
-    panel.innerHTML = `<div class=meta>dokumentum · ${esc(d.tipus_nev)}</div><h2>${esc(d.nev)}</h2><div class="mono meta">${esc(d.id)}</div>
+    panel.innerHTML = `<div class=meta>dokumentum · ${esc(katNev(d))}</div><h2>${esc(d.nev)}</h2><div class="mono meta">${esc(d.id)}</div>
+      ${!d.kat.length && d.megnyitva && d.kereses ? `<p class=meta>Egyik kategória sem igaz rá. A helye vagy a neve miatt átmenetileg úgy kerestünk benne, mintha ez lenne: ${esc(d.kereses)}.</p>` : ""}
       <p>${esc(d.cim || "")}</p><div class=meta>dátum: ${esc(d.datum || "?")}${d.azonosito ? " · azonosító: " + esc(d.azonosito) : ""}</div>
       <h3>Ezekhez a tudáselemekhez ad adatot</h3>${ad.length ? ad.map(t => { const j = t.jeloltek.find(x => x.fajl === kulcs);
         return `<div class=te><b>${esc(t.megnevezes)}</b> ${j.fajl === t.forras_fajl ? '<span class="allapot megbizhato">ebből lett</span>' : '<span class=allapot>további jelölt</span>'}
           <div class=meta>${esc(j.hely || "")}</div><div class=ertek>${esc(rov(j.ertek_szoveg, 400))}</div></div>`; }).join("")
-        : "<div class=meta>Egyik kinyerő sem olvas belőle (nem forrásdokumentum).</div>"}
+        : `<div class=meta>${d.duplikatum ? "Egyikhez sem: duplikátum, a másik példányát dolgoztuk fel." : d.megnyitva ? "Egyikhez sem: a kinyerők megnézték, de nem találtak benne adatot." : "Egyikhez sem: a kategóriájában egyik bekapcsolt kinyerő sem keres, ezért a kinyerés nem nyitotta meg."}</div>`}
       ${d.figyelmeztetes.length ? "<h3>Figyelmeztetések</h3>" + d.figyelmeztetes.map(w => `<div class=meta>• ${esc(w)}</div>`).join("") : ""}`;
   } else if (tip === "t") { const t = FN.f.tudaselemek.find(x => x.kulcs === kulcs);
     panel.innerHTML = `<div class=meta>tudáselem · ${esc(fnev(FN.f))}</div><h2>${esc(t.megnevezes)}</h2>${allapotChip(t)}
@@ -712,12 +741,13 @@ function fnValaszt(id) {
   } else { panel.innerHTML = entitasPanel(E[kulcs]); }
 }
 
-// ================= SZABÁLYZATOK, SECURITY: objektumok a mappaszerkezetből, körülöttük a dokumentumaik =================
-// nagy kör = szabályzat / utasítás / irányelv; a kis körök a dokumentumai, a kategória színével (hibrid: több színű);
+// ================= SZABÁLYZATOK, SECURITY: objektumok a mappaszerkezetből =================
+// kör = szabályzat / utasítás / irányelv, a típusa színével (mérete: hány dokumentuma van); a dokumentumok a panelen;
 // vonal = az egyik objektum mappája a másikban van. Tudáselem még nincs hozzájuk.
-const KAT_SZIN = {};  // a leggyakoribb kategóriák kapnak színt, a két fülön ugyanazt; a többi szürke
-(function () { const db = {};
-  DATA.fulek.forEach(t => t.objektumok.forEach(o => o.dok.forEach(d => d[1].forEach(k => db[k] = (db[k] || 0) + 1))));
+const KAT_SZIN = {};  // a leggyakoribb kategóriák kapnak színt, mindhárom fülön ugyanazt; a többi szürke
+(function () { const db = {}, szamol = k => db[k] = (db[k] || 0) + 1;
+  DATA.fulek.forEach(t => t.objektumok.forEach(o => o.dok.forEach(d => d[1].forEach(szamol))));
+  Object.values(DATA.dokumentumok).forEach(d => d.kat.forEach(szamol));
   Object.keys(db).sort((a, b) => db[b] - db[a] || a.localeCompare(b)).forEach((k, i) => KAT_SZIN[k] = DATA.kat_szinek[i] || "#94a3b8"); })();
 const BESNEK = "Besorolatlan", katok = d => d[1].length ? d[1] : [BESNEK];
 const fajlnev = p => p.split("/").pop();
@@ -725,23 +755,25 @@ let OB = null;  // a megnyitott fül gráfja
 const OBK = {};
 function obEpit(t) {
   const tipusok = [...new Set(t.objektumok.map(o => o.tipus))], byId = {};
-  const nodes = [...t.objektumok].sort((a, b) => a.nev.localeCompare(b.nev, "hu", {numeric: true})).map(o => { const pont = [];
-    let db = 0, sugar = 27;  // a dokumentumok gyűrűkben a kör körül
-    while (db < o.dok.length) { const fer = Math.min(o.dok.length - db, Math.floor(2 * Math.PI * sugar / 10));
-      for (let j = 0; j < fer; j++) { const a = 2 * Math.PI * j / fer - Math.PI / 2; pont.push([sugar * Math.cos(a), sugar * Math.sin(a)]); }
-      db += fer; sugar += 10; }
-    const R = o.dok.length ? sugar - 4 : 19;  // SZ, MF, ML: fél szélesség a felirattal, fel és le
-    return byId[o.id] = {o, pont, R, SZ: Math.max(R, Math.min(o.nev.length, 26) * 3.2) + 9, MF: R + 6, ML: R + 24, vx: 0, vy: 0, gyerek: []}; });
+  const nodes = [...t.objektumok].sort((a, b) => a.nev.localeCompare(b.nev, "hu", {numeric: true})).map(o => {
+    const R = 15 + Math.min(11, 2 * Math.sqrt(o.dok.length));  // SZ, MF, ML: fél szélesség a felirattal, fel és le
+    return byId[o.id] = {o, R, szin: DATA.ob_szinek[tipusok.indexOf(o.tipus) % DATA.ob_szinek.length],
+      SZ: Math.max(R, Math.min(o.nev.length, 26) * 3.2) + 9, MF: R + 6, ML: R + 24, gyerek: []}; });
   const edges = [];
   nodes.forEach(n => { const s = byId[n.o.szulo]; if (s) { edges.push([s, n]); s.gyerek.push(n); n.szulo = s; } });
-  // hely: egy család (az objektum, alatta az alá tartozók) egy fa; a családok sorokban, típusonként új sorban kezdve
-  const mer = n => { n.gyerek.forEach(mer); n.w = Math.max(2 * n.SZ, n.gyerek.reduce((s, g) => s + g.w, 0));
-    n.h = n.MF + n.ML + (n.gyerek.length ? 16 + Math.max(...n.gyerek.map(g => g.h)) : 0); };
-  const tesz = (n, x, y) => { n.x = x + n.w / 2; n.y = y + n.MF; let gx = x + (n.w - n.gyerek.reduce((s, g) => s + g.w, 0)) / 2;
-    n.gyerek.forEach(g => { tesz(g, gx, y + n.MF + n.ML + 16); gx += g.w; }); };
-  const fok = nodes.filter(n => !n.szulo); fok.forEach(mer);
+  return {t, nodes, edges, byId, tipusok, valasztott: null, szuro: {tipus: new Set(), ures: false, q: ""}};
+}
+// hely: egy család (az objektum, alatta az alá tartozók) egy fa; a családok sorokban, típusonként új sorban kezdve.
+// Csak a látható objektumokból, így szűrés után a maradék tölti ki a képet
+function obHely() {
+  const lat = n => n.gyerek.filter(g => !g.hidden), ossz = n => lat(n).reduce((s, g) => s + g.w, 0);
+  const mer = n => { const gy = lat(n); gy.forEach(mer); n.w = Math.max(2 * n.SZ, ossz(n));
+    n.h = n.MF + n.ML + (gy.length ? 16 + Math.max(...gy.map(g => g.h)) : 0); };
+  const tesz = (n, x, y) => { n.x = x + n.w / 2; n.y = y + n.MF; let gx = x + (n.w - ossz(n)) / 2;
+    lat(n).forEach(g => { tesz(g, gx, y + n.MF + n.ML + 16); gx += g.w; }); };
+  const fok = OB.nodes.filter(n => !n.hidden && (!n.szulo || n.szulo.hidden)); fok.forEach(mer);
   const elrendez = szeles => { let y = 0, max = 0;  // visszatérés: ekkora nagyítással fér ki
-    tipusok.forEach(tp => { let sor = [], x = 0;
+    OB.tipusok.forEach(tp => { let sor = [], x = 0;
       const zar = () => { if (!sor.length) return; let sx = 0; sor.forEach(n => { tesz(n, sx, y); sx += n.w; });
         max = Math.max(max, sx); y += Math.max(...sor.map(n => n.h)) + 14; sor = []; x = 0; };
       fok.filter(n => n.o.tipus === tp).forEach(n => { if (x + n.w > szeles) zar(); sor.push(n); x += n.w; });
@@ -749,16 +781,7 @@ function obEpit(t) {
     return Math.min((W() - 80) / Math.max(1, max), (H() - 180) / Math.max(1, y)); };
   let jo = [0, 700];  // a sorok szélessége: amelyikkel a legnagyobb a kép
   for (let sz = 500; sz < 12000; sz *= 1.08) { const k = elrendez(sz); if (k > jo[0]) jo = [k, sz]; }
-  elrendez(jo[1]);
-  return {t, nodes, edges, byId, tipusok, valasztott: null, szuro: {tipus: new Set(), kat: new Set(), ures: false, q: ""}};
-}
-function pontRajz(d, x, y, parent) {  // egy dokumentum: kör, hibridnél kategóriánként egy cikk
-  const g = el("g", {transform: `translate(${x},${y})`}, parent), ks = katok(d), r = 4;
-  if (ks.length === 1) el("circle", {r, fill: KAT_SZIN[ks[0]] || "#fff", stroke: KAT_SZIN[ks[0]] ? "none" : "#64748b", "stroke-width": 1.2}, g);
-  else ks.forEach((k, i) => { const p = j => { const a = 2 * Math.PI * j / ks.length - Math.PI / 2; return `${r * Math.cos(a)},${r * Math.sin(a)}`; };
-    el("path", {d: `M0,0 L${p(i)} A${r},${r} 0 0 1 ${p(i + 1)} Z`, fill: KAT_SZIN[k]}, g); });
-  el("title", {}, g).textContent = fajlnev(d[0]) + "\n" + ks.join(" + ");
-  return g;
+  elrendez(jo[1]); obRender(); obFit();
 }
 function obNezet(kod) {
   const t = DATA.fulek.find(x => x.kod === kod); if (!t) return attekintes();
@@ -767,15 +790,14 @@ function obNezet(kod) {
   vp.innerHTML = ""; const g = el("g", {}, vp), eg = el("g", {}, g), ng = el("g", {}, g);
   OB.edges.forEach(e => e.line = el("line", {stroke: "#94a3b8", "stroke-width": 1.8}, eg));
   OB.nodes.forEach(n => { const c = n.g = el("g", {style: "cursor:pointer"}, ng);
-    el("circle", {r: n.R, fill: "#f6f7fb"}, c);
-    n.kor = el("circle", {r: 19, fill: n.o.dok.length ? "#1e293b" : "#fff", stroke: "#1e293b", "stroke-width": 1.8, "stroke-dasharray": n.o.dok.length ? "" : "3 2"}, c);
-    el("text", {y: 4, "text-anchor": "middle", style: `font-size:11.5px;font-weight:700;fill:${n.o.dok.length ? "#fff" : "#1e293b"}`}, c).textContent = n.o.tipus;
-    n.dg = n.o.dok.map((d, i) => pontRajz(d, n.pont[i][0], n.pont[i][1], c));
+    const van = n.o.dok.length;
+    n.kor = el("circle", {r: n.R, fill: van ? n.szin : "#fff", stroke: van ? "#fff" : n.szin, "stroke-width": 2, "stroke-dasharray": van ? "" : "3 2"}, c);
+    el("text", {y: 4, "text-anchor": "middle", style: `font-size:11px;font-weight:700;fill:${van ? "#fff" : n.szin}`}, c).textContent = n.o.tipus;
     el("text", {class: "lbl", y: n.R + 13, "text-anchor": "middle"}, c).textContent = rov(n.o.nev, 26);
-    el("title", {}, n.kor).textContent = `${n.o.nev}\n${n.o.dok.length} dokumentum`;
+    el("title", {}, c).textContent = `${n.o.nev}\n${n.o.dok.length} dokumentum`;
     c.addEventListener("pointerdown", ev => { ev.stopPropagation(); drag = n; });
     c.addEventListener("click", ev => { ev.stopPropagation(); obValaszt(n); }); });
-  obBar(); obRender(); obValaszt(null); obFit();
+  obBar(); obSzur(); obHely(); obValaszt(null);
 }
 function obRender() {
   OB.edges.forEach(({0: a, 1: b, line}) => { line.setAttribute("x1", a.x); line.setAttribute("y1", a.y); line.setAttribute("x2", b.x); line.setAttribute("y2", b.y); });
@@ -787,35 +809,36 @@ function obSzur() {
   const s = OB.szuro, q = fold(s.q);
   OB.nodes.forEach(n => { n.hidden = s.tipus.has(n.o.tipus) || (s.ures && !n.o.dok.length); n.g.style.display = n.hidden ? "none" : "";
     n.g.classList.toggle("faded", q ? !fold(n.o.nev + " " + n.o.dok.map(d => fajlnev(d[0])).join(" ")).includes(q) : !!OB.valasztott && !obKozel(OB.valasztott).has(n));
-    n.o.dok.forEach((d, i) => n.dg[i].style.display = katok(d).every(k => s.kat.has(k)) ? "none" : ""); });
+ });
   OB.edges.forEach(e => e.line.style.display = e[0].hidden || e[1].hidden ? "none" : "");
 }
-function obBar() {
-  const s = OB.szuro, db = {};
-  OB.nodes.forEach(n => n.o.dok.forEach(d => katok(d).forEach(k => db[k] = (db[k] || 0) + 1)));
-  bar.innerHTML = `<h1>${esc(OB.t.cim)}</h1><span id=filters></span><input id=q placeholder="Keresés névre, fájlra…" value="${esc(s.q)}">`;
+function obBar() {  // ugyanúgy, mint a folyamatoknál: színes gombok, legördülő lista, keresés
+  const s = OB.szuro;
+  bar.innerHTML = `<h1>${esc(OB.t.cim)}</h1><span id=filters></span>
+    <select id=valaszto class=btn><option value="">Ugrás ide…</option>${OB.tipusok.map(t => `<optgroup label="${esc(t)}">${OB.nodes.map((n, i) =>
+      n.o.tipus === t ? `<option value="${i}">${esc(rov(n.o.nev, 60))}</option>` : "").join("")}</optgroup>`).join("")}</select>
+    <input id=q placeholder="Keresés…" value="${esc(s.q)}">`;
   const filt = document.getElementById("filters");
   const chip = (nev, pont, be, cb) => { const c = document.createElement("span"); c.className = "chip" + (be ? "" : " off");
-    c.innerHTML = pont + esc(nev); c.onclick = () => { cb(); c.classList.toggle("off"); obSzur(); }; filt.appendChild(c); };
-  const valt = (h, x) => () => h.has(x) ? h.delete(x) : h.add(x);
-  const fej = s => { const c = document.createElement("span"); c.className = "meta"; c.style.alignSelf = "center"; c.textContent = s; filt.appendChild(c); };
-  if (OB.nodes.length) fej("Nagy kör:");
-  OB.tipusok.forEach(t => chip(`${t} (${OB.nodes.filter(n => n.o.tipus === t).length})`, "", !s.tipus.has(t), valt(s.tipus, t)));
-  if (Object.keys(db).length) fej("Dokumentumok:");
-  Object.keys(db).sort((a, b) => (a === BESNEK) - (b === BESNEK) || db[b] - db[a]).forEach(k => chip(`${k} (${db[k]})`,
-    `<span class=dot style="${KAT_SZIN[k] ? "background:" + KAT_SZIN[k] : "background:#fff;border:1.5px solid #64748b"}"></span>`, !s.kat.has(k), valt(s.kat, k)));
-  const ures = OB.nodes.filter(n => !n.o.dok.length).length;
-  if (ures) chip(`dokumentum nélküliek elrejtése (${ures})`, "", s.ures, () => { s.ures = !s.ures; });
+    c.innerHTML = `<span class=dot style="${pont}"></span>` + esc(nev); c.onclick = () => { cb(); c.classList.toggle("off"); obSzur(); obHely(); }; filt.appendChild(c); };
+  OB.tipusok.forEach((t, i) => chip(`${t} (${OB.nodes.filter(n => n.o.tipus === t).length})`, "background:" + DATA.ob_szinek[i % DATA.ob_szinek.length],
+    !s.tipus.has(t), () => s.tipus.has(t) ? s.tipus.delete(t) : s.tipus.add(t)));
+  if (OB.nodes.length) chip(`dokumentum nélküliek elrejtése (${OB.nodes.filter(n => !n.o.dok.length).length})`, "background:#fff;border:1.5px dashed #64748b", s.ures, () => { s.ures = !s.ures; });
   document.getElementById("q").oninput = ev => { s.q = ev.target.value; obSzur(); };
+  document.getElementById("valaszto").onchange = ev => { if (ev.target.value) obUgras(OB.nodes[ev.target.value]); };
+}
+function obUgras(n) {  // kiválasztja és középre hozza; ha egy szűrő elrejtette, előbb visszakapcsolja
+  if (n.hidden) { OB.szuro.tipus.delete(n.o.tipus); if (!n.o.dok.length) OB.szuro.ures = false; obBar(); obSzur(); obHely(); }
+  obValaszt(n); const k = Math.max(view.k, 1.1); view = {k, x: W() / 2 - n.x * k, y: H() / 2 - n.y * k}; applyView();
 }
 const dokLista = dok => { const by = {}; dok.forEach(d => katok(d).forEach(k => (by[k] = by[k] || []).push(d)));
   return Object.keys(by).sort((a, b) => (a === BESNEK) - (b === BESNEK) || by[b].length - by[a].length).map(k => `<h3>${esc(k)} (${by[k].length})</h3><ul class=lista>${by[k].map(d =>
     `<li title="${esc(d[0])}">${esc(fajlnev(d[0]))}${d[1].length > 1 ? `<br><span class=meta>${esc(d[1].join(" + "))}</span>` : ""}</li>`).join("")}</ul>`).join(""); };
-const obLink = n => `<a class=link onclick="obValaszt(OB.nodes[${OB.nodes.indexOf(n)}])">${esc(n.o.nev)}</a>`;
+const obLink = n => `<a class=link onclick="obUgras(OB.nodes[${OB.nodes.indexOf(n)}])">${esc(n.o.nev)}</a>`;
 const obKozel = n => new Set([n, n.szulo, ...n.gyerek]);
 function obValaszt(n) {
   OB.valasztott = n; obSzur();
-  OB.nodes.forEach(m => { m.kor.setAttribute("stroke", m === n ? "#2563eb" : "#1e293b"); m.kor.setAttribute("stroke-width", m === n ? 4 : 1.8); });
+  OB.nodes.forEach(m => { m.kor.setAttribute("stroke", m === n ? "#0f172a" : m.o.dok.length ? "#fff" : m.szin); m.kor.setAttribute("stroke-width", m === n ? 4 : 2); });
   OB.edges.forEach(e => e.line.classList.toggle("faded", !!n && e[0] !== n && e[1] !== n));
   if (n) { panel.innerHTML = `<div class=meta>${esc(n.o.tipus)}</div><h2>${esc(n.o.nev)}</h2><div class="mono meta">${esc(n.o.id)}</div>
     ${n.szulo ? `<h3>Ez alá tartozik</h3>${obLink(n.szulo)}` : ""}
@@ -824,7 +847,7 @@ function obValaszt(n) {
   const t = OB.t, osszes = OB.nodes.reduce((s, m) => s + m.o.dok.length, 0);
   panel.innerHTML = `<h2>${esc(t.cim)}</h2>${OB.nodes.length ? `<div class=stat>${OB.tipusok.map(x => `<div><b>${OB.nodes.filter(m => m.o.tipus === x).length}</b>${esc(x)}</div>`).join("")}
       <div><b>${osszes}</b>dokumentum</div></div>
-    <p class=meta>Nagy kör: ${esc(t.mi)}. Körülötte a kis körök a dokumentumai, a kategória színével; a több színű kör hibrid. Vonal: az egyik mappája a másikban van.
+    <p class=meta>Kör: ${esc(t.mi)}; minél nagyobb, annál több a dokumentuma. Vonal: az egyik mappája a másikban van.
       A szaggatott, üres körhöz nincs dokumentum. Kattintás: a dokumentumok listája. Ezekhez még nincsenek tudáselemek.</p>
     <p class=meta>A kategorizálás ideje: ${DATA.kategorizalva}</p>`
     : `<p>${DATA.van_objektum ? "A mappaszerkezetben nincs ilyen objektum." : "Még nincs hozzá adat: egy teljes futás (py extract.py) vagy a kategorizálás (py kategorizalas.py, utána py graf.py) készíti el."}</p>`}
@@ -850,7 +873,8 @@ def write_graph(db_path, out_path, reg=None):
     van_db = Path(db_path).is_file()
     con = olvasasra(db_path)
     try:
-        g = {"keszult": time.strftime("%Y.%m.%d %H:%M"), "van_db": van_db, **build_graph(con, reg), **objektum_fulek(Path(out_path).parent / "objektumok.json")}
+        g = {"keszult": time.strftime("%Y.%m.%d %H:%M"), "van_db": van_db, **dokumentumok_kategoriai(build_graph(con, reg), Path(out_path).parent / "objektumok.json"),
+             **objektum_fulek(Path(out_path).parent / "objektumok.json")}
     finally:
         con.close()
     data = json.dumps(g, ensure_ascii=False).replace("</", "<\\/")

@@ -6,7 +6,7 @@
   cellák     hány ilyen fájl tartozik az objektumhoz; kattintásra a fájlok
 A területek: Folyamat landscape, majd a config.json objektumlista "terulet" nevei; ami egyikben sincs: „Egyéb mappák”.
 """
-from eszkoztar.objektumlista import EGYEB, FOLYAMAT_TERULET, fajl_terulete, objektum_nev, teruletek
+from eszkoztar.objektumlista import EGYEB, fajl_terulete, objektum_nev, teruletek
 
 
 def matrix(e, cfg):
@@ -43,11 +43,11 @@ def matrix(e, cfg):
 
 
 def grafadat(e, cfg):
-    """A tudásgráf Szabályzatok és Security füle (graf.py): [{"nev": terület, "objektumok": [{"id": mappa, "tipus", "nev",
+    """A tudásgráf (graf.py) dokumentumai, minden területé: [{"nev": terület, "objektumok": [{"id": mappa, "tipus", "nev",
     "szulo": a befoglaló objektum mappája | None, "dok": [[fájl, [kategóriák]]]}], "kivul": [[fájl, [kategóriák]]]}].
-    A folyamatok nincsenek benne: azokat a gráf az adatbázisból rajzolja."""
+    A folyamatoknál a gráf innen csak a dokumentumokat és a kategóriájukat veszi, a többit az adatbázisból."""
     out = []
-    for terulet in [t for t, _ in teruletek(cfg) if t != FOLYAMAT_TERULET]:
+    for terulet in [t for t, _ in teruletek(cfg)]:
         obj = {o["mappa"]: {"id": o["mappa"], "tipus": o["tipus"], "nev": objektum_nev(o), "szulo": o["szulo"], "dok": []}
                for o in e["objektumok"] if o["terulet"] == terulet}
         kivul = []
