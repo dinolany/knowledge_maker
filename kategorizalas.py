@@ -22,7 +22,8 @@ from collections import Counter
 from pathlib import Path
 
 from common import hosszu_ut
-from eszkoztar import forraszip, matrix, relativ_ut, terkep
+from eszkoztar import forraszip, matrix, relativ_ut, terkep, vezerlo
+from eszkoztar.folyamatlista import kihagyott_mappa
 from eszkoztar.jellemzok import VERZIO, alap, jellemzok
 from eszkoztar.kategoria import BESOROLATLAN, besorol, betolt, dokumentumtipus, tipus_nev
 from eszkoztar.objektumlista import fajl_objektuma, fajl_terulete, objektum_nev, objektumok, teruletek
@@ -42,12 +43,13 @@ def _munkas(conn, cfg, olvasas):
         conn.send(("ok", jellemzok(Path(path), rel, cfg, olvasas)))
 
 
-def fajlok(mappa):
+def fajlok(mappa, cfg=None):
     """[(útvonal a forráson belül, fájl)]: a forrás MINDEN fájlja, a nem olvasható formátumok (.doc, .msg ...) is;
-    a rejtett és az Office-zárolási fájlok nem."""
+    a rejtett és az Office-zárolási fájlok, és a kihagyott mappák (vezerlo.json) fájljai nem."""
     m = hosszu_ut(mappa)
     out = [f for f in m.rglob("*") if f.is_file() and not f.name.startswith("~$") and f.name.lower() not in KIHAGY
-           and not any(r.startswith(".") for r in f.relative_to(m).parts)]
+           and not any(r.startswith(".") for r in f.relative_to(m).parts)
+           and not kihagyott_mappa(f.relative_to(m).parent.as_posix(), cfg)]
     return sorted(((relativ_ut(f, mappa), f) for f in out), key=lambda x: x[0].lower())
 
 
@@ -82,7 +84,7 @@ def felmeres(mappa, cfg, szabalyok, tar_ut=None, ujra=False, csak_nagy=False):
             tar = t["fajlok"] if t["kulcs"] == kulcs else {}
         except (OSError, ValueError, KeyError):
             pass
-    lista, uj = fajlok(mappa), {}
+    lista, uj = fajlok(mappa, cfg), {}
     if csak_nagy:
         def ismert(rel, st):  # a korábbi kategorizálásból, megnyitás nélkül
             return rel in tar and tar[rel]["jel"] == [st.st_size, st.st_mtime_ns]
@@ -295,6 +297,11 @@ def landscapek(mappa, cfg):
     for t, gyoker in teruletek(cfg):
         db = Counter(o["tipus"] for o in lista if o["terulet"] == t)
         print(f"  {t:<24} " + (", ".join(f"{n} {x}" for x, n in db.items()) or f"nincs benne objektum (keresett mappa: {gyoker})"))
+    if cfg.get("kihagyott_mappak"):
+        m = hosszu_ut(mappa)
+        ki = Counter(k for f in m.rglob("*") if f.is_file() and (k := kihagyott_mappa(f.relative_to(m).parent.as_posix(), cfg)))
+        print("  Kihagyott mappák (vezerlo.json): " + (", ".join(f"{k} ({n} fájl)" for k, n in sorted(ki.items())) or
+              f"nincs ilyen mappa ({', '.join(cfg['kihagyott_mappak'])})"))
     return lista
 
 
@@ -335,12 +342,17 @@ def main():
     ap.add_argument("src", nargs="?", help="mappa vagy .zip; alapból a config.json forras_mappa")
     ap.add_argument("--ujra", action="store_true", help="minden fájl újraolvasása")
     ap.add_argument("--config", default=str(HERE / "config.json"))
+    ap.add_argument("--vezerlo", help="alapból a vezerlo.json; innen csak a kihagyott_mappak számít")
     ap.add_argument("--szabalyok", default=str(HERE / "kategoriak.json"))
     ap.add_argument("--kimenet", default=str(HERE / "kimenet"))
     a = ap.parse_args()
     from extract import forras_mappa
     with open(a.config, encoding="utf-8") as f:
         cfg = json.load(f)
+    try:
+        cfg["kihagyott_mappak"] = vezerlo.betolt(a.vezerlo)["kihagyott_mappak"]
+    except ValueError as e:
+        ap.error(str(e))
     try:
         szabalyok = betolt(a.szabalyok)
     except (ValueError, KeyError) as e:

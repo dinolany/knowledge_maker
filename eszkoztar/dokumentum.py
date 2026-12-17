@@ -16,15 +16,17 @@ TAMOGATOTT = KITERJESZTES  # kiterjesztés -> formátum (eszkoztar/formatumok.py
 
 def forras_fajlok(mappa, cfg=None):
     """A mappa és MINDEN almappája feldolgozható fájljai: támogatott és (ha cfg meg van adva) bekapcsolt formátum;
-    a ~$ kezdetű Office zárolási fájlok és a . kezdetű (rejtett) fájlok / mappák nélkül.
+    a ~$ kezdetű Office zárolási fájlok és a . kezdetű (rejtett) fájlok / mappák nélkül, és a kihagyott mappák (vezerlo.json) nélkül.
     Sorrend: a mappán belüli útvonal szerint."""
     mappa = hosszu_ut(mappa)  # hosszú (\\?\) útvonal: a 260 karakternél hosszabbak is (common.hosszu_ut)
+    from eszkoztar.folyamatlista import kihagyott_mappa
     out = []
     for f in mappa.rglob("*"):
         resz = f.relative_to(mappa).parts
         if (f.is_file() and f.suffix.lower() in KITERJESZTES and not f.name.startswith("~$")
                 and not any(r.startswith(".") for r in resz)
-                and (cfg is None or bekapcsolva(cfg, KITERJESZTES[f.suffix.lower()]))):
+                and (cfg is None or bekapcsolva(cfg, KITERJESZTES[f.suffix.lower()]))
+                and not kihagyott_mappa("/".join(resz[:-1]), cfg)):
             out.append(f)
     return sorted(out, key=lambda f: relativ_ut(f, mappa).lower())
 

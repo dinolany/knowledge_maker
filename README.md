@@ -430,6 +430,7 @@ A `py extract.py` teljes futásának kapcsolói, `"Y"` vagy `"N"`:
 | `adatbazis_torlese` | a 3. lépés előtt törli a `szabalyzat.db`-t, és üresről indul. Futás után vissza kell állítani `N`-re | N |
 | `minden_ujra` | minden fájl újraolvasása (mint a `--full`), a kategorizálásnál is | N |
 | `kimenet` | `tudasbazis.html`, `tudasgraf.html`, `dataverse/` | Y |
+| `kihagyott_mappak` | ezekből a mappákból semmit nem olvasunk: `"Régi*"` ilyen nevű mappa bárhol; `"/*Archív*"` csak a főszinten, a landscape-ek mellett; `"02_BIR/SZ/Régi"` pontosan ez a mappa. A `*` bármi; a név eleji sorszám, az ékezet, a kis- és nagybetű nem számít. Az 1. lépés kiírja, mi maradt ki | `"/*Archív*"` |
 | `kinyerok` | kinyerőnként; a kikapcsolt kinyerő tudáselemei kikerülnek az adatbázisból | mind Y |
 
 Elírt kapcsolónál vagy értéknél a program nem indul el, és megmondja, mi a baj. A `--file` / `--remove` módra csak a `kinyerok` rész hat. Más vezérlőfájl: `--vezerlo <fájl>`.
@@ -457,7 +458,7 @@ Az `extract.py` teljes futása három lépés:
 
 Az első két lépés önállóan is futtatható (`kategorizalas.py`): a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A 3. lépés ugyanezt a típust használja. Két független kérdés:
 
-- **Milyen típusú a dokumentum?** A kategóriája. Ettől függ, melyik kinyerő keres benne (`tudaselemek.json` `forrasok`, a kinyerők `FORRASOK` listája). Amelyik típus nem forrás (jegyzőkönyv, űrlap, SZ, UT, IE, ISS, CSD), abból egyelőre nem nyerünk ki semmit.
+- **Milyen típusú a dokumentum?** A kategóriája. Ettől függ, melyik kinyerő keres benne (`tudaselemek.json` `forrasok`, a kinyerők `FORRASOK` listája). Amelyik típus nem forrás (jegyzőkönyv, űrlap, szabályzat melléklet, CIS, SZ, UT, IE, ISS, CSD), abból egyelőre nem nyerünk ki semmit.
 - **Kihez tartozik?** A mappája mondja meg. A tudáselemek egyelőre csak folyamathoz köthetők.
 
 **Besorolatlan fájl, átmeneti szabály:** ha egy kategória a neve szerint „majdnem” igaz rá, a kinyerők annak tekintik; különben a helye szerint (`kategoriak.json` `besorolatlan_tipusa`): a `Process Landscape` alatt az Excel, Visio és HTML folyamatábra, a többi folyamatleírás. Máshol nem keresünk benne. Az oldalon és a CSV-ben látszik, mi lett a típusa. Ellenőrzés: `py extract.py --tipusok`.

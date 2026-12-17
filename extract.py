@@ -737,7 +737,7 @@ def elokeszites(mappa, cfg, kimenet=None, forras=None, kategorizal=True, ujra=Fa
     except Exception as e:
         print(f"A kategorizálás nem sikerült ({type(e).__name__}: {e}): minden 5 MB feletti fájl kimarad a kinyerésből",
               file=sys.stderr)
-        return {rel: ("kihagy", "5 MB felett, a kategóriája nem ismert") for rel, f in kategorizalas.fajlok(mappa)
+        return {rel: ("kihagy", "5 MB felett, a kategóriája nem ismert") for rel, f in kategorizalas.fajlok(mappa, cfg)
                 if f.stat().st_size > 5 * 1024 * 1024}, {}
 
 
@@ -777,6 +777,7 @@ def main():
     sys.stderr.reconfigure(encoding="utf-8")
     try:
         v = vezerlo.betolt(a.vezerlo)
+        cfg["kihagyott_mappak"] = v["kihagyott_mappak"]
         reg = tudas.load_registry(kapcsolok=v["kinyerok"])
     except ValueError as e:
         ap.error(str(e))

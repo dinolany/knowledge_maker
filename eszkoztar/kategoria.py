@@ -14,6 +14,7 @@ Egy feltétel eredménye: True | False | None (nem tudjuk: a fájl tartalma nem 
   {"min_mb": n}                n MB-nál nagyobb
   {"jel": név}                 szerkezeti jel: lásd JEL_NEV
   {"legalabb": n, "ezekbol": [feltételek]}      {"mind": [feltételek]}
+  {"formatum": [kiterjesztések]}   {"nem": feltétel}     kizáró feltételek: ha hamisak egy "mind"-ben, az „majdnem” sem
 """
 import datetime
 import functools
@@ -28,7 +29,7 @@ JEL_NEV = {"szamozott_lepesek": "számozott lépések", "sok_kep": "sok kép", "
            "raci": "RACI-tábla", "abra": "folyamatábra", "csak_raci": "RACI, más szöveg alig",
            "csak_abra": "folyamatábra, más szöveg alig"}
 KULCSOK = {"nev", "cim", "nev_cim", "szoveg", "cimsor", "cimsorok_mind", "ut", "teljes_datum", "max_oldal", "min_mb",
-           "jel", "ezekbol", "mind"}
+           "jel", "ezekbol", "mind", "formatum", "nem"}
 _DATUMOK = [(re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)"), (1, 2, 3)),
             (re.compile(r"(?<!\d)(\d{4})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})(?!\d)"), (1, 2, 3)),
             (re.compile(r"(?<!\d)(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{4})(?!\d)"), (3, 2, 1))]
@@ -126,6 +127,10 @@ def leiras(f):
         return "(" + " és ".join(leiras(x) for x in v) + ")"
     if k == "jel":
         return JEL_NEV[v]
+    if k == "nem":
+        return "nem igaz, hogy " + leiras(v)
+    if k == "formatum":
+        return " / ".join(v)
     if k == "max_oldal":
         return f"legfeljebb {v} oldal"
     if k == "min_mb":
@@ -141,13 +146,20 @@ def ertekel(f, j):
     """(True | False | None, indok, a névből is jön-e jel rá) egy feltételre."""
     olv = j["olvasott"]
     k, v = _kulcs(f)
+    if k == "formatum":
+        return j["formatum"] in v, "", False
+    if k == "nem":
+        r = ertekel(v, j)[0]
+        return None if r is None else not r, "", False
     if k in ("ezekbol", "mind"):
         resz = [ertekel(x, j) for x in v]
+        if k == "mind" and any(r[0] is False and _kulcs(x)[0] in ("formatum", "nem") for x, r in zip(v, resz)):
+            return False, "", False
         kell = len(resz) if k == "mind" else f.get("legalabb", 1)
         igaz = [r for r in resz if r[0]]
         nevbol = any(r[2] for r in igaz)
         if len(igaz) >= kell:
-            return True, ", ".join(r[1] for r in igaz), nevbol
+            return True, ", ".join(r[1] for r in igaz if r[1]), nevbol
         lehet = len(igaz) + sum(r[0] is None for r in resz) >= kell
         return (None if lehet else False), "", nevbol
     if k in ("nev", "nev_cim"):
@@ -211,6 +223,8 @@ def _egy(k, j, igazak):
         return "nem", ""
     if not any(r[0] is False for r in kell) and jel_lehet >= min_jel:
         return "bizonytalan", (indok or "a neve szerint") + "; a többi feltétel nem ellenőrizhető"
+    if k.get("majdnem") is False:
+        return "nem", ""
     hiany = [leiras(f) for f, r in zip(k["kell"], kell) if r[0] is False]
     if jel_lehet < min_jel:
         hiany.append(" vagy ".join(leiras(f) for f in k["jelek"]))

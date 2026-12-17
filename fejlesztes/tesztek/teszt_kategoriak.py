@@ -56,7 +56,7 @@ LEPESEK = [f"{i}. Kattintson a gombra" for i in range(1, 7)]
 VART = {  # fájlnév: (kategória, biztos?)
     "Heti meeting minutes 20260101.docx": ("Jegyzőkönyv", "igen"),
     "Egyeztetés jegyzőkönyv.docx": ("Jegyzőkönyv", "igen"),                 # dátum nincs, a tartalma az
-    "Meeting minutes sablon 20260101.docx": ("BESOROLATLAN", ""),
+    "Meeting minutes sablon 20260101.docx": ("Kérvény / űrlap", "igen"),
     "Emlékeztető a jelszócseréről.docx": ("BESOROLATLAN", ""),              # nincs dátum, nincs napirend: majdnem
     "Beléptetés one pager.docx": ("One pager", "igen"),
     "Hosszú one pager.docx": ("BESOROLATLAN", ""),                          # 12 oldal: majdnem
@@ -107,7 +107,7 @@ def objektum_teszt(tmp):
     bir, cslc = o / "02_BIR", o / "03_EDTHU CSLC landscape"
     fajl = {
         bir / "SZ" / "SZ-012_Beszerzés" / "SZ-012 Beszerzés.docx": ("SZ", "SZ-012 Beszerzés", "SZ (szabályzat)"),
-        bir / "SZ" / "SZ-012_Beszerzés" / "Mellékletek" / "SZ-012 1. melléklet.docx": ("SZ", "SZ-012 Beszerzés", "BESOROLATLAN"),
+        bir / "SZ" / "SZ-012_Beszerzés" / "Mellékletek" / "SZ-012 1. melléklet.docx": ("SZ", "SZ-012 Beszerzés", "Szabályzat melléklet"),
         bir / "SZ" / "SZ-PU-001" / "Utazási szabályzat.docx": ("SZ", "SZ-PU-001", "SZ (szabályzat)"),
         bir / "SZ" / "SZ-PU-001" / "UT-034 Elszámolás" / "UT-034 Elszámolás.docx": ("UT", "UT-034 Elszámolás", "UT (szabályzat alatti)"),
         bir / "IE" / "IE-7 Rend" / "IE-7 Rend.docx": ("IE", "IE-7 Rend", "IE (UT alatti)"),
@@ -155,6 +155,42 @@ def extract_teszt(tmp):
     chk("extract.py: az adatbázis folyamatlistájában csak a folyamatok", folyamatok == ["Próba"], folyamatok)
     r = extract(tmp / "ki5", "--json")
     chk("extract.py --json: a gépi kimenet tiszta JSON marad", json.loads(r.stdout)["adatbazis"], r.stdout[-200:])
+
+
+def szabaly_teszt(tmp):
+    """Az újabb kategóriaszabályok és a kihagyott mappák."""
+    src = tmp / "szt"
+    pl, sec = "01_X Process Landscape/1.1_Próba/1.1_Csatolmányok/", "03_EDTHU CSLC landscape/"
+    mell, ug, url, jk = "Szabályzat melléklet", "User guide", "Kérvény / űrlap", "Jegyzőkönyv"
+    vart = {
+        pl + "Community call 12.docx": jk, pl + "Meeting minutes.docx": jk,
+        "X/Beszerzési szabályzat 3. számú melléklet.docx": mell, "X/Utazási utasítás 1. számú melléklete.docx": mell,
+        "X/SZ-012 függelék.docx": mell, "X/SZ-012_csatolmány.docx": mell, "02_BIR/SZ/SZ-9_X/2. melléklet.docx": mell,
+        "X/SZ-013 szabályzat mellékletekkel.docx": "SZ (szabályzat)", pl + "Folyamat melléklet.docx": "BESOROLATLAN",
+        sec + "CIS/CIS_Windows_Benchmark v2 configuration guide.docx": "CIS (security benchmark)", sec + "Cisco leírás.docx": "BESOROLATLAN",
+        pl + "CIS leírás.docx": "BESOROLATLAN", pl + "Kapcsolódó információk.docx": ug, pl + "Hasznos linkek.docx": ug,
+        pl + "Lépéslista.docx": ug, pl + "Igénylés lépései.docx": ug, pl + "Próba folyamatleírás lépések.docx": "Folyamatleírás",
+        "X/Információbiztonság.docx": "BESOROLATLAN", pl + "Levélsablon.docx": url, pl + "One pager sablon.docx": url,
+        pl + "Template - jegyzőkönyv 20260101.xlsx": url, pl + "Sablonkezelés folyamatleírás.docx": "Folyamatleírás",
+        pl + "Szabadságkérelem.xlsx": "BESOROLATLAN"}
+    for rel in vart:
+        docx(src / rel, "Valami", "Szöveg.", oldal=1 if "One" in rel else 5)
+    kimarad = ["99_Archív/a.docx", "99_Archív/mély/01_Y Process Landscape/2_Z/2_Csatolmányok/b.docx", pl + "Régi/c.docx", "X/Titok/d.docx"]
+    marad = [pl + "Archív/e.docx", "Titok/f.docx"]
+    for rel in kimarad + marad:
+        docx(src / rel, "Valami", "Szöveg.")
+    (tmp / "v.json").write_text(json.dumps({"kihagyott_mappak": ["/archiv*", "Régi", "X/Titok"]}), encoding="utf-8")
+    r, s = futtat(src, tmp / "ki9", "--vezerlo", str(tmp / "v.json"))
+    kapott = {rel: s.get(rel.rsplit("/", 1)[-1], {}).get("kategória") for rel in vart}
+    chk("szabályok: melléklet, CIS, community call, linkek, lépések, sablon", kapott == vart,
+        ({k: v for k, v in kapott.items() if vart[k] != v}, r.stderr[-500:]))
+    chk("kihagyott mappák: név bárhol, / = csak a főszinten, útvonal; az objektumok közt sincsenek",
+        not {x.rsplit("/", 1)[-1] for x in kimarad} & set(s) and {x.rsplit("/", 1)[-1] for x in marad} <= set(s)
+        and "1 FOLYAMAT" in r.stdout and "99_Archív (2 fájl)" in r.stdout, r.stdout[:900])
+    r = subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(src), "--db", str(tmp / "szt.db"), "--kimenet", "",
+                        "--vezerlo", str(tmp / "v.json")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    chk("kihagyott mappák: a kinyerésből is kimaradnak", r.returncode == 0 and "e.docx ..." in r.stderr
+        and not any("/" + x.rsplit("/", 1)[-1] + " ..." in r.stderr for x in kimarad), r.stderr[-900:])
 
 
 def sor_teszt(tmp):
@@ -243,7 +279,7 @@ def vezerlo_teszt(tmp):
     chk("vezérlő: minden_ujra a kategorizálásnál is", r.stderr.count("folyamatleírás.docx ...") == 2, r.stderr)
     r = extract(adatbazis_torlese="Y", kinyeres="N")
     chk("vezérlő: törlés kinyerés nélkül", r.returncode == 0 and not db.exists(), r.stderr[-500:])
-    for rossz in ({"kinyeres": "talán"}, {"kinyers": "Y"}, {"kinyerok": {"nincs": "Y"}}):
+    for rossz in ({"kinyeres": "talán"}, {"kinyers": "Y"}, {"kinyerok": {"nincs": "Y"}}, {"kihagyott_mappak": "Archív"}):
         r = extract(**rossz)
         chk(f"vezérlő: hibás beállítás {rossz}: nem indul el, érthető hiba", r.returncode == 2 and "vezerlo.json" in r.stderr, r.stderr)
     from eszkoztar.vezerlo import ALAP, betolt
@@ -381,6 +417,7 @@ def main():
         nagy_teszt(tmp)
         vezerlo_teszt(tmp)
         sor_teszt(tmp)
+        szabaly_teszt(tmp)
 
         chk("teljes dátum: formák", all(teljes_datum(x) == "2026-01-02" for x in
             ("x 20260102", "2026-01-02", "2026.01.02.", "2026_01_02 x", "02.01.2026", "2026. 01. 02.")))

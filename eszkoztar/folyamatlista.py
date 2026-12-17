@@ -43,6 +43,31 @@ def _illik(nev, minta):
     return fnmatch.fnmatchcase(_hajtogat(nev), _hajtogat(minta))
 
 
+def kihagyott_mappa(mappa, cfg):
+    """A kihagyandó mappa útvonala (vezerlo.json "kihagyott_mappak"), amelyben ez a mappa van, vagy amelyik ő maga;
+    különben None. mappa: a forráson belüli útvonal. Kis-nagybetű, ékezet, a név eleji sorszám nem számít.
+      "Régi*"      ilyen nevű mappa bárhol
+      "/Archív*"   csak a főszinten, a landscape-ek mellett (egyik landscape-ben sincs benne)
+      "02_BIR/SZ/Régi"   pontosan ez a mappa, útvonallal"""
+    mintak = (cfg or {}).get("kihagyott_mappak") or []
+    if not mintak:
+        return None
+    reszek = [r for r in mappa.replace("\\", "/").split("/") if r]
+    gyokerek = [(cfg.get("folyamatlista") or {}).get("gyoker")] + [o["gyoker"] for o in cfg.get("objektumlista", [])]
+    for i, r in enumerate(reszek):
+        ut, fent = "/".join(reszek[:i + 1]), not any(gy and _illik(x, gy) for x in reszek[:i] for gy in gyokerek)
+        for m in mintak:
+            m = m.replace("\\", "/").rstrip("/")
+            nev = m.lstrip("/")
+            if "/" in nev:
+                jo = _illik(ut, nev) or _illik(ut, "*/" + nev)
+            else:
+                jo = nev and (fent or not m.startswith("/")) and (_illik(r, nev) or _illik(szetvalaszt(r)[1], nev))
+            if jo:
+                return ut
+    return None
+
+
 def folyamatok(forras_mappa, cfg):
     """A folyamatlista a forrásmappa szerkezetéből: [{azonosito, nev, terulet, mappa}], a mappa szerint rendezve.
     Ha nincs beállítva, vagy nincs Process Landscape mappa: üres lista."""
@@ -60,6 +85,8 @@ def folyamatok(forras_mappa, cfg):
                 continue
             azonosito, nev = szetvalaszt(mappa.name)
             rel = mappa.relative_to(alap).as_posix()
+            if kihagyott_mappa(rel, cfg):
+                continue
             out.append({"azonosito": azonosito, "nev": nev, "mappa": rel,
                         "terulet": " / ".join(mappa.relative_to(gyoker).parts[:-1]) or None})
     return out

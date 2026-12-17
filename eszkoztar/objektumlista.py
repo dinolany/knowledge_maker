@@ -16,7 +16,7 @@ import re
 from pathlib import PurePosixPath
 
 from common import hosszu_ut, norm
-from eszkoztar.folyamatlista import _illik, folyamatok, szetvalaszt
+from eszkoztar.folyamatlista import _illik, folyamatok, kihagyott_mappa, szetvalaszt
 
 FOLYAMAT = "FOLYAMAT"
 FOLYAMAT_TERULET, EGYEB = "Folyamat landscape", "Egyéb mappák"
@@ -58,7 +58,8 @@ def objektumok(forras_mappa, cfg):
             "terulet": FOLYAMAT_TERULET, "csoport": f["terulet"] or ""}
            for f in folyamatok(forras_mappa, cfg)]
     alap = hosszu_ut(forras_mappa)
-    mappak = sorted(PurePosixPath(p.relative_to(alap).as_posix()) for p in alap.rglob("*") if p.is_dir())
+    mappak = sorted(PurePosixPath(p.relative_to(alap).as_posix()) for p in alap.rglob("*") if p.is_dir()
+                   and not kihagyott_mappa(p.relative_to(alap).as_posix(), cfg))
     for sz in cfg.get("objektumlista", []):
         minta, talalt = re.compile(sz["mappa"], re.I), set()
         for m in mappak:

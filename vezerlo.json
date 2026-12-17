@@ -16,6 +16,9 @@
   "kimenet": "Y",
   "_kimenet": "a tudasbazis.html, a tudasgraf.html és a Copilot-táblák (dataverse/) elkészítése a kinyerés után",
 
+  "kihagyott_mappak": ["/*Archív*"],
+  "_kihagyott_mappak": "ezekből a mappákból semmit nem olvasunk. \"Régi*\": ilyen nevű mappa bárhol; \"/Archív*\": csak a főszinten, a landscape-ek mellett; \"02_BIR/SZ/Régi\": pontosan ez a mappa. A * bármi lehet; a sorszám, ékezet, kis-nagybetű nem számít",
+
   "_kinyerok": "melyik kinyerő fusson. N: a tudáselemei az adatbázisból is kikerülnek, Y-ra visszaállítva újra bekerülnek",
   "kinyerok": {
     "folyamatfelelos": "Y",
