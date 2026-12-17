@@ -127,18 +127,40 @@ class Folyamathivatkozas(Kinyero):
 SHAREPOINT_KIEGESZITOK = {"web", "e", "csf", "wdorigin", "at"}
 
 
+def _sharepoint_fajl(r):
+    """A SharePoint ugyanarra a fájlra / mappára többféle linket ad; itt az az útvonal vagy azonosító, amelyik azonosítja, vagy None:
+      /sites/IT/Dok/A.docx?d=w…&e=…             a fájl útvonala; a lekérdezés csak megosztási adat
+      /:w:/r/sites/IT/Dok/A.docx?…              ugyanaz, megosztási előtaggal
+      …/Forms/AllItems.aspx?id=/sites/IT/Dok/A.docx&parent=…   az id a fájl (vagy mappa) útvonala
+      …/_layouts/15/Doc.aspx?sourcedoc={…}&file=A.docx          csak a dokumentum azonosítója (az útvonala nem derül ki belőle)"""
+    ut = re.sub(r"(?i)^/:[a-z]+:/r(?=/)", "", unquote(r.path))
+    q = {k.lower(): v for k, v in parse_qsl(r.query)}
+    if q.get("id", "").startswith("/"):
+        return q["id"]
+    if q.get("sourcedoc"):
+        return "/sourcedoc/" + q["sourcedoc"].strip("{}")
+    if re.search(r"\.(?!aspx?$)[a-z][a-z0-9]{1,4}$", ut, re.I):
+        return ut
+    return None
+
+
 def url_kulcs(url):
     """Az URL összevethető alakja. PONTOS egyezés: a lekérdezés (?...) is számít (SharePointon gyakran az azonosítja a
     dokumentumot, pl. AllItems.aspx?id=...). Csak a formai különbség nem: http / https, www., kis- és nagybetű, záró /,
     horgony (#...), %-kódolás (%20 = szóköz), a lekérdezés tagjainak sorrendje, utm_* követőparaméterek, és SharePointon
-    a megosztási kiegészítők (SHAREPOINT_KIEGESZITOK)."""
+    a megosztási kiegészítők (SHAREPOINT_KIEGESZITOK); és ha a SharePoint-link egy fájlra mutat, csak az számít, MELYIK fájlra,
+    nem az, hogy a link melyik formájában (_sharepoint_fajl)."""
     u = (url or "").strip()
+    if "safelinks.protection.outlook.com" in u.lower():  # az Outlook átirányítása: a valódi link az url= tagban van
+        u = next((v for k, v in parse_qsl(urlsplit(u).query) if k.lower() == "url"), u)
     if not re.match(r"(?i)^[a-z][a-z0-9+.-]*://", u):
         u = "http://" + u if u.lower().startswith("www.") else u
     r = urlsplit(u)
     host = r.netloc.lower()
     host = host[4:] if host.startswith("www.") else host
     sp = "sharepoint" in host
+    if sp and (fajl := _sharepoint_fajl(r)):
+        return (host + fajl.rstrip("/")).lower()
     q = sorted((k.lower(), v) for k, v in parse_qsl(r.query, keep_blank_values=True)
                if not k.lower().startswith("utm_") and not (sp and k.lower() in SHAREPOINT_KIEGESZITOK))
     eleje = (host + unquote(r.path)) if host else unquote(r.path if r.scheme else u.split("#")[0].split("?")[0])
@@ -197,7 +219,7 @@ HIBAK = {  # egy hivatkozás = egy tudáselem; a hivatkozásoknál nincs hibaker
 
 # ==================================================================================================
 # 6. KÁRTYA — egy hivatkozás = egy kártya, folyamatokon át (mint a kontaktkártya, kinyerok/folyamatkontakt.py)
-#   AZONOSSÁG   pontosan ugyanaz az URL (url_kulcs) -> mindig összevonjuk; más URL -> más hivatkozás
+#   AZONOSSÁG   ugyanoda mutat (url_kulcs: formai különbség és a SharePoint-linkek formája nem számít) -> mindig összevonjuk; más URL -> más hivatkozás
 #   NÉV         MINDIG a linkből képezve (url_rovid), akkor is, ha a forrásban van felirat: a link melletti szöveg
 #               sokszor nem név (pl. „0-24 elérhető”), a link viszont egyértelmű
 #   FOLYAMATONKÉNT  minek nevezte a forrás: a feliratok (a link szövege, tooltip, a mellette álló szöveg), ahogy az

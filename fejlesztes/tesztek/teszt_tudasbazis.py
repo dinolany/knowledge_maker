@@ -326,6 +326,14 @@ def _hivatkozaskartya(chk, con, reg):
         rov == ["SharePoint › penzugy › szamlarogzites.docx", "SharePoint › penzugy › Számla.docx",
                 "portal.pelda.hu › szallitok", "szerver › mappa › Utmutato.pdf", "pelda.hu"], rov)
 
+    fajl = "https://pelda.sharepoint.com/sites/penzugy/Shared%20Documents/A.docx"
+    ugyanaz = [fajl, fajl + "?d=w12ab&csf=1&web=1&e=Xy", fajl.replace(".com/", ".com/:w:/r/") + "?d=w12ab&e=Zz", sp + "Shared%20Documents%2FA%2Edocx&parent=%2Fx&viewid=1",
+               fajl.replace("%20", " "), "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fpelda.sharepoint.com%2Fsites%2Fpenzugy%2FShared%2520Documents%2FA.docx&data=05"]
+    mas = [fajl.replace("A.docx", "B.docx"), fajl.replace("penzugy", "hr"), "https://pelda.sharepoint.com/:w:/s/penzugy/EaBc?e=1", "https://pelda.sharepoint.com/:w:/s/penzugy/EaBd?e=1",
+           "https://pelda.sharepoint.com/sites/penzugy/_layouts/15/Doc.aspx?sourcedoc=%7BAB-1%7D&file=A.docx", "https://pelda.sharepoint.com/sites/penzugy/_layouts/15/Doc.aspx?sourcedoc=%7BAB-2%7D&file=A.docx",
+           "https://pelda.sharepoint.com/sites/penzugy/SitePages/Home.aspx", "https://pelda.sharepoint.com/sites/penzugy"]
+    chk("hivatkozás-kártya", "url_kulcs(): ugyanarra a SharePoint-fájlra mutató, más formájú linkek egyeznek; más fájl, más oldal nem",
+        len({uk(x) for x in ugyanaz}) == 1 and len({uk(x) for x in [fajl, *mas]}) == len(mas) + 1, [uk(x) for x in ugyanaz + mas])
     kh = extract.load_kinyerok(reg)["folyamathivatkozas"]
 
     def el(f, url, megnevezes=None, tooltip=None):

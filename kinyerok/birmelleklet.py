@@ -15,14 +15,15 @@ A fájl felépítése (felülről lefelé):
 A hibakezelés menete a sablon kinyerőben van (kinyerok/_sablon.py), minden kinyerőnél ugyanaz.
 """
 import re
+import unicodedata
 from pathlib import PurePosixPath
 
 from common import norm
 from eszkoztar.elem import cim_szoveg
-from eszkoztar.objektumlista import KOD, fajl_szabalyzata, kod_kulcs, szabalyzat_kodok
+from eszkoztar.objektumlista import KOD, fajl_objektuma, fajl_szabalyzata, kod_kulcs, szabalyzat_kodok
 from kinyerok import _horgonyok as hg
 from kinyerok._sablon import Jelolt, Kinyero
-from kinyerok._szabalyzatkartya import Szabalyzatkartya, azonos
+from kinyerok._szabalyzatkartya import Szabalyzatkartya, azonos, sajat_kod
 from kinyerok._targyak import SZABALYZAT
 
 # ==================================================================================================
@@ -53,8 +54,8 @@ FEJEZET = re.compile(r"^(?:az? )?(?:szabalyzat |szabalyzathoz )?(?:kapcsolodo |c
                      r"fuggelekek|fuggelek|fuggelekei)(?: (?:es )?(?:mellekletek|fuggelekek))?(?: (?:jegyzeke|listaja|felsorolasa))?$")
 # „1. számú melléklet”, „1-es számú melléklet”, „1.sz. melléklet”, „I. melléklet”, „Melléklet 1”, „2. függelék”; fájlnévben
 # ékezet nélkül és rövidítve is: „1_szamu_melleklet”, „1. mell.”
-_M = r"(mell[eé]klet\w*|mell(?!\w)|f[uü]ggel[eé]k\w*)"
-SORSZAM = re.compile(r"(?<!\w)(?:(\d{1,3}|[IVX]{1,5})\s*[.\-/)]*\s*(?:(?:[aeoö]s|ás)\s+)?(?:sz(?:[aá]m[uú]|\.|\b)\.?\s*)?" + _M
+_M = r"(mell[eé]klet\w*|mell(?!\w)|f[uü]ggel[eé]k\w*|csatolm[aá]ny\w*)"
+SORSZAM = re.compile(r"(?<!\w)(?:(\d{1,3}|[IVX]{1,5})\s*[.\-/)]*\s*(?:(?:[aeoö]s|ás)\s+)?(?:sz(?:[aá]m[uú]|\.|\b)\.?\s*)?(?:(?:szab[aá]lyzat|utas[ií]t[aá]s)[\s\-]*)?" + _M
                      + r"|" + _M + r"[\s_.\-]*(\d{1,3}))(?!\w)", re.I)
 SZAMOZOTT = re.compile(r"^\s*(\d{1,3})\s*[.)]\s+(?=\S)")
 NINCS = re.compile(r"\b(nincs|nincsen|nincsenek|nem tartozik|nem kapcsolodik|nem rendelkezik)\b")
@@ -136,10 +137,11 @@ class Birmelleklet(Szabalyzatkartya, Kinyero):
     # A MELLÉKLET FÁJLJA
     # ==============================================================================================
     def kiegeszit(self, x, kornyezet):
-        fajta, hivatkozott = _fajta(x, kornyezet["horgony"])
+        fajta, hivatkozott = _fajta(x, kornyezet["horgony"], kornyezet["szabalyzatok"])
         x = {**x, "fajta": fajta, "hivatkozott": hivatkozott}
         fajl, szab, hogyan = fajl_keres(x, kornyezet["horgony"], kornyezet)
-        return {**x, "fajl": fajl, "szabalyzat": szab, "hogyan": hogyan}
+        miert = _miert_nincs(x, kornyezet["horgony"], kornyezet) if fajta == MELLEKLET and not fajl else None
+        return {**x, "fajl": fajl, "szabalyzat": szab, "hogyan": hogyan, "miert_nincs": miert}
 
 
 def _nev(x):
@@ -158,7 +160,7 @@ ROMAI = {r: n for n, r in enumerate("I II III IV V VI VII VIII IX X XI XII XIII 
 
 def _sorszam(szoveg):
     """(sorszám szövegként, függelék-e, a találat) vagy None."""
-    m = SORSZAM.search(szoveg or "")
+    m = SORSZAM.search(unicodedata.normalize("NFC", szoveg or ""))  # a Mac-ről feltöltött fájlnévben az ékezet külön jel
     if not m:
         return None
     sz = m.group(1) or m.group(4)
@@ -279,8 +281,8 @@ def _szabvanyos(cim, elemek, i):
             if not (azon or nev) or NINCS.search(norm(nev)):
                 continue
             t, szam = _tetel(nev), _sorszam(azon) or _sorszam(nev)
-            if not szam and re.fullmatch(r"\d{1,3}\.?", azon):
-                szam = (str(int(azon.rstrip("."))), False)
+            if not szam and (m := re.fullmatch(r"(\d{1,3})\s*\.?\s*(?:sz(?:[aá]m[uú])?\.?)?", azon, re.I)):  # „1.”, „1. sz.”, „1. számú”
+                szam = (str(int(m.group(1))), False)
             url = _link([l for l in e.linkek or [] if l.get("sor") == ri]) or next((m.group(0) for c in sor if (m := hg.URL.search(c))), None)
             out.append(({"azonosito": azon or None, "megnevezes": t["megnevezes"] or nev or None, "onallo": onallo, "sorszam": szam[0] if szam else None,
                          "fuggelek": bool(szam and szam[1]), "url": url,
@@ -340,7 +342,7 @@ def _kod_cellak(x):
     return [c for c in cellak if not x.get("sorszam") or KOD.match(c) or URLAP_KOD.search(c)]
 
 
-def _fajta(x, szabalyzat):
+def _fajta(x, szabalyzat, lista=()):
     """(fajta, a hivatkozott másik szabályzat kódja | None)."""
     for c in _kod_cellak(x):
         if URLAP_KOD.search(c):
@@ -350,14 +352,14 @@ def _fajta(x, szabalyzat):
                 return MELLEKLET, None
             if KOD_UTAN.match(c, m.end()):  # „SZ-012-M01”: nem maga az SZ-012
                 continue
-            if not azonos(m.group(0), szabalyzat["azonosito"] or ""):
+            if not sajat_kod(m.group(0), szabalyzat) or any(o is not szabalyzat and azonos(o["azonosito"] or "", m.group(0)) for o in lista):
                 return SZABALYZATRA, m.group(0)
     return MELLEKLET if x.get("sorszam") else EGYEB, None
 
 
 def _fajl_sorszam(nev):
     """(sorszám, függelék-e) egy fájlnévből vagy cellából, vagy None: 'UT-034_1_szamu_melleklet' -> ('1', False)."""
-    s = _sorszam(nev.replace("_", " "))
+    s = _sorszam(re.sub(r"\((\d{1,3})\)", r"\1", nev.replace("_", " ")))  # „melléklet (1)” is
     return s[:2] if s else None
 
 
@@ -377,11 +379,12 @@ def _egy(fajlok):
     """Az egyetlen fájl; ugyanaz a név több formátumban (Word és PDF) egynek számít, a szerkeszthető az első. Több különböző: None."""
     if len({str(PurePosixPath(f).with_suffix("")).lower() for f in fajlok}) != 1:
         return None
+    return min(fajlok, key=_rang)
 
-    def rang(f):
-        s = PurePosixPath(f).suffix.lower()
-        return FORMATUM_SORREND.index(s) if s in FORMATUM_SORREND else len(FORMATUM_SORREND)
-    return min(fajlok, key=rang)
+
+def _rang(f):
+    s = PurePosixPath(f).suffix.lower()
+    return FORMATUM_SORREND.index(s) if s in FORMATUM_SORREND else len(FORMATUM_SORREND)
 
 
 def fajl_keres(x, szabalyzat, kornyezet):
@@ -392,7 +395,7 @@ def fajl_keres(x, szabalyzat, kornyezet):
       szabályzat   „UT-034”: a kódja szerint az a szabályzat, és a dokumentuma
       belső űrlap  „1234_EB”: amelyik fájl nevében benne van a kódja
       egyéb        semmi
-    Ha több különböző fájl is illik: egyik sem."""
+    Ha több különböző fájl is illik: egyik sem. Az azonos sorszámú mellékletek közül: _valaszt()."""
     lista, dok = kornyezet["szabalyzatok"], kornyezet["dokumentum"]
     tobbi = [f for f in kornyezet["fajlok"] if f != dok]
     if x["fajta"] == URLAP:
@@ -408,22 +411,86 @@ def fajl_keres(x, szabalyzat, kornyezet):
         return f, masik["kulcs"] if masik else None, "kód" if f or masik else None
     if x["fajta"] != MELLEKLET:
         return None, None, None
-    ove = szabalyzat
-    for c in _kod_cellak(x):  # „SZ-012 1. számú melléklet”: kié
-        if (m := KOD.search(c)) and (szam := _fajl_sorszam(c)):
-            ove = next((o for o in lista if o["azonosito"] and azonos(o["azonosito"], m.group(0))), None)
-            break
-    else:
-        szam = (x["sorszam"], bool(x.get("fuggelek")))
-    jo = [f for f in tobbi if ove and _fajl_sorszam(PurePosixPath(f).stem) == szam and fajl_szabalyzata(f, lista) is ove]
-    jo = [f for f in jo if f.startswith(ove["mappa"] + "/")] or jo  # ha a mappájában nincs: máshol, a kódjával a nevében
-    f = _egy(jo)
-    if not f and jo:  # több ilyen sorszámú: az, amelyiknek a nevében a szabályzat neve is benne van
-        cim = set(_szavak(PurePosixPath(dok).stem if ove is szabalyzat else ove["nev"]))
-        f = _egy([f for f in jo if cim and cim <= set(_szavak(PurePosixPath(f).stem))])
+    ove, szam = _kie(x, szabalyzat, lista)
+    f = _valaszt([f for f in _mellekletei(ove, lista, tobbi) if _fajl_sorszam(PurePosixPath(f).stem) == szam], dok if ove is szabalyzat else None, ove)
     if f:
         return f, None, "sorszám" if ove is szabalyzat else "kód és sorszám"
     return (dok, None, "a szabályzaton belül") if x.get("belul") else (None, None, None)
+
+
+def _kie(x, szabalyzat, lista):
+    """(melyik szabályzat melléklete, (sorszám, függelék-e)). „SZ-012 1. számú melléklet”, „SZ-012-1. számú melléklet”: az SZ-012-é."""
+    for c in _kod_cellak(x):
+        if szam := _fajl_sorszam(c):
+            if m := KOD.search(SORSZAM.sub(" ", c.replace("_", " ")).strip(" -_./")):
+                return next((o for o in lista if o["azonosito"] and azonos(o["azonosito"], m.group(0))), None), szam
+            break
+    return szabalyzat, (x["sorszam"], bool(x.get("fuggelek")))
+
+
+def _mellekletei(szabalyzat, lista, fajlok):
+    """A szabályzat sorszámozott mellékletfájljai: a mappájában (vagy ha ott nincs, máshol a kódjával a nevében)."""
+    def ove(f):
+        o = fajl_szabalyzata(f, lista)
+        if o is None and fajl_objektuma(f, lista) is szabalyzat:  # a mappájában van, de a nevében ismeretlen, ugyanilyen fajta kód áll
+            return szabalyzat_kodok(PurePosixPath(f).stem)[0].split()[0] == kod_kulcs(szabalyzat["azonosito"] or "-").split()[0]
+        return o is szabalyzat
+    if not szabalyzat:
+        return []
+    jo = [f for f in fajlok if _fajl_sorszam(PurePosixPath(f).stem) and ove(f)]
+    return [f for f in jo if f.startswith(szabalyzat["mappa"] + "/")] or jo
+
+
+REGI = re.compile(r"\b(regi|archiv\w*|korabbi\w*|elavult\w*|old|archive|hatalytalan\w*)\b")
+VALTOZAT = re.compile(r"(?<![a-z0-9])v(?:er(?:zio)?)?[\s._]*(\d+(?:\.\d+)*)", re.I)
+
+
+def _valtozat(f):
+    """„SZ-012 Beszerzés v6.1” -> (6, 1), vagy None."""
+    m = VALTOZAT.search(PurePosixPath(f).stem)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def _valaszt(fajlok, dok, szabalyzat):
+    """Több azonos sorszámú melléklet közül (régi és új változat, aláírt példány, Word és PDF) az, amelyik kell, vagy None. Sorban
+    szűkít, amíg marad jelölt: nem régi / archív mappában; a nevében benne van a szabályzat neve; ugyanaz a változatszám, mint a
+    szabályzaté, különben a legnagyobb. Ami ezután csak aláírásban, másolatszámban vagy formátumban tér el, egynek számít."""
+    def szukit(jo):
+        nonlocal fajlok
+        fajlok = jo or fajlok
+    if len(fajlok) > 1:
+        szukit([f for f in fajlok if not REGI.search(norm(f.replace("_", " ")))])
+        cim = set(_szavak(szabalyzat["nev"]))
+        szukit([f for f in fajlok if cim and cim <= set(_szavak(PurePosixPath(f).stem))])
+        v = {f: _valtozat(f) for f in fajlok}
+        if dok and _valtozat(dok):
+            szukit([f for f in fajlok if v[f] == _valtozat(dok)])
+        if len({v[f] for f in fajlok}) > 1:
+            legujabb = max(x for x in (v[f] for f in fajlok) if x)
+            szukit([f for f in fajlok if v[f] == legujabb])
+
+    def alap(f):
+        return " ".join(d for d in _darabok(re.sub(r"\(\d\)\s*$", "", PurePosixPath(f).stem) + ".docx") if d not in {"alairt", "signed", "final", "vegleges", "masolat"})
+    if len({alap(f) for f in fajlok}) != 1:
+        return None
+    return min(fajlok, key=lambda f: (_rang(f), len(f), f))
+
+
+def _miert_nincs(x, szabalyzat, kornyezet):
+    """Miért nincs fájlja a sorszámos mellékletnek: érthető szöveg, a látott fájlnevekkel."""
+    def nevek(fs):
+        return ", ".join(f"„{PurePosixPath(f).name}”" for f in fs[:5]) + (f" és még {len(fs) - 5}" if len(fs) > 5 else "")
+    ove, szam = _kie(x, szabalyzat, kornyezet["szabalyzatok"])
+    if not ove:
+        return "a hivatkozott szabályzat nincs a források között"
+    mind = _mellekletei(ove, kornyezet["szabalyzatok"], [f for f in kornyezet["fajlok"] if f != kornyezet["dokumentum"]])
+    jo = [f for f in mind if _fajl_sorszam(PurePosixPath(f).stem) == szam]
+    if jo:
+        return "több ilyen sorszámú fájl is van: " + nevek(jo)
+    if mind:
+        return f"nincs {szam[0]}. sorszámú fájl; a szabályzat sorszámozott mellékletei: " + nevek(mind)
+    tobbi = [f for f in kornyezet["fajlok"] if f != kornyezet["dokumentum"] and f.startswith(ove["mappa"] + "/")]
+    return "a szabályzat mappájában nincs sorszámozott melléklet" + (f"; ami ott van: {nevek(tobbi)}" if tobbi else ", más fájl sincs ott")
 
 
 # ==================================================================================================

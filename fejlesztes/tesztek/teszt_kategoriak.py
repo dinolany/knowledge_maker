@@ -292,7 +292,7 @@ def sor_teszt(tmp):
     r, fajlok = extract(kinyerok={k: "N" for k in ("folyamatfelelos", "folyamatlepesek", "folyamatszereplok", "folyamatkontakt",
                                                    "folyamathivatkozas", "folyamatraci", "folyamatabra",
                                                    "birgazda", "birhataly", "birmelleklet", "birkontakt",
-                                                   "birhivatkozas")})
+                                                   "birhivatkozas", "birkapcsolat")})
     chk("sor: ha minden kinyerő ki van kapcsolva, semmit sem nyit meg", r.returncode == 0 and not fajlok
         and ".docx ..." not in r.stderr, (fajlok, r.stderr[-600:]))
 

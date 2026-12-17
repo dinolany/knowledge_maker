@@ -41,7 +41,6 @@ from pathlib import Path
 
 from common import norm
 from eszkoztar.folyamatlista import folyamat_kulcs
-from eszkoztar.hataly import HELYEZI
 from eszkoztar.objektumlista import FOLYAMAT_TERULET
 import tudas
 
@@ -212,13 +211,10 @@ def build_graph(con, reg=None, teruletek=None):
                           megbizhatosag=r["megbizhatosag"], szint=r["szint"], darab=_darab(ertek))
                 if tk == "folyamatraci" and isinstance(ertek, dict):
                     te["raci"] = ertek  # a panel mátrixként rajzolja ki
-                if isinstance(ertek, dict) and HELYEZI in ertek:  # a hatályon kívül helyezett szabályzatok
-                    te.update(szoveg_is=True, darab=None)
-                    for item in ertek[HELYEZI]:
-                        if k := szabalyzat_kartya.get((kulcs, item["kod"])):
-                            ek = _szabalyzatra(elemek, *k, oid, tdef, tipus_szin[tk], szabalyzat_mappa)
-                            te["elemek"].append({"id": ek, "minosito": k[1], "tobbi": {}, "dokumentumok": []})
                 for item in ertek if _elem_lista(ertek) else []:
+                    if "kapcsolodok" in item:  # a „Hivatkozások és kapcsolatok” fejezet egy pontja
+                        _kapcsolodo(elemek, item, oid, tdef, tipus_szin[tk], te, szabalyzat_kartya, f"{kulcs}|{item['_kulcs']}", szabalyzat_mappa)
+                        continue
                     if "fajl" in item:  # melléklet: a fájlja azonosítja
                         _melleklet(elemek, item, oid, tdef, tipus_szin[tk], te, szabalyzat_mappa.get(item.get("szabalyzat")),
                                    szabalyzat_kartya.get((f"{kulcs}|{item['_kulcs']}", item.get("hivatkozott"))), szabalyzat_mappa)
@@ -280,7 +276,7 @@ def _melleklet(elemek, item, oid, tdef, szin, te, masik, kartya, szabalyzat_mapp
     azon = item.get("azonosito") if not (item.get("azonosito") or "").rstrip(".").isdigit() else None
     nev = ": ".join(dict.fromkeys(x for x in (azon or (f"{item['sorszam']}. {'függelék' if item.get('fuggelek') else 'melléklet'}" if item.get("sorszam") else ""),
                                               item.get("megnevezes")) if x))
-    adat = {**{k: item.get(k) for k in ("url", "fajl", "hogyan", "onallo", "fajta", "hivatkozott")}, "nev": nev, "szabalyzat": masik}
+    adat = {**{k: item.get(k) for k in ("url", "fajl", "hogyan", "onallo", "fajta", "hivatkozott", "miert_nincs")}, "nev": nev, "szabalyzat": masik}
     if kartya:
         ek = _szabalyzatra(elemek, *kartya, oid, tdef, szin, szabalyzat_mappa)
         te["elemek"].append({"id": ek, "minosito": None, "tobbi": {}, "dokumentumok": item.get("dokumentumok") or [], "melleklet": adat})
@@ -291,6 +287,29 @@ def _melleklet(elemek, item, oid, tdef, szin, te, masik, kartya, szabalyzat_mapp
     if masik and masik != oid and not any(k["objektum"] == masik for k in e["kapcsolatok"]):
         e["kapcsolatok"].append({**kapcs, "objektum": masik, "tipus": "ez maga a melléklet"})
     te["elemek"].append({"id": ek, "minosito": None, "tobbi": {}, "dokumentumok": item.get("dokumentumok") or [], "melleklet": adat})
+
+
+def _kapcsolodo(elemek, item, oid, tdef, szin, te, szabalyzat_kartya, te_kulcs, szabalyzat_mappa):
+    """A „Hivatkozások és kapcsolatok” fejezet egy pontja: a hivatkozott szabályzat(ok) kártyájával, a dokumentumával, vagy (pl.
+    jogszabály) önálló pontként. A lista egy sora a pont; ha több szabályzatra mutat, a többi csak összekötés (rejtett)."""
+    cel = [{"kod": k["kod"], "objektum": szabalyzat_mappa.get(k["szabalyzat"]), "fajl": k["fajl"], "hogyan": k["hogyan"]} for k in item["kapcsolodok"] or []]
+    adat = {"nev": item["megnevezes"], "csoport": item.get("csoport"), "url": item.get("url"), "cel": cel}
+    idk = [_szabalyzatra(elemek, *kartya, oid, tdef, szin, szabalyzat_mappa) for k in cel if (kartya := szabalyzat_kartya.get((te_kulcs, k["kod"])))]
+    for d in item.get("kulso") or []:  # jogszabály, kollektív szerződés: egy pont, bárhány szabályzat hivatkozik rá
+        if kartya := szabalyzat_kartya.get((te_kulcs, d["kulcs"])):
+            ek = "e:" + kartya[0]["kulcs"]
+            e = elemek.setdefault(ek, {"id": ek, "label": kartya[0]["megnevezes"], "kulso": True, "kapcsolatok": []})
+            e["kapcsolatok"].append({"objektum": oid, "tipus": tdef["megnevezes"], "szin": szin, "minosito": item["megnevezes"], "tobbi": {}, "dokumentumok": []})
+            idk.append(ek)
+    if not idk:
+        fajl = next((k["fajl"] for k in cel if k["fajl"]), None)
+        ek = f"e:dokumentum {fajl}" if fajl else f"e:kapcsolodo {te_kulcs}"
+        e = elemek.setdefault(ek, {"id": ek, "label": item["megnevezes"], "kapcsolodo": adat, "kapcsolatok": []})
+        e["kapcsolatok"].append({"objektum": oid, "tipus": tdef["megnevezes"], "szin": szin, "minosito": item.get("csoport"), "tobbi": {}, "dokumentumok": []})
+        idk = [ek]
+    for i, ek in enumerate(dict.fromkeys(idk)):
+        te["elemek"].append({"id": ek, "minosito": None, "tobbi": {}, "dokumentumok": item.get("dokumentumok") or [],
+                             **({"rejtett": True} if i else {"kapcsolodo": adat})})
 
 
 def _szabalyzatra(elemek, kartya, hogyan, oid, tdef, szin, szabalyzat_mappa):
@@ -722,7 +741,7 @@ function fulPanel(t) {
     ${t.kivul.length ? `<h3>Egyik ${esc(t.mi)} mappájában sincs benne: ${t.kivul.length} fájl</h3><details><summary class=link>Lista</summary>${dokLista(t.kivul)}</details>` : ""}
     <h3>Jelmagyarázat</h3>${t.csoportok.map(c => `<div><span class=dot style="background:${c.szin}"></span> ${esc(c.nev)}</div>`).join("")}
     <div class=meta>a nagy kör mérete: hány tudáselem van meg; szaggatott, üres: ${t.tipusok.length ? "egy sincs" : "nincs dokumentuma"} · piros keret és szám: hibák · színes vonal: a tudáselem típusa ·
-      szürke vonal: az egyik mappája a másikban van${t.kod === "szabalyzatok" ? " · nyíl két szabályzat között: az egyik hivatkozik a másikra (melléklete, vagy hatályon kívül helyezi)" : ""} · görgő: nagyítás, húzás: mozgatás</div>
+      szürke vonal: az egyik mappája a másikban van${t.kod === "szabalyzatok" ? " · nyíl két szabályzat között: az egyik hivatkozik a másikra (a kapcsolatai vagy a mellékletei között szerepel)" : ""} · görgő: nagyítás, húzás: mozgatás</div>
     ${DATA.kategorizalva ? `<p class=meta>A kategorizálás ideje: ${DATA.kategorizalva}</p>` : ""}`;
 }
 const SULY = {nagy: ["NAGY", "#991b1b", "#fef2f2", "var(--hiba)"], kicsi: ["kicsi", "#854d0e", "#fefce8", "var(--warn)"], info: ["info", "#475569", "#f8fafc", "#94a3b8"]};
@@ -732,7 +751,7 @@ const SZINT = {biztos: "biztos", valoszinu: "valószínű", bizonytalan: "BIZONY
 const EGYEZES = {valasztott: "választott", egyezik: "egyezik a választottal (megerősíti)", kis_elteres: "kicsit eltér",
                  elter: "ELLENTMOND (gyengíti)", nincs_osszevetes: "nincs összevetve"};
 const allapotChip = t => `<span class="allapot ${t.allapot}">${esc(ALLAPOT[t.allapot] || t.allapot)}${t.megbizhatosag != null ? " · " + Math.round(t.megbizhatosag * 100) + "%" : ""}${t.szint ? " · " + SZINT[t.szint] : ""}</span>`;
-const teElemek = t => !t.elemek.length ? "" : (l => t.elemek.length > 10 ? `<details><summary class=link>${t.elemek.length} elem</summary>${l}</details>` : l)(
+const teElemek = t => !t.elemek.length ? "" : t.elemek.some(x => x.kapcsolodo) ? kapcsolodoLista(t) : (l => t.elemek.length > 10 ? `<details><summary class=link>${t.elemek.length} elem</summary>${l}</details>` : l)(
   `<ul class=lista>${t.elemek.map(x => x.melleklet ? mellekletSor(x.melleklet, x.id) : `<li>${entLink(x.id)}${x.minosito ? ` <span class=meta>${esc(x.minosito)}</span>` : ""}</li>`).join("")}</ul>`);
 const forrasSor = t => t.forras_fajl ? `<div class=meta>forrás: ${fajlLink(t.forras_fajl)}${t.forras_hely ? " · " + esc(t.forras_hely) : ""}${t.forras_datum ? " · " + esc(t.forras_datum) : ""}</div>` : "";
 function objektumPanel(o, gomb) {  // folyamat / szabályzat / irányelv: mindhárom fülön ugyanez
@@ -745,7 +764,7 @@ function objektumPanel(o, gomb) {  // folyamat / szabályzat / irányelv: mindh�
     ${O[o.szulo] ? `<h3>Ez alá tartozik</h3>${objLink(o.szulo)}` : ""}
     ${gyerek.length ? `<h3>Alá tartozik (${gyerek.length})</h3><ul class=lista>${gyerek.map(g => `<li>${objLink(g.id)}</li>`).join("")}</ul>` : ""}
     <h3>Tudáselemek</h3>${o.tudaselemek.map(t => `<div class=te><span class=dot style="background:${t.szin}"></span> <b>${esc(t.megnevezes)}</b> ${allapotChip(t)}
-      ${t.elemek.length ? teElemek(t) : ""}${(t.szoveg_is || !t.elemek.length) && t.ertek_szoveg ? `<div class=ertek>${esc(rov(t.ertek_szoveg, 300))}</div>` : ""}
+      ${t.elemek.length ? teElemek(t) : t.ertek_szoveg ? `<div class=ertek>${esc(rov(t.ertek_szoveg, 300))}</div>` : ""}
       ${t.hianyzo_dok ? `<div class=meta>hiányzik: ${esc(t.hianyzo_dok.join(", "))}</div>` : ""}${forrasSor(t)}
       ${t.hibak.map(hibaHtml).join("")}</div>`).join("") || "<div class=meta>Ehhez még nincs tudáselem.</div>"}
     ${kz.length ? `<h3>Közös elem köti össze ezekkel (${kz.length})</h3><ul class=lista>${kz.slice(0, 30).map(([id, s]) => `<li>${objLink(id)}<br><span class=meta>${esc(rov([...s].join(", "), 120))}</span></li>`).join("")}</ul>` : ""}
@@ -776,9 +795,10 @@ function entitasPanel(e) {
   if (e.kartya) return kartyaPanel(e);
   const by = {}; e.kapcsolatok.forEach(k => (by[k.objektum] = by[k.objektum] || []).push(k));
   const m = e.melleklet, szemelyek = m ? [] : [...new Set(e.kapcsolatok.map(k => Object.values(k.tobbi || {}).join(" ")).filter(Boolean))];
-  return `<div class=meta>${m ? "melléklet" : e.szabalyzat ? "hivatkozott szabályzat" : "kapcsolódó elem"}</div><h2>${esc(e.label)}</h2>
+  return `<div class=meta>${m ? "melléklet" : e.szabalyzat ? "hivatkozott szabályzat" : e.kulso ? "külső dokumentum (jogszabály, szerződés)" : "kapcsolódó elem"}</div><h2>${esc(e.label)}</h2>
     <div class=meta>${hanyban(e)}</div>
     ${m ? `<ul class=lista>${mellekletSor(m)}</ul>` : ""}
+    ${e.kapcsolodo ? `<ul class=lista>${kapcsolodoSor(e.kapcsolodo)}</ul>` : ""}
     ${e.szabalyzat ? `${e.szabalyzat.megvan ? `<p><button class="btn primary" data-id="${esc(e.szabalyzat.objektum)}" onclick="reszletes(this.dataset.id)">Részletes nézet megnyitása →</button></p>` : "<p>Nincs a forrásdokumentumok között, csak hivatkoznak rá.</p>"}${e.szabalyzat.url ? `<p><a class=link target=_blank href="${esc(e.szabalyzat.url)}">a hivatkozás linkje</a></p>` : ""}` : ""}
     ${szemelyek.length ? `<h3>Kiegészítő adat (pl. személy)</h3><div class=meta>${szemelyek.map(esc).join(" · ")}</div>` : ""}
     <h3>Itt szerepel</h3><ul class=lista>${Object.entries(by).map(([id, ks]) => `<li>${objLink(id)}<br>
@@ -885,7 +905,7 @@ function fnValaszt(id) {
       ${d.figyelmeztetes.length ? "<h3>Figyelmeztetések</h3>" + d.figyelmeztetes.map(w => `<div class=meta>• ${esc(w)}</div>`).join("") : ""}`;
   } else if (tip === "t") { const t = FN.f.tudaselemek.find(x => x.kulcs === kulcs);
     panel.innerHTML = `<div class=meta>tudáselem · ${esc(fnev(FN.f))}</div><h2>${esc(t.megnevezes)}</h2>${allapotChip(t)}
-      ${t.raci ? `<h3>RACI-mátrix</h3>${raciTabla(t.raci)}` : t.ertek_szoveg ? `<h3>Érték</h3>${t.elemek.some(x => x.melleklet) ? teElemek(t) : `<div class=ertek>${esc(t.ertek_szoveg)}</div>`}` : ""}
+      ${t.raci ? `<h3>RACI-mátrix</h3>${raciTabla(t.raci)}` : t.ertek_szoveg ? `<h3>Érték</h3>${t.elemek.some(x => x.melleklet || x.kapcsolodo) ? teElemek(t) : `<div class=ertek>${esc(t.ertek_szoveg)}</div>`}` : ""}
       ${t.ertek_szoveg ? `
         <h3>Forrás</h3><div class=meta>${esc(t.forras)} · ${esc(t.forras_hely || "")} · ${esc(t.forras_datum || "?")}</div>${t.forras_fajl ? `<div>${fajlLink(t.forras_fajl)}</div>` : ""}` : ""}
       ${t.hianyzo_dok ? `<h3>Miért nincs</h3><div>Nincs hozzá forrásdokumentum: ${esc(t.hianyzo_dok.join(", "))}. A tudáselemet nem is kerestük.</div>` : ""}
@@ -905,10 +925,18 @@ const KAT_SZIN = {}, BESNEK = "Besorolatlan";  // a leggyakoribb kategóriák ka
 const MIBOL = {"kód": "a kódja", "sorszám": "a sorszáma", "kód és sorszám": "a szabályzat kódja és a sorszám"};
 function mellekletSor(x, id) {  // id: a neve link a melléklet paneljére
   const hova = x.hogyan === "a szabályzaton belül" ? `magában a szabályzatban van: ${fajlLink(x.fajl)}`
-    : [x.szabalyzat ? "lásd: " + objLink(x.szabalyzat) : "", x.fajl ? "→ " + fajlLink(x.fajl) : ""].filter(Boolean).join(" ") || (x.hivatkozott || x.fajta === "belső űrlap" ? "<span class=meta>nincs az állományban</span>" : x.fajta === "egyéb" ? "<span class=meta>nem keresünk hozzá fájlt</span>" : `<span class="allapot hianyzik">a fájlja nem található</span>`);
+    : [x.szabalyzat ? "lásd: " + objLink(x.szabalyzat) : "", x.fajl ? "→ " + fajlLink(x.fajl) : ""].filter(Boolean).join(" ") || (x.hivatkozott || x.fajta === "belső űrlap" ? "<span class=meta>nincs az állományban</span>" : x.fajta === "egyéb" ? "<span class=meta>nem keresünk hozzá fájlt</span>" : `<span class="allapot hianyzik">a fájlja nem található</span>${x.miert_nincs ? `<br><span class=meta>${esc(x.miert_nincs)}</span>` : ""}`);
   const fajta = x.hivatkozott ? "másik " + x.hivatkozott.slice(0, 2).toUpperCase() : x.fajta;
   const url = x.url && /^https?:/i.test(x.url) ? `<br><a class=link target=_blank href="${esc(x.url)}">az eredeti link</a>` : "";
   return `<li>${id ? entLink(id, x.nev) : esc(x.nev)}${[fajta, x.onallo].filter(Boolean).map(j => ` <span class=allapot>${esc(j)}</span>`).join("")}<br>${hova}${url}${MIBOL[x.hogyan] ? `<br><span class=meta>miből tudjuk: ${MIBOL[x.hogyan]}</span>` : ""}</li>`;
+}
+function kapcsolodoSor(x, id) {  // a „Hivatkozások és kapcsolatok” fejezet egy pontja, és amire mutat
+  const url = x.url && /^https?:/i.test(x.url) ? `<br><a class=link target=_blank href="${esc(x.url)}">az eredeti link</a>` : "";
+  return `<li>${id ? entLink(id, x.nev) : esc(x.nev)}${x.cel.map(c => `<br>→ ${[c.objektum ? objLink(c.objektum) : c.kod ? esc(c.kod) + " <span class=meta>nincs a forrásdokumentumok között</span>" : "", c.fajl ? fajlLink(c.fajl) : ""].filter(Boolean).join(" · ")}${c.hogyan === "név" ? " <span class=meta>(a pontos neve alapján)</span>" : ""}`).join("")}${url}</li>`;
+}
+function kapcsolodoLista(t) {  // felsorolásonként, a dokumentum sorrendjében
+  const by = new Map(); t.elemek.filter(x => x.kapcsolodo).forEach(x => { const cs = x.kapcsolodo.csoport || ""; by.set(cs, [...(by.get(cs) || []), x]); });
+  return [...by].map(([cs, xs]) => `${cs ? `<div class=meta style="margin-top:6px"><b>${esc(cs)}</b> (${xs.length})</div>` : ""}<ul class=lista>${xs.map(x => kapcsolodoSor(x.kapcsolodo, x.id)).join("")}</ul>`).join("");
 }
 const dokLista = dok => { const by = {}; dok.forEach(d => (d[1].length ? d[1] : [BESNEK]).forEach(k => (by[k] = by[k] || []).push(d)));
   return Object.keys(by).sort((a, b) => (a === BESNEK) - (b === BESNEK) || by[b].length - by[a].length).map(k => `<h3>${esc(k)} (${by[k].length})</h3><ul class=lista>${by[k].map(d =>

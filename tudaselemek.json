@@ -12,7 +12,8 @@
     "birhataly",
     "birmelleklet",
     "birkontakt",
-    "birhivatkozas"
+    "birhivatkozas",
+    "birkapcsolat"
   ],
   "megbizhatosagi_szintek": {
     "_leiras": "A tudáselem megbízhatósága (0–1) szintre váltva: legalább 'biztos' -> biztos; legalább 'valoszinu' -> valószínű; alatta bizonytalan (később az LLM ezt nem állítja biztosra: jelzi, hogy nem elsődleges forrásból van, és megmondja, hol ellenőrizhető). A szám: a választott jelölt forrás-szorzója × kinyerési szorzója; az egyező független források erősítik, a nagy eltérések gyengítik (tudas.py, megbizhatosag_szamitas).",

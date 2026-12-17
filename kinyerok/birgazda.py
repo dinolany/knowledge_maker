@@ -46,7 +46,10 @@ FORRASOK = [
 
 # --- a kinyeréshez használt nevek ---
 SZEREPKOR = "BIR gazda"
-GAZDA_CIMKEK = ["bir gazda", "bir gazdája", "bir gazdák", "bir gazdái"]  # a cella eleje; utána állhat más is: „BIR gazda (név)”
+# a cella eleje; utána állhat más is: „BIR gazda (név)”. Az UT-ban és az IE-ben a felirat más is lehet: „Utasítás gazdája”,
+# „BIR utasítás gazda”, „UT gazda”. Magában a „Gazda” és más gazda (folyamatgazda, adatgazda) nem az.
+GAZDA_CIMKE = re.compile(r"(?:(?:a|az) )?(?:(?:bir|sz|ut|ie|szabalyzat|(?:munka)?utasitas|dokumentum)(?: (?:szerinti|elem|szabalyzat|(?:munka)?utasitas|dokumentum|bir))*"
+                         r" |szabalyzat|utasitas)(?:gazda|gazdaja|gazdak|gazdai)(?: |$)")
 CIMKE_MAX = 60  # ennél hosszabb cella nem címke, hanem mondat
 # ha a sorban a gazda után ilyen kezdetű cella jön, az már a következő címke („BIR gazda | Kiss Péter | Hatályos | …”)
 KOVETKEZO_CIMKEK = ["hatály", "verzió", "változat", "azonosító", "jóváhagy", "kiad", "készít", "ellenőriz", "dátum", "érvényes",
@@ -65,20 +68,39 @@ class Birgazda(Folyamatkontakt):
     # 3. KINYERÉS
     # ==============================================================================================
     def gazda(self, doc):
-        """Az első „BIR gazda” sor, ebben a sorrendben: táblázat a törzsben, táblázat az élőfejben, „BIR gazda: …” sor."""
+        """Az első „BIR gazda” sor; ha ilyen nincs, az első „Utasítás gazdája”, „UT gazda”-féle."""
+        return self._keres(doc, lambda x: _gazda_cimke(x) and norm(x).startswith("bir gazda")) or self._keres(doc, _gazda_cimke)
+
+    def _keres(self, doc, cimke_e):
+        """Ebben a sorrendben: táblázat a törzsben, táblázat az élőfejben, sima szöveg („BIR gazda: …”, vagy alatta a név)."""
         for e in [*doc.elemek().tablazatok(), *doc.elofej().tablazatok()]:
             for ri, sor in enumerate(e.sorok):
                 for ci, cella in enumerate(sor):
-                    if not _gazda_cimke(cella):
+                    teljes = (e.cella_sorok or {}).get((ri, ci)) or cella
+                    cimke, _, benne = teljes.partition(":" if ":" in teljes.split("\n")[0] else "\n")
+                    if not cimke_e(cella) and not cimke_e(cimke):
                         continue
-                    ertek, cellak = _ertek(e, ri, ci)
+                    if cimke_e(cimke) and (benne := _felirat_nelkul(benne)):  # a címke és a gazda egy cellában
+                        ertek, cellak = benne, [(ri, ci)]
+                    else:
+                        ertek, cellak = _ertek(e, ri, ci)
                     if ertek:
                         linkek = [l for l in e.linkek or [] if (l.get("sor"), l.get("oszlop")) in cellak]
                         return self._jeloltek(ertek, linkek, e.cella_hely(cellak[0][0]))
-        for e in [*doc.elemek(), *doc.elofej()]:
-            cimke, _, ertek = e.szoveg.partition(":")
-            if e.tipus == "bekezdes" and _gazda_cimke(cimke) and (ertek := _felirat_nelkul(ertek)):
-                return self._jeloltek(ertek, e.linkek or [], e.hely)
+        for terulet in (doc.elemek(), doc.elofej()):
+            bek = [e for e in terulet if e.tipus == "bekezdes" and e.szoveg.strip()]
+            for i, e in enumerate(bek):
+                cimke, kettospont, ertek = e.szoveg.partition(":")
+                if kettospont and cimke_e(cimke) and (ertek := _felirat_nelkul(ertek)):
+                    return self._jeloltek(ertek, e.linkek or [], e.hely)
+                if not (m := GAZDA_CIMKE.match(norm(cimke))):
+                    continue
+                szavak = e.szoveg.replace(":", " ").split()
+                ertek = " ".join(szavak[len(m.group(0).split()):])  # „BIR gazda    Kiss Péter, vezető”: csak ha névvel folytatódik
+                if cimke_e(" ".join(szavak[:len(m.group(0).split())])) and _nevvel_kezdodik(ertek):
+                    return self._jeloltek(ertek, e.linkek or [], e.hely)
+                if cimke_e(cimke) and not _felirat_nelkul(ertek) and i + 1 < len(bek) and _nevvel_kezdodik(bek[i + 1].szoveg):
+                    return self._jeloltek(bek[i + 1].szoveg, bek[i + 1].linkek or [], bek[i + 1].hely)
         return []
 
     sz = ut = ie = gazda
@@ -112,8 +134,7 @@ class Birgazda(Folyamatkontakt):
 
 
 def _gazda_cimke(szoveg):
-    n = norm(szoveg)
-    return len(szoveg) <= CIMKE_MAX and any(n == c or n.startswith(c + " ") for c in map(norm, GAZDA_CIMKEK))
+    return len(szoveg) <= CIMKE_MAX and bool(GAZDA_CIMKE.match(norm(szoveg)))
 
 
 def _felirat_nelkul(szoveg):

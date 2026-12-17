@@ -104,6 +104,8 @@ def fajl_szabalyzata(fajl, lista):
     mappa = fajl_objektuma(fajl, lista)
     if not kodok:
         return mappa
+    if mappa and mappa["azonosito"] and kod_kulcs(mappa["azonosito"]) in kodok:  # 'SZ-012-UT-034 ….docx' az UT-034 mappájában
+        return mappa
     for o in ([mappa] if mappa else []) + lista:  # ugyanaz a kód két mappában: a sajátja
         if o["azonosito"] and kod_kulcs(o["azonosito"]) == kodok[0]:
             return o

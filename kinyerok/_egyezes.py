@@ -14,6 +14,7 @@ Két sáv (az entitásfeloldás szokásos felosztása):
 """
 import json
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -176,3 +177,64 @@ def teljes_alak(alakok):
     """Egy csoport legteljesebb alakja: nincs benne rövidítés, a legtöbb szó, a leghosszabb; egyenlőnél az első."""
     return max(alakok, key=lambda a: (not any(r for _, r in szavak(a)) and "." not in a, len(szavak(a)), len(a),
                                       -alakok.index(a)))
+
+
+# ---------- külső dokumentumok: jogszabály, kollektív szerződés ----------
+ROMAI_SZAM = re.compile(r"M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
+TORVENY = re.compile(r"\b(\d{4})\.?\s*[ée]vi\s+([IVXLCDM]+|\d{1,3})\b\.?\s*(?:sz(?:[áa]m[úu]|\.)?\s*)?(t[öo]rv[ée]nyerej[űu]|tvr|t[öo]rv[ée]ny|tv\b)?", re.I)
+EU_SZAM = re.compile(r"(?P<elol>\(?\b(?:EU|EK|EGK)\b\)?\s*)?(?:sz\.\s*)?\b(?P<szam>\d{1,4}/\d{1,4})\b(?P<utan>\s*[/(]?\s*(?:EU|EK|EGK)\b\)?)?")
+RENDELET = re.compile(r"\b(\d{1,5})/((?:19|20)\d\d)\b\.?\s*(?:\([^)]{1,15}\)\s*)?(?:sz(?:[áa]m[úu]|\.)\s*)?"
+                      r"((?:[\w.]+[\s–-]+){0,4}?)(korm[áa]nyrendelet|rendelet|korm[áa]nyhat[áa]rozat|hat[áa]rozat|aj[áa]nl[áa]s)", re.I)
+KIBOCSATO_ELOL = re.compile(r"\b([A-ZÁÉÍÓÖŐÚÜŰ]{2,6}|Korm\.|Korm[áa]ny)\s*$")
+KOLLEKTIV = re.compile(r"\bkollekt[íi]v[\s-]+szerz[őöo]d[ée]s", re.I)
+
+
+def _romai(s):
+    """'L' -> 50; arab szám is jó; ha egyik sem: None."""
+    if s.isdigit():
+        return int(s)
+    s = s.upper()
+    if not s or not ROMAI_SZAM.fullmatch(s):
+        return None
+    e = [dict(I=1, V=5, X=10, L=50, C=100, D=500, M=1000)[b] for b in s]
+    return sum(-x if any(y > x for y in e[i + 1:i + 2]) else x for i, x in enumerate(e))
+
+
+def kulso_dokumentumok(szoveg):
+    """A szövegben említett, biztosan azonosítható külső dokumentumok: [{"kulcs", "nev"}]. Ugyanaz a kulcs = ugyanaz a dokumentum.
+      törvény              évszám + szám           „2013. évi L. törvény” = „a 2013. évi L. tv. (Ibtv.)”
+      rendelet, határozat  szám/év + kibocsátó     „41/2015. (VII. 15.) BM rendelet” = „41/2015 BM rendelet”; más kibocsátóé nem ugyanaz
+      uniós jogszabály     a száma                 „(EU) 2016/679” = „2016/679/EU rendelet”
+      kollektív szerződés  nincs száma, a neve elég
+    Csak cím vagy rövidítés („GDPR”, „Ibtv.”, „Munka törvénykönyve”) nem azonosít: azt nem találgatjuk."""
+    out = {}
+
+    def uj(kulcs, nev):
+        out.setdefault(kulcs, {"kulcs": kulcs, "nev": nev})
+    szoveg = re.sub(r"\s+", " ", unicodedata.normalize("NFC", szoveg or ""))
+    for m in TORVENY.finditer(szoveg):
+        ev, szam, fajta = m.group(1), _romai(m.group(2)), norm(m.group(3) or "")
+        if szam is None or not fajta and m.group(2).isdigit():  # „2013. évi 5. melléklet”
+            continue
+        if fajta in ("tvr", "torvenyereju"):
+            uj(f"jogszabaly:tvr {ev} {szam}", f"{ev}. évi {m.group(2)}. törvényerejű rendelet")
+        else:
+            uj(f"jogszabaly:torveny {ev} {szam}", f"{ev}. évi {m.group(2).upper()}. törvény")
+    unios = re.search(r"\beur[óo]pai\b|\buni[óo]s\b", szoveg, re.I)
+
+    def eu(m):
+        if not (m.group("elol") or m.group("utan") or unios and RENDELET.match(szoveg, m.start("szam")) is None):
+            return m.group(0)
+        uj(f"jogszabaly:eu {m.group('szam')}", f"(EU) {m.group('szam')}")
+        return " "
+    szoveg = EU_SZAM.sub(eu, szoveg)
+    for m in RENDELET.finditer(szoveg):
+        elotte = KIBOCSATO_ELOL.search(szoveg[:m.start()])
+        fajta = "határozat" if "hat" in norm(m.group(4)) else "ajánlás" if norm(m.group(4)).startswith("aj") else "rendelet"
+        kib = m.group(3).strip(" -–") or ("Korm." if norm(m.group(4)).startswith("korm") else elotte.group(1) if elotte else "")
+        kib = "Korm." if norm(kib) in ("korm", "kormany") else kib
+        if kib:  # kibocsátó nélkül nem egyértelmű: ugyanaz a szám minden minisztériumnál lehet
+            uj(f"jogszabaly:{norm(fajta)} {int(m.group(1))} {m.group(2)} {norm(kib)}", f"{int(m.group(1))}/{m.group(2)}. {kib} {fajta}")
+    if KOLLEKTIV.search(szoveg):
+        uj("kollektiv szerzodes", "Kollektív szerződés")
+    return list(out.values())

@@ -13,6 +13,7 @@ Használja: kinyerok/folyamatkontakt.py (e-mail), kinyerok/folyamathivatkozas.py
 """
 import re
 from dataclasses import dataclass, field
+from urllib.parse import quote, unquote
 
 from common import norm
 
@@ -46,7 +47,7 @@ def mailto(cim):
 
 
 def web(cim):
-    c = cim.strip()
+    c = re.sub(r"[\s<>\"'|]", lambda m: quote(m.group(0)), cim.strip())  # a linkben szóköz is lehet („/Shared Documents/”): el ne vágódjon
     return c if re.match(r"(?i)^(https?://|www\.|file:|\\\\)", c) else None
 
 
@@ -67,6 +68,12 @@ def link_jel(sor):
     return (sor.replace(LINK_JEL, "").rstrip(), True, tooltip) if LINK_JEL in sor else (sor, False, tooltip)
 
 
+def _levagott(cim, lc, link):
+    """A látható szövegben szóközös cím van, ezért csak az eleje illik a mintára; a teljes cím a link mögött áll."""
+    return ((link.get("szoveg") or "").strip().lower().startswith(cim.lower())
+            and unquote(lc).lower().startswith(unquote(cim).lower()))
+
+
 def talalatok(e, h):
     """Az elem horgonyai sorrendben: [(cím, előtte, utána, link)]; link: a hivatkozás ({cim, szoveg, tooltip}), ha a
     cím hivatkozás mögött is ott van, különben None. A link címe az érvényes, ha a látható szöveg mást mutat
@@ -75,7 +82,8 @@ def talalatok(e, h):
     out, eleje = [], 0
     for m in h.minta.finditer(e.szoveg):
         cim = h.szovegbol(m.group(0))
-        lc, link = next(((lc, l) for lc, l in linkek if cim.lower().endswith(lc.lower()) or lc.lower().endswith(cim.lower())),
+        lc, link = next(((lc, l) for lc, l in linkek if cim.lower().endswith(lc.lower()) or lc.lower().endswith(cim.lower())
+                         or _levagott(cim, lc, l)),
                         (None, None))
         out.append((lc or cim, e.szoveg[eleje:m.start()], e.szoveg[m.end():], link))
         eleje = m.end()
@@ -176,6 +184,8 @@ def tabla_tetelek(e, h, tel=False):
         for l in e.linkek or []:
             c = h.link_cim(l["cim"]) if l.get("sor") == ri else None
             if c:
+                for k in [k for k in cimek if k != c.lower() and _levagott(k, c, l)]:
+                    del cimek[k]
                 x = cimek.setdefault(c.lower(), [c, l.get("oszlop"), None])
                 x[0], x[2] = c, l  # a link címe az érvényes
                 x[1] = x[1] if l.get("oszlop") is None else l["oszlop"]

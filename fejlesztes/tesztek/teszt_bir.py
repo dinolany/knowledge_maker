@@ -43,7 +43,9 @@ def docx(path, *elemek, datum="2025-01-01"):
         return f"<w:p>{ppr}{out}<w:r>{futas(s[hol:])}</w:r></w:p>"
     test = ""
     for e in elemek:
-        if isinstance(e, list):
+        if isinstance(e, str) and e.startswith("## "):
+            test += bek(e[3:], '<w:pPr><w:pStyle w:val="Heading2"/></w:pPr>')
+        elif isinstance(e, list):
             test += "<w:tbl>" + "".join("<w:tr>" + "".join(f"<w:tc>{bek(c)}</w:tc>" for c in sor) + "</w:tr>" for sor in e) + "</w:tbl>"
         elif e.startswith("# "):
             test += bek(e[2:], '<w:pPr><w:pStyle w:val="Heading1"/></w:pPr>')
@@ -93,7 +95,9 @@ def mintak(src):
     m = sz / "SZ-002_Utazási szabályzat"
     docx(m / "SZ-002 Utazási szabályzat.docx", "Utazási szabályzat", [["Szabályzat", "Utazás", "BIR gazda", "Tóth Béla / Varga Éva", "Verzió", "3"], ["Hatályba lépés", "2025.05.01."]],
          "# Mellékletek jegyzéke", [["Sorszám", "Megnevezés"], ["1.", "Utazási elszámolás"], ["2.", "Napidíj táblázat"], ["3.", "Kétes lista"]],
-         "# Záró rendelkezések", "Ez már nem melléklet", datum="2025-05-01")
+         "# Hivatkozások és kapcsolatok", "Kapcsolódó jogszabályok:", "- 2013. évi L. törvény", "- Kollektív szerződés", "- Nincs", "Kapcsolódó belső szabályozások", "- SZ-001 Beszerzési szabályzat",
+         "- SZ 3, UT_034 és az IE-99 együtt", "- [Mentési rend](https://pelda.hu/mentes)", "- SZ-002 régi változata", "Egyéb dokumentumok", "- Utazási elszámolás", "- SZ-001 2. számú melléklet",
+         "# Záró rendelkezések", "- SZ-004 már nem ez a fejezet", datum="2025-05-01")
     docx(m / "SZ-002 Utazási szabályzat régi.docx", "Utazási szabályzat", "Korábbi változat, más szöveggel a régi rendről.", "Régi Desk: regi@pelda.hu",
          [["BIR gazda", "Régi Gazda"], ["Hatályba lépés", "2020.01.01."], ["Hatályon kívül helyezés", "2025.04.30."]], datum="2025-06-01")  # később mentették
     fajl(m / "Utazási elszámolás.xlsx")                                   # csak a neve
@@ -120,11 +124,12 @@ def mintak(src):
     docx(src / "02_Szabályzat landscape - BIR" / "IE" / "IE-7_Beléptetés" / "IE-7 Beléptetés.docx", "Beléptetés",
          [["Hatályon kívül helyezett szabályzat", "SZ-777, 2019.01.01."], ["Verzió", "2", "Hatálybalépés dátuma:", "", "Hatályon kívül helyezés dátuma:", "01.02.2026"], ["BIR gazda", "Porta Pál, biztonsági vezető"]],
          "Porta: porta@pelda.hu, https://belepes.pelda.hu/kartya",
-         "# Mellékletek", [["SZ-005-M02", "Belépőkártya"], ["UT-034", "Raktár"]])
+         "# Mellékletek", [["SZ-005-M02", "Belépőkártya"], ["UT-034", "Raktár"]],
+         "# Hivatkozások és kapcsolatok", "- az információbiztonságról szóló 2013. évi L. tv. (Ibtv.)", "- A társaság Kollektív Szerződése")
     fajl(src / "03_Egyéb" / "SZ-005-M02 kártya.pdf")
     # név szerinti összevonás: pontos név (kis/nagybetű nem számít); más ékezet vagy „Dr.” már nem
     for n, g in (("SZ-005_Archiválás", "KISS ANNA"), ("SZ-006_Mentés", "Varga Éva"), ("SZ-007_Naplózás", "Varga Eva"), ("SZ-008_Selejtezés", "Dr. Varga Éva")):
-        docx(sz / n / (n.replace("_", " ") + ".docx"), n[7:], fejlec(g, kivul={"SZ-005": "", "SZ-006": "visszavonásig", "SZ-007": "n/a", "SZ-008": "SZ_123 és [UT-900](https://pelda.hu/UT-900) Régi selejtezési utasítás"}.get(n[:6], "–")))
+        docx(sz / n / (n.replace("_", " ") + ".docx"), n[7:], fejlec(g, kivul={"SZ-005": "", "SZ-006": "visszavonásig", "SZ-007": "n/a", "SZ-008": "SZ-008 v5"}.get(n[:6], "–")))
     docx(sz / "SZ-003_Iratkezelés" / "UT-099 Árva utasítás.docx", "Árva", "# Mellékletek", [["1. számú melléklet", "Árva lap"]])
 
 
@@ -167,21 +172,15 @@ def hataly_teszt():
     from eszkoztar.hataly import hatalyok
     L = ["Hatályba lépés", "2025.01.01."]
     with tempfile.TemporaryDirectory() as t:
-        for i, (eset, tabla, kodok, vege) in enumerate([
-                ("„helyezi”, kód", [L, ["Hatályon kívül helyezi", "SZ-012"]], ["SZ-012"], None),
-                ("„helyezi”, kód névvel és dátummal", [L, ["Hatályon kívül helyezi:", "SZ-PU-012 Beszerzés (2019.01.01.)"]], ["SZ-PU-012"], None),
-                ("címke fölötte", [["Hatályba lépés", "Hatályon kívül helyezi"], ["2025.01.01.", "UT 34, IE-2"]], ["UT 34", "IE-2"], None),
-                ("egymás alatt", [L, ["Hatályon kívül helyezi", "SZ-1"], ["", "SZ-2"], ["Verzió", "SZ-3"]], ["SZ-1", "SZ-2"], None),
-                ("a címke cellájában", [L, ["Hatályon kívül helyezi: SZ-5", ""]], ["SZ-5"], None),
-                ("más alakú kód", [L, ["Hatályon kívül helyezi", "12/2019. utasítás"]], ["12/2019. utasítás"], None),
-                ("üres", [L, ["Hatályon kívül helyezi", "-"]], [], None),
-                ("„helyezés”, dátum: a saját vége", [L, ["Hatályon kívül helyezés", "2026.01.01."]], [], "2026.01.01."),
-                ("„helyező”: az őt leváltó, nem ez", [L, ["Hatályon kívül helyező szabályzat", "SZ-9"]], [], None)]):
+        for i, (eset, tabla) in enumerate([
+                ("kód alatta", [L, ["Hatályon kívül helyezi", "SZ-012 v5"]]), ("dátum alatta", [L, ["Hatályon kívül helyezi", "2019.01.01."]]),
+                ("előtte", [["Hatályon kívül helyezi:", "SZ-012 v5, 2019.01.01."], L]),
+                ("fejléc-sorban", [["Hatályon kívül helyezi", "Hatályba lépés"], ["2019.01.01.", "2025.01.01."]])]):
             f = Path(t) / f"SZ-{i}.docx"
             docx(f, "Cím", tabla)
             h = hatalyok(Dokumentum(f, cfg))
-            chk("hatályon kívül helyezi: " + eset, [x["kod"] for x in h["hatalyon_kivul_helyezi"]] == kodok and h["hatalyon_kivul"] == vege
-                and h["hatalyba_lepes"] == "2025.01.01.", h)
+            chk("a „Hatályon kívül helyezi” sor nem zavarja a hatályba lépést: " + eset, {k: v for k, v in h.items() if k != "hely"} ==
+                {"hatalyba_lepes": "2025.01.01.", "megjegyzes": None}, h)
 
 
 def melleklet_teszt():
@@ -225,6 +224,7 @@ def fajta_teszt():
             ("1234_EB", "Iratkezelés", ("belső űrlap", None, None, None)),
             ("4321_eb", "Lap", ("belső űrlap", None, fajlok[5], None)),
             ("Z9", "Iratkezelés", ("egyéb", None, None, None)),
+            ("SZ-012-1", "Iratkezelés", ("egyéb", None, None, None)),
             ("SZ-012-M01", "Iratkezelés", ("egyéb", None, None, None)),
             ("UT-034 1. számú melléklet", "Lap", ("melléklet", None, fajlok[6], None))):
         from kinyerok.birmelleklet import _sorszam
@@ -234,9 +234,111 @@ def fajta_teszt():
         chk(f"melléklet fajtája: {azon} -> {var[0]}", (k["fajta"], k["hivatkozott"], k["fajl"], k["szabalyzat"]) == var, k)
 
 
+def sorszam_teszt():
+    """„1. számú melléklet” -> a szabályzat azonos sorszámú fájlja: többféle fájlnév, több változat; ha nincs meg, miért nincs."""
+    import unicodedata
+    from kinyerok.birmelleklet import Birmelleklet, _sorszam
+    sz = [{"azonosito": a, "nev": n, "mappa": f"B/SZ/{a}_{n}", "kulcs": a, "tipus": "SZ"} for a, n in (("SZ-008", "Iratkezelés"), ("SZ-012", "Beszerzés"))]
+    m = sz[0]["mappa"] + "/"
+
+    def keres(fajlok, azon="1. számú melléklet", dok="SZ-008 Iratkezelés v6.docx"):
+        s = _sorszam(azon)
+        x = {"azonosito": azon, "megnevezes": "Űrlap", "onallo": None, "sorszam": s and s[0], "fuggelek": False, "url": None, "cellak": [azon, "Űrlap"], "belul": False}
+        k = Birmelleklet({}, {}).kiegeszit(x, {"szabalyzatok": sz, "fajlok": [m + dok, *(m + f for f in fajlok)], "dokumentum": m + dok, "horgony": sz[0]})
+        return k["fajl"] and k["fajl"][len(m):], k["miert_nincs"]
+    for f in ("SZ-008 Iratkezelés 1. számú melléklet.docx", "SZ-008 Iratkezelés 1. számú szabályzatmelléklet.docx", "SZ-008 1. számú csatolmány.docx",
+              "SZ-008 Iratkezelés melléklet (1).docx", "SZ-008_1.sz.melléklet_Űrlap.xlsx", unicodedata.normalize("NFD", "SZ-008 Iratkezelés 1. számú melléklet.docx")):
+        chk(f"sorszám a fájlnévben: {f}", keres([f, "SZ-008 Iratkezelés 2. számú melléklet.docx"]) == (f, None), keres([f]))
+    for a in ("SZ-008-1. számú melléklet", "SZ-008/1. sz. melléklet", "SZ-008 v6 1. számú melléklet"):
+        chk(f"sorszám az azonosítóban: {a}", keres(["SZ-008 1. számú melléklet.docx"], a)[0] == "SZ-008 1. számú melléklet.docx", keres(["SZ-008 1. számú melléklet.docx"], a))
+    e = "SZ-008 1. számú melléklet"
+    for nev, fajlok, var in (
+            ("a szabályzat változata", [f"{e} v5.docx", f"{e} v6.docx", f"{e} v7.docx"], f"{e} v6.docx"),
+            ("különben a legújabb", [f"{e} v2.docx", f"{e} v10.docx"], f"{e} v10.docx"),
+            ("Word az aláírt PDF helyett", [f"{e} aláírt.pdf", f"{e}.docx"], f"{e}.docx"),
+            ("nem a régi mappából", [f"régi/{e}.docx", f"{e}.docx"], f"{e}.docx")):
+        chk(f"több azonos sorszámú fájl: {nev}", keres(fajlok) == (var, None), keres(fajlok))
+    f, miert = keres([f"{e} Űrlap.docx", f"{e} Díjak.docx"])
+    chk("több különböző: egyik sem, és látszik, miért", f is None and "több ilyen" in miert and "Díjak" in miert, (f, miert))
+    f, miert = keres(["SZ-008 2. számú melléklet.docx"])
+    chk("nincs ilyen sorszámú: látszik, mi van helyette", f is None and "2. számú" in miert, (f, miert))
+    f, miert = keres(["SZ-012 Beszerzés 1. számú melléklet.docx"])
+    chk("más szabályzat melléklete nem számít", f is None and miert, (f, miert))
+
+
+def gazda_felirat_teszt():
+    """Az UT / IE gazdája más felirattal, egy cellában vagy sima szövegben; más gazda nem számít."""
+    from kinyerok.birgazda import _gazda_cimke
+    for x in ("BIR gazda", "BIR-gazda", "BIR gazda (név)", "Utasítás gazda", "Utasítás BIR gazdája", "BIR utasítás gazda", "UT gazda", "IE gazdája", "Szabályzatgazda"):
+        chk(f"gazda felirata: {x}", _gazda_cimke(x))
+    for x in ("Gazda", "Folyamatgazda", "Adatgazda", "Bíró gazda", "BIR gazdasági igazgató", "Utasítás"):
+        chk(f"nem gazda felirat: {x}", not _gazda_cimke(x))
+    cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))
+    from eszkoztar.dokumentum import Dokumentum
+    from kinyerok.birgazda import Birgazda
+    tmp = Path(tempfile.mkdtemp(prefix="gazda_"))
+    try:
+        for i, (mi, elemek) in enumerate((
+                ("egy cellában, kettőspont után", [[["BIR gazda: Kiss Péter, vezető", ""]]]),
+                ("egy cellában, új sorban", [[["BIR gazda\nKiss Péter, vezető", "x"]]]),
+                ("sima szövegben, a következő sorban", ["BIR gazda", "Kiss Péter, vezető"]),
+                ("sima szövegben, kettőspont nélkül", ["BIR gazda   Kiss Péter, vezető"]),
+                ("a „BIR gazda” erősebb a másik feliratnál", [[["Szabályzatgazda", "Nagy Anna"], ["BIR gazda", "Kiss Péter, vezető"]]]))):
+            docx(tmp / f"{i}.docx", *elemek)
+            j = Birgazda({}, {}).gazda(Dokumentum(tmp / f"{i}.docx", cfg))
+            chk(f"gazda {mi}", [(k["nev"], k["pozicio"]) for x in j for k in x.ertek] == [("Kiss Péter", "vezető")], j)
+        docx(tmp / "m.docx", "A BIR gazda felelős a szabályzat karbantartásáért.", "Nagy Anna")
+        chk("gazda: a mondat nem felirat", not Birgazda({}, {}).gazda(Dokumentum(tmp / "m.docx", cfg)))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    from eszkoztar.objektumlista import fajl_szabalyzata
+    sz = [{"azonosito": a, "mappa": m} for a, m in (("SZ-001", "B/SZ/SZ-001_A"), ("UT-034", "B/SZ/SZ-001_A/UT-034_R"))]
+    chk("két kód a fájlnévben: a saját mappájáé", fajl_szabalyzata("B/SZ/SZ-001_A/UT-034_R/SZ-001-UT-034 Raktár.docx", sz) is sz[1])
+
+
+def kapcsolat_teszt():
+    """A „Hivatkozások és kapcsolatok” fejezet többféle formázással: [(felsorolás, pont)]."""
+    from kinyerok._egyezes import kulso_dokumentumok
+    for szovegek, var in (
+            (("2013. évi L. törvény", "az állami szervek információbiztonságáról szóló 2013. évi L. tv. (Ibtv.)", "2013 évi 50. törvény"), ["jogszabaly:torveny 2013 50"]),
+            (("2012. évi I. törvény a munka törvénykönyvéről", "Mt. (2012. évi I. törvény)"), ["jogszabaly:torveny 2012 1"]),
+            (("1979. évi 5. tvr.", "1979. évi 5. törvényerejű rendelet"), ["jogszabaly:tvr 1979 5"]),
+            (("41/2015. (VII. 15.) BM rendelet", "41/2015 BM rendelet", "a 41/2015. sz. BM-rendelet"), ["jogszabaly:rendelet 41 2015 bm"]),
+            (("41/2015. MNB rendelet", "az MNB 41/2015. (X. 1.) számú rendelete"), ["jogszabaly:rendelet 41 2015 mnb"]),
+            (("42/2015. (III. 12.) Korm. rendelet", "42/2015. kormányrendelet", "42/2015. (III.12.) kormány rendelet"), ["jogszabaly:rendelet 42 2015 korm"]),
+            (("8/2020. (VI.22.) MNB ajánlás", "az MNB 8/2020. számú ajánlása"), ["jogszabaly:ajanlas 8 2020 mnb"]),
+            (("(EU) 2016/679 rendelet", "Az Európai Parlament és a Tanács (EU) 2016/679 rendelete (GDPR)", "2016/679/EU", "2016/679 EU rendelet"), ["jogszabaly:eu 2016/679"]),
+            (("Kollektív szerződés", "KOLLEKTÍV SZERZŐDÉS", "a Bank Kollektív Szerződése"), ["kollektiv szerzodes"]),
+            (("GDPR", "41/2015. rendelet", "2013. évi 5. melléklet", "SZ-012", "szerződés", "2013. évi Igénylés"), []),
+            (("2013. évi L. törvény és 2012. évi I. törvény",), ["jogszabaly:torveny 2013 50", "jogszabaly:torveny 2012 1"])):
+        for sz in szovegek:
+            k = [d["kulcs"] for d in kulso_dokumentumok(sz)]
+            chk(f"külső dokumentum: {sz}", k == var, k)
+    from eszkoztar.dokumentum import Dokumentum
+    from kinyerok.birkapcsolat import Birkapcsolat
+    cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))
+    jo = [("Jogszabályok", "2013. évi L. törvény"), ("Jogszabályok", "41/2015. BM rendelet"), ("Belső szabályozások", "SZ-001 Beszerzés"), ("Egyéb", "1. számú melléklet")]
+    p = [x for _, x in jo]
+    tmp = Path(tempfile.mkdtemp(prefix="kapcs_"))
+    try:
+        for i, (mi, elemek) in enumerate((
+                ("alcímekkel és a tartalomjegyzék sorával", ["8. Hivatkozások és kapcsolatok", "# 8. Hivatkozások és kapcsolatok", "## 8.1. Jogszabályok", f"- {p[0]}", f"- {p[1]}", "## 8.2. Belső szabályozások", f"- {p[2]}", "## 8.3. Egyéb", f"- {p[3]}", "# 9. Mellékletek", "- más"]),
+                ("kézzel írt jelekkel", ["# Hivatkozások és kapcsolatok", "Jogszabályok:", f"• {p[0]}", f"• {p[1]};", "Belső szabályozások:", f"1. {p[2]}", "Egyéb:", f"– {p[3]}", "# Vége"]),
+                ("felsorolás nélkül, soronként", ["# Hivatkozások és kapcsolatok", "Jogszabályok:", p[0], p[1], "Belső szabályozások:", p[2], "Egyéb:", p[3], "# Vége", "más"]),
+                ("bevezető mondattal, üres felsorolással", ["# HIVATKOZÁSOK ÉS KAPCSOLATOK", "A szabályzathoz az alábbiak kapcsolódnak, ezeket együtt kell értelmezni.", "Jogszabályok", f"- {p[0]}", f"- {p[1]}", "Belső szabályozások", f"- {p[2]}", "Külső", "- nincs", "- -", "Egyéb", f"- {p[3]}", "# Vége"]))):
+            docx(tmp / f"{i}.docx", *elemek)
+            j = [(k["csoport"], k["megnevezes"]) for x in Birkapcsolat({}, {}).kapcsolatok(Dokumentum(tmp / f"{i}.docx", cfg)) for k in x.ertek]
+            chk(f"kapcsolatok {mi}", j == jo, j)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
     gazda_teszt()
+    gazda_felirat_teszt()
     fajta_teszt()
+    sorszam_teszt()
+    kapcsolat_teszt()
     melleklet_teszt()
     hataly_teszt()
     tmp = Path(sys.argv[sys.argv.index("--megtart") + 1] if "--megtart" in sys.argv else tempfile.mkdtemp(prefix="bir_"))
@@ -276,11 +378,10 @@ def main():
         chk("fejléc táblázatból: címke mellett és címke alatt; dátum nélkül a fájl metaadata",
             d["UT-034 Raktári kiadás.docx"] == ["2025.01.01.", "fejléc", "1"] and d["SZ-002 Utazási szabályzat.docx"] == ["2025.05.01.", "fejléc", "3"]
             and d["IE-7 Beléptetés.docx"][1] == "fájl metaadat", d)
-        hat = {k.split("|")[1]: (v["hatalyba_lepes"], v["hatalyon_kivul"], [x["kod"] for x in v["hatalyon_kivul_helyezi"]], list(v["megjegyzes"].values()), v["nincs_sor"]) for k, v in te.items() if k.startswith("birhataly|")}
-        chk("hatály: SZ, UT, IE; dátum többféle alakban; „-”, üres, „n/a” = nincs; címke mellett és alatt; más szöveg megjegyzésként", hat == {
-            **{k: ("2025.01.01.", None, [], [], []) for k in ("SZ123", "SZ-001", "SZ-003", "SZ-005", "SZ-007", "UT-034")}, "SZ-008": ("2025.01.01.", None, ["SZ_123", "UT-900"], [], []),
-            "SZ-002": ("2025.05.01.", None, [], [], ["hatalyon_kivul_helyezi"]), "SZ-004": ("2020.03.01.", "2024.12.31.", [], [], []), "SZ-006": ("2025.01.01.", None, [], ["visszavonásig"], []),
-            "IE-7": (None, "2026.02.01.", ["SZ-777"], [], [])}, hat)
+        hat = {k.split("|")[1]: (v["hatalyba_lepes"], v["megjegyzes"]) for k, v in te.items() if k.startswith("birhataly|")}
+        chk("hatály: SZ, UT, IE; csak a hatályba lépés, többféle alakban; üres is lehet; címke mellett és alatt", hat == {
+            **{k: ("2025.01.01.", None) for k in ("SZ123", "SZ-001", "SZ-003", "SZ-005", "SZ-006", "SZ-007", "SZ-008", "UT-034")},
+            "SZ-002": ("2025.05.01.", None), "SZ-004": ("2020.03.01.", None), "IE-7": (None, None)}, hat)
         h = {(t, e, k) for t, e, k, _ in hibak if t.startswith("bir")}
         chk("gazda hibái: üres sor, régi változat eltér, kód mappa nélkül; más nincs",
             {x[:2] for x in h} == {("birgazda", "hianyzik"), ("birgazda", "elter"), ("birmelleklet", "nem_parositott")} and len(h) == 3
@@ -297,7 +398,7 @@ def main():
         chk("kontaktok és hivatkozások SZ-ből és IE-ből; a régi változaté nem", kap == {
             ("birkontakt", "SZ-001", "kiss.anna@pelda.hu"), ("birkontakt", "SZ-001", "servicedesk@pelda.hu"), ("birkontakt", "IE-7", "porta@pelda.hu"),
             ("birhivatkozas", "SZ-001", "http://www.portal.pelda.hu/rendeles/"), ("birhivatkozas", "SZ-001", "https://pelda.hu/s/Dok/arajanlat_v2.xlsx?web=1"),
-            ("birhivatkozas", "IE-7", "https://belepes.pelda.hu/kartya"), ("birhivatkozas", "SZ-008", "https://pelda.hu/UT-900")}, kap)
+            ("birhivatkozas", "SZ-002", "https://pelda.hu/mentes"), ("birhivatkozas", "IE-7", "https://belepes.pelda.hu/kartya")}, kap)
         po = [e for e in g["elemek"] if "portal.pelda.hu" in (e.get("kozos") or {}).get("url", "")]
         chk("hivatkozáskártya: a folyamat és a szabályzat ugyanazon linkje egy kártya", len(po) == 1 and len(po[0]["kapcsolatok"]) == 2, po)
 
@@ -339,7 +440,7 @@ def main():
             and g["forras_rel"] == "../forras" and (ki / g["forras_rel"] / t1["birmelleklet"]["elemek"][0]["melleklet"]["fajl"]).exists(), (g["forras_rel"], t1))
         ut = minden["e:birmelleklet|szabalyzat:ut 34"]
         chk("gráf: a mellékletként hivatkozott UT egy pont, minden hivatkozójával és magával az UT-val összekötve",
-            {k["objektum"].rsplit("/", 1)[-1][:6] for k in ut["kapcsolatok"]} == {"SZ-001", "UT-034", "IE-7_B"} and ut["szabalyzat"]["megvan"], ut)
+            {k["objektum"].rsplit("/", 1)[-1][:6] for k in ut["kapcsolatok"]} == {"SZ-001", "UT-034", "IE-7_B", "SZ-002"} and ut["szabalyzat"]["megvan"], ut)
         kozos = [{k["objektum"].rsplit("/", 1)[-1][:6] for k in e["kapcsolatok"]} for e in g["elemek"] if e.get("melleklet")]
         chk("gráf: a közös melléklet, és ami maga is szabályzat, összeköti a nagy köröket; a fájl nélküli nem olvad össze",
             {"SZ-001", "UT-034"} in kozos and max(len(k) for k in kozos) == 2, kozos)
@@ -347,18 +448,32 @@ def main():
             not any(t["kod"].startswith("bir") for t in ful["folyamatok"]["tipusok"]) and all(t["kod"].startswith("bir") for t in ful["szabalyzatok"]["tipusok"])
             and all(not t["tipus"].startswith("bir") for f in ful["folyamatok"]["objektumok"] for t in f["tudaselemek"])
             and len(ful["folyamatok"]["objektumok"]) == 1 and all(e["kapcsolatok"] for e in g["elemek"]), ful["folyamatok"]["tipusok"])
-        chk("gráf: az SZ-nél, az UT-nál és az IE-nél ugyanaz az öt típus", all(len(o["tudaselemek"]) == 5 for o in szab))
-        chk("gráf: a hatály a szabályzatnál", t1["birhataly"]["ertek_szoveg"] == "Hatályba lépés: 2025.01.01.\nHatályon kívül helyezi: nincs megadva", t1["birhataly"])
+        chk("gráf: az SZ-nél, az UT-nál és az IE-nél ugyanaz a hat típus", all(len(o["tudaselemek"]) == 6 for o in szab))
+        chk("gráf: a hatály a szabályzatnál", t1["birhataly"]["ertek_szoveg"] == "Hatályba lépés: 2025.01.01.", t1["birhataly"])
         con = sqlite3.connect(db)
         szk = {json.loads(a)["kod"]: (n, json.loads(a)["szabalyzat"], {(h["szabalyzat"], h["hogyan"]) for h in json.loads(a)["hivatkozok"]})
                for n, a in con.execute("SELECT megnevezes, adatok FROM entitas_kartya WHERE kulcs LIKE '%|szabalyzat:%'")}
         con.close()
         chk("szabályzatkártya az adatbázisban: a kód azonosít; a források között lévő az objektumához kötve", {k: v[1:] for k, v in szk.items()} == {
-            "UT-034": ("UT-034", {("SZ-001", "melléklete"), ("IE-7", "melléklete")}), "SZ_123": ("SZ123", {("SZ-008", "hatályon kívül helyezi")}),
-            "UT-900": (None, {("SZ-008", "hatályon kívül helyezi")}), "SZ-777": (None, {("IE-7", "hatályon kívül helyezi")})}, szk)
-        hk = {e["label"]: ({k["objektum"].rsplit("/", 1)[-1][:6] for k in e["kapcsolatok"]}, e["szabalyzat"]["megvan"], e["szabalyzat"]["url"]) for e in g["elemek"] if e.get("szabalyzat") and any(k["minosito"] == "hatályon kívül helyezi" for k in e["kapcsolatok"])}
-        chk("gráf: a hatályon kívül helyezett szabályzat összeköti a kettőt; ha nincs a források között, a kódja a pont", {tuple(sorted(v[0])) + v[1:] for v in hk.values()} == {
-            ("SZ-008", "SZ123-", True, None), ("SZ-008", False, "https://pelda.hu/UT-900"), ("IE-7_B", False, None)} and "UT-900 Régi selejtezési utasítás" in hk, hk)
+            "UT-034": ("UT-034", {("SZ-001", "melléklete"), ("IE-7", "melléklete"), ("SZ-002", "kapcsolódó")}),
+            "SZ-001": ("SZ-001", {("SZ-002", "kapcsolódó")}), "SZ-003": ("SZ-003", {("SZ-002", "kapcsolódó")}),
+            "SZ123": ("SZ123", {("SZ-002", "kapcsolódó")}), "IE-99": (None, {("SZ-002", "kapcsolódó")})}, szk)
+        kap = {v["megnevezes"]: (v["csoport"], [(x["kod"], x["szabalyzat"], (x["fajl"] or "").rsplit("/", 1)[-1], x["hogyan"]) for x in v["kapcsolodok"]])
+               for k, v in te.items() if k.startswith("birkapcsolat|SZ-002|")}
+        J, B, E = "Kapcsolódó jogszabályok", "Kapcsolódó belső szabályozások", "Egyéb dokumentumok"
+        chk("kapcsolatok: pontonként, a felsorolás címével, a szabályzat objektumával és dokumentumával", kap == {
+            "2013. évi L. törvény": (J, []), "Kollektív szerződés": (J, []), "SZ-002 régi változata": (B, []),
+            "SZ-001 Beszerzési szabályzat": (B, [("SZ-001", "SZ-001", "SZ-001 Beszerzési szabályzat.docx", "kód")]),
+            "SZ 3, UT_034 és az IE-99 együtt": (B, [("SZ-003", "SZ-003", "SZ-003 Iratkezelés.docx", "kód"), ("UT-034", "UT-034", "UT-034 Raktári kiadás.docx", "kód"), ("IE-99", None, "", "kód")]),
+            "Mentési rend": (B, [("SZ123", "SZ123", "SZ123- Mentési rend.docx", "név")]),
+            "Utazási elszámolás": (E, [(None, None, "Utazási elszámolás.xlsx", "név")]),
+            "SZ-001 2. számú melléklet": (E, [("SZ-001", "SZ-001", "SZ-001 2. melléklet.xlsx", "kód")])}, kap)
+        t2 = next(t for n, o in sz.items() if "Utazási" in n for t in o["tudaselemek"] if t["tipus"] == "birkapcsolat")
+        chk("gráf: a kapcsolat pontonként egy sor, a többi szabályzat csak összekötés", sum("kapcsolodo" in x for x in t2["elemek"]) == 8 and sum("rejtett" in x for x in t2["elemek"]) == 2
+            and all(x["id"] in minden for x in t2["elemek"]), t2["elemek"])
+        for k, nev in (("jogszabaly:torveny 2013 50", "2013. évi L. törvény"), ("kollektiv szerzodes", "Kollektív szerződés")):
+            e = minden.get(f"e:birmelleklet|{k}")
+            chk(f"gráf: {nev}: egy pont két szabályzat között", e and e["label"] == nev and len({x["objektum"] for x in e["kapcsolatok"]}) == 2, e)
         chk("a kimenetben nincs abszolút útvonal", str(tmp.resolve()).replace("\\", "/").lower() not in (ki / "tudasgraf.html").read_text(encoding="utf-8").lower())
         tb = (ki / "tudasbazis.html").read_text(encoding="utf-8")
         chk("tudasbazis.html: a szabályzat nem folyamat", re.search(r"1 folyamat, 11 szabályzat", tb), re.search(r"Készült.*", tb).group(0))
@@ -368,8 +483,6 @@ def main():
         chk("újrafutás: az utóbb odatett melléklet fájlját a változatlan szabályzatnál is megtalálja",
             any(v.get("megnevezes") == "Elveszett lista" and (v["fajl"] or "").endswith("5. melléklet.xlsx") for k, v in te.items() if k.startswith("birmell")))
         r, te, _, kartyak, g = extract(kinyerok={"folyamatkontakt": "N"})
-        r2, *_, g2 = extract(kinyerok={"birmelleklet": "N"})
-        chk("kikapcsolt mellékletnél is kártya a hatályon kívül helyezett szabályzat", r2.returncode == 0 and any(e.get("szabalyzat") for e in g2["elemek"]), r2.stderr[-800:])
         chk("kikapcsolt folyamatkontaktnál is kártya a gazda", r.returncode == 0 and any(k["email"] == "kiss.anna@pelda.hu" for k in kartyak), r.stderr[-800:])
     finally:
         if "--megtart" not in sys.argv:
