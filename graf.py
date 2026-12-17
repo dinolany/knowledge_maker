@@ -34,6 +34,7 @@ import argparse
 import json
 import sqlite3
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -61,9 +62,10 @@ def objektum_fulek(path):
     """A FULEK adatai a kategorizálás kimenetéből; ha még nem készült el (vagy sérült), üres fülek."""
     try:
         t = {x["nev"]: x for x in json.loads(Path(path).read_text(encoding="utf-8"))}
+        mikor = time.strftime("%Y.%m.%d %H:%M", time.localtime(Path(path).stat().st_mtime))
     except (OSError, ValueError):
-        t = {}
-    return {"van_objektum": bool(t), "kat_szinek": KAT_SZINEK,
+        t, mikor = {}, ""
+    return {"van_objektum": bool(t), "kategorizalva": mikor, "kat_szinek": KAT_SZINEK,
             "fulek": [{"kod": k, "cim": c, "mi": mi, "objektumok": t.get(n, {}).get("objektumok", []),
                        "kivul": t.get(n, {}).get("kivul", [])} for k, c, n, mi in FULEK]}
 
@@ -306,7 +308,7 @@ HTML = r"""<!DOCTYPE html>
   #fulek button { font-family:inherit; font-size:18px; font-weight:600; color:#334155; background:none; border:0; border-radius:10px 10px 0 0;
                   padding:11px 34px; cursor:pointer; }
   #fulek button:hover { background:#f1f5f9; } #fulek button[aria-selected=true] { background:var(--bg); color:#0f172a; }
-  #fulek span { font-weight:400; font-size:13px; color:#64748b; margin-left:4px; }
+  #fulek span { font-weight:400; font-size:13px; color:#64748b; margin-left:4px; } #fulek .keszult { margin-left:auto; align-self:center; }
   #stage { position:relative; overflow:hidden; }
   svg { width:100%; height:100%; display:block; cursor:grab; }
   #bar { position:absolute; top:12px; left:12px; right:12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;
@@ -515,6 +517,7 @@ function attekintesPanel() {
     folyamatnézet: melyik tudáselem melyik dokumentumból jön.</div>
     <div class=stat><div><b>${fs.length}</b>folyamat</div><div><b>${van}/${osszes}</b>tudáselem</div><div><b>${DATA.elemek.length}</b>entitás</div>
     <div><b>${nincsDok}</b>nincs dokumentum hozzá</div><div><b style="color:var(--hiba)">${hibas}</b>hibás folyamat</div><div><b>${kozos.length}</b>közös entitás</div></div>
+    ${fs.length ? "" : `<p><b>${DATA.van_db ? "Az adatbázis üres" : "Nincs adatbázis"}</b>, ezért nincs mit kirajzolni. A teljes futás (py extract.py) készíti el.</p>`}
     <h3>Tudáselem-típusok</h3>${DATA.tipusok.map(t => { const n = fs.filter(f => f.tudaselemek.some(x => x.tipus === t.kod && (x.allapot === "megbizhato" || x.allapot === "potolt"))).length;
       return `<div><span class=dot style="background:${t.szin}"></span> ${esc(t.megnevezes)}: <b>${n}</b>/${fs.length}</div>`; }).join("")}
     <h3>Leggyakoribb közös entitások</h3><ul class=lista>${kozos.sort((a, b) => b.kapcsolatok.length - a.kapcsolatok.length).slice(0, 12)
@@ -822,13 +825,15 @@ function obValaszt(n) {
   panel.innerHTML = `<h2>${esc(t.cim)}</h2>${OB.nodes.length ? `<div class=stat>${OB.tipusok.map(x => `<div><b>${OB.nodes.filter(m => m.o.tipus === x).length}</b>${esc(x)}</div>`).join("")}
       <div><b>${osszes}</b>dokumentum</div></div>
     <p class=meta>Nagy kör: ${esc(t.mi)}. Körülötte a kis körök a dokumentumai, a kategória színével; a több színű kör hibrid. Vonal: az egyik mappája a másikban van.
-      A szaggatott, üres körhöz nincs dokumentum. Kattintás: a dokumentumok listája. Ezekhez még nincsenek tudáselemek.</p>`
+      A szaggatott, üres körhöz nincs dokumentum. Kattintás: a dokumentumok listája. Ezekhez még nincsenek tudáselemek.</p>
+    <p class=meta>A kategorizálás ideje: ${DATA.kategorizalva}</p>`
     : `<p>${DATA.van_objektum ? "A mappaszerkezetben nincs ilyen objektum." : "Még nincs hozzá adat: egy teljes futás (py extract.py) vagy a kategorizálás (py kategorizalas.py, utána py graf.py) készíti el."}</p>`}
     ${t.kivul.length ? `<h3>Egyik objektum mappájában sincs benne: ${t.kivul.length} fájl</h3><details><summary class=link>Lista</summary>${dokLista(t.kivul)}</details>` : ""}`;
 }
 function fulJelol(kod) { document.querySelectorAll("#fulek button").forEach(b => b.setAttribute("aria-selected", b.dataset.ful === kod)); }
 document.getElementById("fulek").innerHTML = [["folyamatok", "Folyamatok", DATA.folyamatok.length], ...DATA.fulek.map(t => [t.kod, t.cim, t.objektumok.length])]
-  .map(([k, c, n]) => `<button role=tab data-ful="${k}">${esc(c)} <span>${n}</span></button>`).join("");
+  .map(([k, c, n]) => `<button role=tab data-ful="${k}">${esc(c)} <span>${n}</span></button>`).join("")
+  + `<span class=keszult>Készült: ${DATA.keszult}${DATA.van_db ? "" : " · nincs adatbázis"}</span>`;
 document.querySelectorAll("#fulek button").forEach(b => b.onclick = () => b.dataset.ful === "folyamatok" ? attekintes() : obNezet(b.dataset.ful));
 
 // indulás: #f=<folyamat> -> folyamatnézet, #ful=<fül>, különben áttekintés
@@ -841,9 +846,11 @@ function attekintesElokeszit() { if (!ovKesz) { for (let i = 0; i < 200; i++) ov
 
 def write_graph(db_path, out_path, reg=None):
     """A gráf elkészítése a tudásbázisból a megadott HTML fájlba. Visszatérés: rövid összesítő szöveg."""
-    con = sqlite3.connect(db_path)
+    from extract import olvasasra
+    van_db = Path(db_path).is_file()
+    con = olvasasra(db_path)
     try:
-        g = {**build_graph(con, reg), **objektum_fulek(Path(out_path).parent / "objektumok.json")}
+        g = {"keszult": time.strftime("%Y.%m.%d %H:%M"), "van_db": van_db, **build_graph(con, reg), **objektum_fulek(Path(out_path).parent / "objektumok.json")}
     finally:
         con.close()
     data = json.dumps(g, ensure_ascii=False).replace("</", "<\\/")

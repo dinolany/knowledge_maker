@@ -139,7 +139,7 @@ def _e(s):
     return html.escape(str(s or ""))
 
 
-def emberi_html(elemek, hibak, reg, dok=None):
+def emberi_html(elemek, hibak, reg, dok=None, van_db=True):
     """A tudásbázis olvasható formában: tárgyanként a tudáselemek, alatta a hibáik; a végén a tárgy nélküli hibák."""
     # a folyamat, amelyhez egy típusból nincs tudáselem (csak 'hianyzik' hiba): üres helyként jelenik meg
     kulcsok = {s["kulcs"] for s in elemek}
@@ -195,6 +195,7 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
 </style></head><body>
 <h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek) - len(hianyzok)} tudáselem, {len(targyak)} folyamat,
 {len(hibak)} hiba ({hibas_targy} tárgyon). A tartalom a dokumentumokból automatikusan kinyert adat, forrással együtt.</div>
+{'' if van_db else '<p><b>Nincs adatbázis</b>, ezért üres. A teljes futás (py extract.py) készíti el.</p>'}
 <h2>Áttekintés</h2><table><tr><th>Tudáselem</th><th>van</th><th>elsődleges forrásból</th><th>más forrásból</th><th>a dokumentumban nincs meg</th><th>nincs forrásdokumentum</th></tr>"""]
     for t in reg["tipusok"].values():
         a = allapotok.get(t["megnevezes"], {})
@@ -261,7 +262,8 @@ def write_kimenet(db_path, ki, reg=None):
     reg = reg or tudas.load_registry()
     ki = Path(ki)
     (ki / "dataverse").mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(db_path)
+    from extract import olvasasra
+    con = olvasasra(db_path)
     try:
         hibak = hiba_sorok(con, reg)
         elemek = tudaselem_sorok(con, reg, hibak)
@@ -272,7 +274,7 @@ def write_kimenet(db_path, ki, reg=None):
     _irj(ki / "dataverse", "tudaselem_hiba", HIBA_OSZLOPOK, hibak)
     _irj(ki / "dataverse", "dokumentaltsag", DOKUMENTALTSAG_OSZLOPOK, dokumentaltsag_sorok(dok, reg))
     tudas.matrix_csv(dok, reg, ki / "dokumentaltsag.csv")
-    (ki / "tudasbazis.html").write_text(emberi_html(elemek, hibak, reg, dok), encoding="utf-8")
+    (ki / "tudasbazis.html").write_text(emberi_html(elemek, hibak, reg, dok, Path(db_path).is_file()), encoding="utf-8")
     hianyos = sum(1 for s in dok["folyamatok"] if s["hianyzo"])
     return f"{len(elemek)} tudáselem, {len(hibak)} hiba, {hianyos} hiányosan dokumentált folyamat"
 
@@ -284,6 +286,8 @@ def main():
     ap.add_argument("--ki", default=str(HERE / "kimenet"))
     a = ap.parse_args()
     print(f"{a.ki}: {write_kimenet(a.db, a.ki)}")
+    import graf
+    print(f"tudasgraf.html: {graf.write_graph(a.db, Path(a.ki) / 'tudasgraf.html')}")
 
 
 if __name__ == "__main__":

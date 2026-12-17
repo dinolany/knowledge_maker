@@ -335,6 +335,11 @@ def vezerlo_teszt(tmp):
     chk("vezérlő: minden_ujra a kategorizálásnál is", r.stderr.count("folyamatleírás.docx ...") == 2, r.stderr)
     r = extract(adatbazis_torlese="Y", kinyeres="N")
     chk("vezérlő: törlés kinyerés nélkül", r.returncode == 0 and not db.exists(), r.stderr[-500:])
+    gr = json.loads((ki / "tudasgraf.html").read_text(encoding="utf-8").split("const DATA = ", 1)[1].split(";\n", 1)[0])
+    chk("törölt adatbázis: a gráf és a tudasbazis.html is üres lesz, nem a régi marad; adatbázisfájl nem jön létre",
+        not gr["folyamatok"] and not gr["van_db"] and "Kiss Anna" not in (tb := (ki / "tudasbazis.html").read_text(encoding="utf-8")) and "Nincs adatbázis" in tb
+        and "Készült: " in (ki / "kategoriak.html").read_text(encoding="utf-8")
+        and "Kiss Anna" not in (ki / "dataverse" / "tudaselem.csv").read_text(encoding="utf-8-sig"), r.stdout[-600:])
     for rossz in ({"kinyeres": "talán"}, {"kinyers": "Y"}, {"kinyerok": {"nincs": "Y"}}, {"kihagyott_mappak": "Archív"}):
         r = extract(**rossz)
         chk(f"vezérlő: hibás beállítás {rossz}: nem indul el, érthető hiba", r.returncode == 2 and "vezerlo.json" in r.stderr, r.stderr)

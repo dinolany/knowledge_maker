@@ -246,7 +246,7 @@ def html_ir(e, path, forras, cfg):
     nincs = "<p>Nincs ilyen.</p>"
     r = [f'<!DOCTYPE html><html lang="hu"><meta charset="utf-8"><title>Dokumentumkategóriák</title><style>{_STILUS}{terkep.STILUS}{matrix.STILUS}</style>',
          f"<h1>Dokumentumkategóriák</h1><p>{n} fájl, ebből {bn} besorolva, {n - bn} besorolatlan. "
-         f'<span class="m">Forrás: {h(str(forras))}</span></p>',
+         f'<span class="m">Készült: {time.strftime("%Y.%m.%d %H:%M")} · Forrás: {h(str(forras))}</span></p>',
          '<input id="sz" placeholder="Szűrés fájlnévre, mappára, indokra" aria-label="Szűrés">', "<h2>Térkép</h2>",
          terkep.html_resz(Counter(p["t"] for p in t["pontok"])),
          "<h2>Objektumok és dokumentumaik</h2>", matrix.HTML, "<h2>Kategóriák</h2>"]
@@ -383,6 +383,9 @@ def main():
     lista = landscapek(mappa, cfg)
     print("\n2. Dokumentumok kategorizálása", flush=True)
     futas(mappa, cfg, szabalyok, a.kimenet, src, a.ujra, lista)
+    if Path(a.kimenet).resolve() == HERE / "kimenet":  # a gráf is a mostani állapotot mutassa (az adatbázist csak olvassa)
+        from extract import kimenet_kinyeres_nelkul
+        kimenet_kinyeres_nelkul(HERE / "szabalyzat.db", a.kimenet)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ py extract.py                         # a forras.zip (config.json forras_mappa) 
 py extract.py <mappa>                 # ugyanez egy megadott mappával
 py tudas.py                           # tudáselemek lefedettsége + hibalista (konzolon)
 py tudas.py --matrix dokumentaltsag.csv  # dokumentáltsági mátrix: folyamatonként a kinyerők forrásdokumentumai (Excelben nyitható)
-py kimenet.py                         # a kimenet kézi újragenerálása (az extract.py magától megcsinálja)
+py kimenet.py                         # minden, ami az adatbázisból készül (a gráf is), kézi újragenerálása (az extract.py magától megcsinálja)
 py graf.py                            # csak a tudásgráf: kimenet/tudasgraf.html
 py extract.py --tipusok               # a forrásmappa fájljai és a felismert dokumentumtípusuk
 py kategorizalas.py                   # a forrásállomány szétválogatása kategóriákba + klaszterezés (a DB-hez nem nyúl)
@@ -332,7 +332,7 @@ FOLYAMAT ──dokumentuma──► DOKUMENTUM        (a folyamat mappájában v
 
 Felül három nagy fül: **Folyamatok**, **Szabályzatok** (SZ, UT, IE) és **Security** (ISS, CSD). Közvetlen link: `tudasgraf.html#ful=szabalyzatok`, `#ful=security`.
 
-**Szabályzatok és Security:** ezekhez még nincsenek tudáselemek, és az adatbázisban sincsenek benne. A gráf a kategorizálás eredményéből (`kimenet/objektumok.json`) rajzolja őket. Nagy kör: az objektum, alatta vonallal, ami a mappájában van (SZ > UT > IE). Körülötte kis körök a dokumentumai a kategória színével, a több színű hibrid; a nyolc leggyakoribb kategória kap színt, a többi szürke. Szűrhető típusra, kategóriára, kereshető névre és fájlra; kattintásra a panelen a dokumentumok listája. Ha csak a kategorizálás futott (`py kategorizalas.py`, vagy `vezerlo.json` `kinyeres`: N), a gráfot a `py graf.py` frissíti.
+**Szabályzatok és Security:** ezekhez még nincsenek tudáselemek, és az adatbázisban sincsenek benne. A gráf a kategorizálás eredményéből (`kimenet/objektumok.json`) rajzolja őket. Nagy kör: az objektum, alatta vonallal, ami a mappájában van (SZ > UT > IE). Körülötte kis körök a dokumentumai a kategória színével, a több színű hibrid; a nyolc leggyakoribb kategória kap színt, a többi szürke. Szűrhető típusra, kategóriára, kereshető névre és fájlra; kattintásra a panelen a dokumentumok listája. A gráf pillanatkép: a jobb felső sarokban látszik, mikor készült. Minden futás újra elkészíti, kinyerés nélkül is; ha nincs adatbázis, a Folyamatok fül üres. Ha két futás között törlöd az adatbázist, a `py kimenet.py` frissíti a gráfot, a `tudasbazis.html`-t és a táblákat. A `kategoriak.html` nem az adatbázisból, hanem a forrásfájlokból készül, minden kategorizálásnál.
 
 A Folyamatok fül két nézete:
 

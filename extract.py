@@ -272,6 +272,29 @@ def open_db(db_path):
     return con
 
 
+def olvasasra(db_path):
+    """Az adatbázis a kimenetek (graf.py, kimenet.py) elkészítéséhez. Ha nincs meg (pl. törölték) vagy üres fájl: egy üres
+    adatbázis a memóriában, így a kimenet is üres lesz, és nem a korábbi futásé marad ott. Fájlt nem hoz létre."""
+    if Path(db_path).is_file():
+        con = sqlite3.connect(db_path)
+        if con.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
+            return con
+        con.close()
+    con = sqlite3.connect(":memory:")
+    con.executescript(SCHEMA)
+    return con
+
+
+def kimenet_kinyeres_nelkul(db, ki, reg=None):
+    """Ha kinyerés nem futott: a gráf (és ha korábban készült, a tudasbazis.html is) az adatbázis MOSTANI állapotából."""
+    import graf
+    import kimenet
+    if (Path(ki) / "tudasbazis.html").exists():
+        kimenet.write_kimenet(db, ki, reg)
+    print(f"Gráf:      {Path(ki) / 'tudasgraf.html'}  ({graf.write_graph(db, Path(ki) / 'tudasgraf.html', reg)})"
+          + ("" if Path(db).is_file() else "; nincs adatbázis, ezért a folyamatok üresek"))
+
+
 def _log(con, fajl, muvelet, reszletek=""):
     con.execute("INSERT INTO valtozas (idopont, fajl, muvelet, reszletek) VALUES (?,?,?,?)",
                 (now_iso(), fajl, muvelet, reszletek))
@@ -864,6 +887,8 @@ def main():
                 print("\n3. Kinyerők futtatása" + (f" (kikapcsolva: {', '.join(ki)})" if ki else ""), flush=True)
             else:
                 print("\n3. Kinyerők futtatása: kikapcsolva")
+                if kimenet_ki:
+                    kimenet_kinyeres_nelkul(a.db, kimenet_ki, reg)
         if not v["kinyeres"]:
             if a.json:
                 print(json.dumps({"kinyeres": False}))
