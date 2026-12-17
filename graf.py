@@ -624,10 +624,15 @@ function szur() {
   kiemel();
 }
 function ujra() { szur(); elrendez(AKT); rajzHely(); illeszt(); }
+// legördülő lista (az áttekintésben és a részletes nézetben is): a választott folyamat / szabályzat / irányelv részletes, kártyás nézete
+function valasztoLista(t, akt) {
+  const lista = t.csoportok.map(c => `<optgroup label="${esc(c.nev)}">${t.objektumok.filter(o => o.csoport === c.nev)
+    .sort((a, b) => fnev(a).localeCompare(fnev(b), "hu", {numeric: true})).map(o => `<option value="${esc(o.id)}"${o.id === akt ? " selected" : ""}>${esc(rov(fnev(o), 60))}</option>`).join("")}</optgroup>`).join("");
+  return `<select id=valaszto class=btn title="A részletes, kártyás nézet megnyitása" onchange="this.value && reszletes(this.value)">${akt ? "" : "<option value=''>Részletes nézet…</option>"}${lista}</select>`;
+}
 function savRajz() {
-  const s = AKT.szuro, t = AKT.t, lista = t.csoportok.map(c => `<optgroup label="${esc(c.nev)}">${t.objektumok.filter(o => o.csoport === c.nev)
-    .sort((a, b) => fnev(a).localeCompare(fnev(b), "hu", {numeric: true})).map(o => `<option value="${esc(o.id)}">${esc(rov(fnev(o), 60))}</option>`).join("")}</optgroup>`).join("");
-  bar.innerHTML = `<span id=filters></span><select id=valaszto class=btn><option value="">Ugrás ide…</option>${lista}</select>
+  const s = AKT.szuro, t = AKT.t;
+  bar.innerHTML = `<span id=filters></span>${valasztoLista(t)}
     <input id=q placeholder="Keresés…" value="${esc(s.q)}"><button class=btn onclick="illeszt()" title="Az egész gráf a képernyőre">Teljes gráf</button>`;
   const filt = document.getElementById("filters");
   const chip = (nev, pont, be, cb, tipp) => { const c = document.createElement("span"); c.className = "chip" + (be ? "" : " off"); c.title = tipp || "";
@@ -638,7 +643,6 @@ function savRajz() {
   chip(`${t.tipusok.length ? "tudáselem" : "dokumentum"} nélküliek elrejtése (${t.objektumok.filter(ures).length})`, "background:#fff;border:1.5px dashed #64748b", s.uresRejt, () => { s.uresRejt = !s.uresRejt; },
     "A szaggatott, üres körök elrejtése: nincs hozzájuk dokumentum, vagy egyikből sem jött ki adat");
   document.getElementById("q").oninput = ev => { s.q = ev.target.value; kiemel(); };
-  document.getElementById("valaszto").onchange = ev => { if (ev.target.value) ugras(ev.target.value); };
 }
 function attekintes(k) {
   const t = TAB[k] || (AKT && AKT.t) || DATA.fulek[0];
@@ -650,9 +654,10 @@ function valaszt(n) {
   AKT.valasztott = n; kiemel();
   panel.innerHTML = !n ? fulPanel(AKT.t) : n.o ? objektumPanel(n.o, true) : entitasPanel(n.e); panel.scrollTop = 0;
 }
-// egy folyamat / szabályzat / irányelv megmutatása a saját fülén: középre hozza; ha egy szűrő elrejtette, visszakapcsolja
+// link egy másik folyamatra / szabályzatra / irányelvre. Áttekintésben a saját fülén középre hozza; ha egy szűrő elrejtette, visszakapcsolja
 function ugras(id) {
   const o = O[id]; if (!o) return;
+  if (nezet === "reszletes") { reszletes(id); return; }  // a részletes nézetből a másik részletes nézetébe lép
   if (nezet !== "attekintes" || AKT.t.kod !== o.ful) attekintes(o.ful);
   const n = AKT.byId["o:" + id], s = AKT.szuro;
   if (n.hidden) { s.csoport.delete(o.csoport); s.csakHibas = s.csakHibas && !!o.hibak; s.uresRejt = s.uresRejt && !ures(o); savRajz(); ujra(); }
@@ -753,7 +758,7 @@ const dokSors = (d, adott) => adott ? "" : d.duplikatum ? " · duplikátum" : d.
 function reszletes(id) {
   const f = O[id]; if (!f) return;
   nezet = "reszletes"; drag = null; fulJelol(f.ful); history.replaceState(null, "", "#f=" + encodeURIComponent(id));
-  bar.innerHTML = `<button class=btn onclick="attekintes('${f.ful}')">← Áttekintés</button><h1>${esc(fnev(f))}</h1>
+  bar.innerHTML = `<button class=btn onclick="attekintes('${f.ful}')">← Áttekintés</button>${valasztoLista(TAB[f.ful], id)}<h1>${esc(fnev(f))}</h1>
     <span class=meta>${esc(f.terulet)}</span>
     <span class=meta style="margin-left:auto">teli vonal: ebből lett a tudáselem · szaggatott: további jelölt · piros: eltérő jelölt</span>`;
   vp.innerHTML = ""; const g = el("g", {}, vp), eg = el("g", {}, g), ng = el("g", {}, g);
