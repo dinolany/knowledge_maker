@@ -1,5 +1,5 @@
 {
-  "_leiras": "A tudásbázis közös része. 'tipusok': a bekapcsolt tudáselem-típusok; mindegyik teljes leírása (források sorrendben és szorzóval, összehasonlítás, hibalista) a saját kinyerőjében van: kinyerok/<típus>.py. Egy típus kikapcsolása: töröld a listából. 'forrasok': a dokumentumforrások, amelyekre a kinyerők hivatkoznak: melyik dokumentumtípuson futnak (config.json dokumentum_tipusok / tartalom_szerinti_tipusok), és melyik dátumuk számít.",
+  "_leiras": "A tudásbázis közös része. 'tipusok': a bekapcsolt tudáselem-típusok; mindegyik teljes leírása (források sorrendben és szorzóval, összehasonlítás, hibalista) a saját kinyerőjében van: kinyerok/<típus>.py. Egy típus kikapcsolása: töröld a listából. 'forrasok': a dokumentumforrások, amelyekre a kinyerők hivatkoznak: melyik dokumentumtípuson futnak (a kategoriak.json kategóriái), és melyik dátumuk számít.",
   "tipusok": [
     "folyamatfelelos",
     "folyamatlepesek",
@@ -40,13 +40,13 @@
       "datum_megnevezes": "utolsó módosítás"
     },
     "felhasznaloi_kezikonyv": {
-      "megnevezes": "Felhasználói kézikönyv",
+      "megnevezes": "User guide",
       "dokumentum_tipus": "felhasznaloi_kezikonyv",
       "datum_mezo": "modositva",
       "datum_megnevezes": "utolsó módosítás"
     },
     "beallitasi_utmutato": {
-      "megnevezes": "Beállítási útmutató",
+      "megnevezes": "Admin / beállítási útmutató",
       "dokumentum_tipus": "beallitasi_utmutato",
       "datum_mezo": "modositva",
       "datum_megnevezes": "utolsó módosítás"

@@ -214,6 +214,8 @@ def olvas(path, cfg):
         for n, page in enumerate(pdf.pages[:pcfg.get("max_oldal")], start=1):
             kepek += sum(k["width"] >= 80 and k["height"] >= 40 for k in page.images)  # a logó, ikon nem számít
             if not page.chars:  # szkennelt oldal: OCR, ha a "kep" formátum be van kapcsolva és működik
+                if len(ocr_oldalak) >= pcfg.get("max_ocr", n):  # kategorizálás: csak egy-két oldal, az OCR lassú
+                    continue
                 if hasznalhato(cfg, "kep"):
                     from eszkoztar.olvaso_kep import ocr_kep
                     elemek += ocr_kep(page.to_image(resolution=300).original, cfg, oldal=n)

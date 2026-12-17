@@ -691,11 +691,11 @@ function attekintesElokeszit() { if (!ovKesz) { for (let i = 0; i < 200; i++) ov
 """
 
 
-def write_graph(db_path, out_path):
+def write_graph(db_path, out_path, reg=None):
     """A gráf elkészítése a tudásbázisból a megadott HTML fájlba. Visszatérés: rövid összesítő szöveg."""
     con = sqlite3.connect(db_path)
     try:
-        g = build_graph(con)
+        g = build_graph(con, reg)
     finally:
         con.close()
     data = json.dumps(g, ensure_ascii=False).replace("</", "<\\/")

@@ -302,7 +302,6 @@ def mappaszerkezet(BESZ, KIK, IT, REG):
     pol = {Path(f).name: (t, m, b) for f, t, m, b in POLICIES}
     fl = {Path(f).name: (t, m, b, d) for f, t, m, b, d in FOLYAMATLEIRASOK}
     cfg = copy.deepcopy(CFG)
-    cfg["dokumentum_tipusok"] = {"folyamatleiras": ["Folyamatleírások/*"]}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp = Path(tmp)
         src = tmp / "forras"
@@ -323,9 +322,9 @@ def mappaszerkezet(BESZ, KIK, IT, REG):
         check("12. almappák is; azonosító = útvonal a forrásmappán belül (azonos név két mappában = két dokumentum); "
               "a rejtett mappa és a ~$ zárolási fájl kimarad", set(ch) == vart and set(ch.values()) == {"uj"}, ch)
         tipus = dict(con.execute("SELECT fajl, dokumentum_tipus FROM forrasdokumentum"))
-        check("   ... a típust a mappa adja (Folyamatleírások/* minta; kis-nagybetű és ékezet nem számít)",
+        check("   ... a típust a kategóriák adják, a címből is (a neve nem folyamatleírás)",
               tipus["folyamatleirasok/Szamlabefogadas.docx"] == "folyamatleiras"
-              and {v for k, v in tipus.items() if not k.startswith("folyamat")} == {"szabalyzat"}, tipus)
+              and {v for k, v in tipus.items() if not k.startswith("folyamat")} == {"sz"}, tipus)
         e = felelos(con, "Számlabefogadás")
         check("   ... a mappa alapján felismert folyamatleírás jelöltje is bekerül",
               con.execute("SELECT count(*) FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "

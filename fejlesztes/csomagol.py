@@ -23,7 +23,7 @@ GYOKER = Path(__file__).resolve().parents[1]
 NEV = "szabalyzat-agent"
 
 FAJLOK = ["extract.py", "tudas.py", "common.py", "graf.py", "kimenet.py", "kategorizalas.py",
-          "config.json", "tudaselemek.json", "egyezesek.json", "kategoriak.json", "requirements.txt", "README.md"]
+          "config.json", "tudaselemek.json", "egyezesek.json", "kategoriak.json", "vezerlo.json", "requirements.txt", "README.md"]
 MAPPAK = {"eszkoztar": "*.py", "kinyerok": "*.py", "tessdata": "*.traineddata"}
 
 

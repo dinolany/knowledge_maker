@@ -4,6 +4,9 @@ ALAPELV: a tudásbázisba csak definiált tudáselem kerül (tudaselemek.json). 
 az nem kerül az adatbázisba. A tudásbázist forrásként kapja a Copilot (kimenet.py); hogy mikor
 válaszol az LLM, azt a Copilotban állítjuk be, nem itt.
 
+A teljes futás három lépése: 1. mappaszerkezet -> landscape-ek (folyamat, szabályzat, security),
+2. minden dokumentum kategóriája (kategorizalas.py), 3. a kinyerők. Ki- és bekapcsolásuk: vezerlo.json.
+
 Használat:
   py extract.py <mappa>                 szinkron: csak az új / módosult fájlokat dolgozza fel,
                                         a mappából eltűnt fájlok jelöltjeit törli
@@ -47,6 +50,7 @@ Hogyan dönti el, mit kell újrafeldolgozni:
   Egy futás egyetlen tranzakció.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import importlib
@@ -59,9 +63,12 @@ import traceback
 from pathlib import Path
 
 from common import hosszu_ut, norm
-from eszkoztar import Dokumentum, doc_type, forras_fajlok, relativ_ut, tipus_fajlhoz
+from eszkoztar import Dokumentum, forras_fajlok, relativ_ut, tipus_fajlhoz
+from eszkoztar.jellemzok import alap
+from eszkoztar.kategoria import dokumentumtipus
 from eszkoztar.folyamatlista import folyamatok, mappa_folyamata, nev_kulcs
 from eszkoztar import forraszip
+from eszkoztar import vezerlo
 from eszkoztar.formatumok import allapot as formatum_allapot
 from eszkoztar.elem import CIMKE  # noqa: F401  (a kinyerők innen is importálhatják)
 import tudas
@@ -73,7 +80,7 @@ HERE = Path(__file__).parent
 SCHEMA_VERSION = "12"
 EXTRACTOR_VERSION = "6"
 EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
-                    "dokumentum_tipusok", "rogzitett_tipusok", "tartalom_szerinti_tipusok", "ocr", "pdf", "formatumok", "vsdx")
+                    "ocr", "pdf", "formatumok", "vsdx")
 
 SCHEMA = """
 CREATE TABLE meta (kulcs TEXT PRIMARY KEY, ertek TEXT);
@@ -165,14 +172,17 @@ def kinyerok_hash():
     return h.hexdigest()[:16]
 
 
-def candidates(doc, reg, kinyerok, hibak=None):
+def candidates(doc, reg, kinyerok, hibak=None, csak_gyujto=False):
     """A dokumentumból minden tudáselem-típus jelöltjei + a kinyerők figyelmeztetései.
     Egy forrás akkor fut, ha a dokumentum típusa egyezik a forrás dokumentum_tipus-ával. Üres értékű jelölt nincs.
     Hogy a jelölt melyik folyamathoz tartozik, azt a feloldás dönti el (tudas.resolve, a folyamatlista alapján).
     Ha egy jelölt tárgya nem felel meg a definíciónak, az a kinyerő hibája: alapból leáll (semmi sem módosul);
-    ha 'hibak' lista van megadva (próbafuttatás), oda gyűjti és megy tovább."""
+    ha 'hibak' lista van megadva (próbafuttatás), oda gyűjti és megy tovább.
+    csak_gyujto: csak a gyűjtő típusok (kontakt, hivatkozás)."""
     out, warns = [], []
     for tipus_kod, t in reg["tipusok"].items():
+        if csak_gyujto and not t.get("gyujto"):
+            continue
         k = kinyerok[tipus_kod]
         for forras in t["forrasok"]:
             f = tudas.forras_def(reg, t, forras)
@@ -206,11 +216,11 @@ def candidates(doc, reg, kinyerok, hibak=None):
 def validate_doc(doc):
     """Dokumentumszintű ellenőrzés (a típusonkénti ellenőrzés a kinyerőkben van). Csak a szabályzatra és a
     folyamatleírásra van szabály; a többi típusra (pl. one pager, BIC-ábra) még nincs, azokra nem jelez."""
-    if doc.tipus not in ("szabalyzat", "folyamatleiras"):
-        return []
     if doc.tipus == "folyamatleiras":
         if doc.datum_forras != "fejléc":
             return [f"nincs módosítás dátum a fejlécben; a fájl metaadatát használjuk ({doc.datum or 'az sincs'})"]
+        return []
+    if doc.tipus not in ("sz", "ut", "ie"):
         return []
     return [f"hiányzó fejléc mező: {label}" for val, label in
             ((doc.azonosito, "azonosító"), (doc.datum, "hatályba lépés"), (doc.gazda, "gazda")) if not val]
@@ -225,6 +235,7 @@ def now_iso():
 def cfg_hash(cfg, reg):
     relevant = {k: cfg.get(k) for k in EXTRACT_CFG_KEYS}
     relevant["_extractor"] = EXTRACTOR_VERSION
+    relevant["_kategoriak"] = (HERE / "kategoriak.json").read_text(encoding="utf-8")  # a dokumentumtípusok szabályai
     relevant["_tudaselemek"] = reg  # új / módosított tudáselem-típus -> minden fájl újraolvasása
     relevant["_kinyerok"] = kinyerok_hash()  # átírt kinyerő -> minden fájl újraolvasása
     return hashlib.sha256(json.dumps(relevant, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
@@ -282,18 +293,20 @@ def idokorlat(cfg):
 
 def _kinyeres(doc, reg, kinyerok):
     """A beolvasott dokumentumból ami az adatbázisba kerül (a fő folyamatnak visszaküldhető, egyszerű adat)."""
-    cands, kinyero_warns = candidates(doc, reg, kinyerok)
+    eleje = bool(doc.cfg.get("csak_eleje"))  # nagy fájl (_eleje_cfg)
+    cands, kinyero_warns = candidates(doc, reg, kinyerok, csak_gyujto=eleje)
     from eszkoztar.duplikatum import olvashatosag, ujjlenyomat
     return {"azonositas": doc.azonositas(), "cands": cands,
-            "ujj": json.dumps(ujjlenyomat(doc)), "rang": olvashatosag(doc),
-            "warns": validate_doc(doc) + doc.figyelmeztetesek + kinyero_warns,
+            "ujj": None if eleje else json.dumps(ujjlenyomat(doc)), "rang": olvashatosag(doc),
+            "warns": ["nagy fájl: csak az elejéből, csak kontakt és hivatkozás"] if eleje else
+            validate_doc(doc) + doc.figyelmeztetesek + kinyero_warns,
             "vals": (doc.tipus, doc.azonosito, doc.cim, doc.verzio, doc.datum, doc.datum_forras, doc.gazda)}
 
 
-def _feldolgoz(path, fname, cfg, reg, kinyerok):
+def _feldolgoz(path, fname, cfg, reg, kinyerok, tipus=None):
     """("ok", eredmény) | ("doc_hiba", üzenet): a fájl nem olvasható be | ("kinyero_hiba", hibaszöveg)."""
     try:
-        doc = Dokumentum(Path(path), cfg, relativ=fname)
+        doc = Dokumentum(Path(path), cfg, relativ=fname, tipus=tipus)
     except Exception as e:  # sérült / nem támogatott fájl
         return "doc_hiba", str(e)
     try:
@@ -307,10 +320,10 @@ def _munkas_fo(conn, cfg, reg):
     kinyerok = load_kinyerok(reg)
     while True:
         try:
-            path, fname = conn.recv()
+            path, fname, tipus = conn.recv()
         except (EOFError, OSError):
             return
-        eredmeny = _feldolgoz(path, fname, cfg, reg, kinyerok)
+        eredmeny = _feldolgoz(path, fname, cfg, reg, kinyerok, tipus)
         try:
             conn.send(eredmeny)
         except Exception:
@@ -330,10 +343,10 @@ class Munkas:
         self.p = mp.Process(target=self.fo, args=(gyerek, self.cfg, self.reg), daemon=True)
         self.p.start()
 
-    def feldolgoz(self, path, fname, mp_korlat):
+    def feldolgoz(self, path, fname, mp_korlat, *tobbi):
         if self.p is None or not self.p.is_alive():
             self._indit()
-        self.conn.send((str(path), fname))
+        self.conn.send((str(path), fname, *tobbi))
         if not self.conn.poll(mp_korlat):
             self.leallit()
             return "idotullepes", None
@@ -350,9 +363,10 @@ class Munkas:
         self.p = None
 
 
-def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munkas=None):
+def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munkas=None, tipus=None):
     """Egy forrásfájl felvétele vagy frissítése. fajl: az azonosítója (a forrásmappán belüli útvonal; alapból
     fajl_azonosito). munkas: Munkas (háttérfolyamat időkorláttal); ha nincs, a fő folyamatban fut.
+    tipus: (dokumentumtípus, indok) a kategorizálásból; ha nincs, a tartalma alapján (Dokumentum).
     Visszatérés: (művelet, részletek). művelet: uj | modositott | valtozatlan | hiba"""
     path = hosszu_ut(path)  # a 260 karakternél hosszabb útvonal is (common.hosszu_ut)
     fname = fajl or fajl_azonosito(path, cfg)
@@ -370,9 +384,9 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munk
         return "valtozatlan", ""
     if munkas is not None:
         korlat = idokorlat(cfg)
-        allapot, eredmeny = munkas.feldolgoz(path, fname, korlat)
+        allapot, eredmeny = munkas.feldolgoz(path, fname, korlat, tipus)
     else:
-        allapot, eredmeny = _feldolgoz(path, fname, cfg, reg, kinyerok or load_kinyerok(reg))
+        allapot, eredmeny = _feldolgoz(path, fname, cfg, reg, kinyerok or load_kinyerok(reg), tipus)
     if allapot == "kinyero_hiba":  # a kinyerő hibája: leáll, semmi sem módosul
         raise RuntimeError(f"{fname}: hiba a kinyerésben:\n{eredmeny}")
     if allapot == "idotullepes":  # pl. több száz egyesített cellás űrlap-Excel: kihagyjuk, a többi fájl megy tovább
@@ -384,7 +398,7 @@ def upsert_file(con, path, cfg, reg, force=False, kinyerok=None, fajl=None, munk
             con.execute("UPDATE forrasdokumentum SET fajl_hash=?, figyelmeztetes=? WHERE id=?", (fh, figy, row[0]))
         else:  # jelölt nélkül vesszük fel: a riportban látszik, és a következő futás nem akad el rajta újra
             con.execute("INSERT INTO forrasdokumentum (dokumentum_tipus, fajl, fajl_hash, feldolgozva, figyelmeztetes) "
-                        "VALUES (?,?,?,?,?)", (doc_type(fname, cfg), fname, fh, now_iso(), figy))
+                        "VALUES (?,?,?,?,?)", ((tipus or dokumentumtipus(alap(path, fname)))[0], fname, fh, now_iso(), figy))
         _log(con, fname, "hiba", f"időtúllépés ({korlat:.0f} mp)")
         return "hiba", msg
     if allapot == "doc_hiba":  # sérült / nem támogatott fájl: a korábbi jelöltek maradnak
@@ -462,32 +476,54 @@ def docx_files(src_dir, cfg=None):
     return forras_fajlok(src_dir, cfg)
 
 
-def sync_folder(con, src_dir, cfg, reg=None, full=False):
+def _eleje_cfg(cfg):
+    """A nagy fájlok olvasása a 3. lépésben: ugyanannyit, mint a kategorizálás (kategoriak.json "olvasas")."""
+    o = json.loads((HERE / "kategoriak.json").read_text(encoding="utf-8")).get("olvasas", {})
+    return {**cfg, "csak_eleje": True, "idokorlat_mp": o.get("idokorlat_mp", 60),
+            "pdf": {**cfg.get("pdf", {}), "max_oldal": o.get("pdf_oldal_nagy", 5), "max_ocr": o.get("ocr_oldal", 1)}}
+
+
+def sync_folder(con, src_dir, cfg, reg=None, full=False, nagyok=None, tipusok=None):
     """A mappa és az adatbázis összehangolása + a tudáselemek feloldása.
     A dokumentumot a mappán belüli útvonala azonosítja (pl. 'Szabályzatok/Pénzügy/x.pdf'): az áthelyezett fájl
-    a régi helyén törlődik, az újon új dokumentum lesz. Visszatérés: {útvonal: (művelet, részletek)}."""
+    a régi helyén törlődik, az újon új dokumentum lesz. Visszatérés: {útvonal: (művelet, részletek)}.
+    nagyok: {útvonal: ("eleje" | "kihagy", ok)} a kategorizálásból (elokeszites);
+    tipusok: {útvonal: (dokumentumtípus, indok)} ugyanonnan."""
     reg = reg or tudas.load_registry()
     force = full or get_meta(con, "config_hash") != cfg_hash(cfg, reg)
     files = {relativ_ut(f, src_dir): f for f in docx_files(src_dir, cfg)}
+    nagyok = {rel: m for rel, m in (nagyok or {}).items() if rel in files}
+    kihagy = {rel: ok for rel, (mod, ok) in nagyok.items() if mod == "kihagy"}
+    eleje = {rel: ok for rel, (mod, ok) in nagyok.items() if mod == "eleje"}
+    elozo = set(json.loads(get_meta(con, "csak_eleje") or "[]"))  # ha egy fájl módja változott: újra kell olvasni
+    files = {rel: f for rel, f in files.items() if rel not in kihagy}
     names = set(files)
     kinyerok = load_kinyerok(reg)
     changes = {}
     munkas = Munkas(cfg, reg) if idokorlat(cfg) else None  # fájlonkénti időkorlát (config.json idokorlat_mp)
+    cfg_e = _eleje_cfg(cfg) if eleje else None
+    munkas_e = Munkas(cfg_e, reg) if eleje else None
     try:
         for i, (rel, f) in enumerate(files.items(), 1):  # haladás a hibakimenetre: látszik, melyik fájlnál tart
             print(f"[{i}/{len(files)}] {rel} ...", end=" ", file=sys.stderr, flush=True)
             t0 = time.monotonic()
-            changes[rel] = upsert_file(con, f, cfg, reg, force=force, kinyerok=kinyerok, fajl=rel, munkas=munkas)
+            e = rel in eleje
+            m, r = upsert_file(con, f, cfg_e if e else cfg, reg, force=force or e != (rel in elozo), kinyerok=kinyerok,
+                               fajl=rel, munkas=munkas_e if e else munkas, tipus=(tipusok or {}).get(rel))
+            changes[rel] = m, r + (f" (NAGY, csak az eleje: {eleje[rel]})" if e and m != "valtozatlan" else "")
             print(f"{changes[rel][0]} ({time.monotonic() - t0:.1f} mp)", file=sys.stderr, flush=True)
     finally:
-        if munkas is not None:
-            munkas.leallit()
+        for mu in (munkas, munkas_e):
+            if mu is not None:
+                mu.leallit()
     print("Tudáselemek feloldása ...", file=sys.stderr, flush=True)
     for (fname,) in con.execute("SELECT fajl FROM forrasdokumentum").fetchall():
         if fname not in names:
             changes[fname] = remove_file(con, fname)
+    changes.update({rel: ("kihagyva", ok) for rel, ok in kihagy.items()})
     set_meta(con, "config_hash", cfg_hash(cfg, reg))
     set_meta(con, "utolso_szinkron", now_iso())
+    set_meta(con, "csak_eleje", json.dumps(sorted(eleje), ensure_ascii=False))
     mentes_folyamatlista(con, folyamatok(src_dir, cfg))
     tudas.resolve(con, reg)
     return changes
@@ -665,8 +701,39 @@ def print_proba(res):
             print(f"  HIBA: {h}")
 
 
-LABELS = {"uj": "ÚJ", "modositott": "MÓDOSÍTOTT", "torolt": "TÖRÖLT", "hiba": "HIBA",
+LABELS = {"uj": "ÚJ", "modositott": "MÓDOSÍTOTT", "torolt": "TÖRÖLT", "hiba": "HIBA", "kihagyva": "KIHAGYVA (nagy)",
           "valtozatlan": "változatlan", "nem_volt": "nem volt az adatbázisban"}
+
+
+def elokeszites(mappa, cfg, kimenet=None, forras=None, kategorizal=True, ujra=False):
+    """A teljes futás 1. és 2. lépése: a landscape-ek a mappaszerkezetből, majd minden fájl kategóriája.
+    Visszatérés a 3. lépésnek (sync_folder): ({nagy fájl: (mód, ok)}, {fájl: (dokumentumtípus, indok)}).
+    Ha a kategorizálás hibázik, minden 5 MB feletti fájl kimarad: inkább az, mint hogy a gép percekig rágja őket."""
+    import kategorizalas
+    try:
+        print("1. Mappaszerkezet: landscape-ek")
+        lista = kategorizalas.landscapek(mappa, cfg)
+        szabalyok = kategorizalas.betolt(HERE / "kategoriak.json")
+        if not kategorizal:
+            print("\n2. Dokumentumok kategorizálása: kikapcsolva, csak a nagy fájlokba nézünk bele", flush=True)
+            return kategorizalas.csak_nagyok(mappa, cfg, szabalyok, kimenet, ujra)
+        print("\n2. Dokumentumok kategorizálása", flush=True)
+        return kategorizalas.futas(mappa, cfg, szabalyok, kimenet, forras, ujra, lista)
+    except Exception as e:
+        print(f"A kategorizálás nem sikerült ({type(e).__name__}: {e}): minden 5 MB feletti fájl kimarad a kinyerésből",
+              file=sys.stderr)
+        return {rel: ("kihagy", "5 MB felett, a kategóriája nem ismert") for rel, f in kategorizalas.fajlok(mappa)
+                if f.stat().st_size > 5 * 1024 * 1024}, {}
+
+
+def adatbazis_torles(db):
+    """A régi adatbázis (és a WAL-fájljai) törlése; a következő megnyitás üreset hoz létre."""
+    p = Path(db)
+    try:
+        for f in (p, Path(f"{p}-wal"), Path(f"{p}-shm"), p.with_suffix(".report.json")):
+            f.unlink(missing_ok=True)
+    except PermissionError:
+        raise SystemExit(f"A régi adatbázis nem törölhető, mert egy program nyitva tartja: {f.name}. Zárd be, és futtasd újra.") from None
 
 
 def main():
@@ -680,19 +747,24 @@ def main():
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--kimenet", default=str(HERE / "kimenet"),
                     help='kimeneti mappa: emberi HTML + gráf + Dataverse CSV/JSON (--kimenet "" = ne készüljön)')
-    ap.add_argument("--kategoriak-nelkul", action="store_true", help="a végén ne fusson a dokumentumok kategorizálása")
+    ap.add_argument("--vezerlo", help="a teljes futás Y / N kapcsolói; alapból a program mappájában lévő vezerlo.json")
     ap.add_argument("--json", action="store_true", help="gépi kimenet (pl. Power Automate-nek)")
     ap.add_argument("--formatumok", action="store_true",
                     help="melyik formátum be van-e kapcsolva és olvasható-e ezen a gépen (config.json formatumok)")
     ap.add_argument("--tipusok", action="store_true",
-                    help="a forrásmappa fájljai és a felismert dokumentumtípusuk (config.json dokumentum_tipusok); "
-                         "nem olvassa be a fájlokat, nem ír az adatbázisba")
+                    help="a forrásmappa fájljai és a felismert dokumentumtípusuk (kategoriak.json); "
+                         "nem ír az adatbázisba")
     ap.add_argument("--szerkezet", metavar="FAJL", help="eszköz: mit lát a program a dokumentumban (DB nélkül)")
     ap.add_argument("--proba", nargs="+", metavar="FAJL_VAGY_MAPPA", help="eszköz: kinyerők próbafuttatása (DB nélkül)")
     ap.add_argument("--tipus", help="--proba mellé: csak ez a tudáselem-típus")
     a = ap.parse_args()
     cfg = json.load(open(a.config, encoding="utf-8"))
-    reg = tudas.load_registry()
+    sys.stderr.reconfigure(encoding="utf-8")
+    try:
+        v = vezerlo.betolt(a.vezerlo)
+        reg = tudas.load_registry(kapcsolok=v["kinyerok"])
+    except ValueError as e:
+        ap.error(str(e))
     if a.formatumok:
         res = formatum_allapot(cfg)
         if a.json:
@@ -725,8 +797,7 @@ def main():
             print(f"{mappa}\n")
             for r in res:
                 print(f"  {r['dokumentum_tipus']:<24} {r['fajl']}")
-                if r["indok"].startswith(("tartalom", "nem olvasható")):
-                    print(f"  {'':<24}   miért: {r['indok']}")
+                print(f"  {'':<24}   miért: {r['indok']}")
                 if r["folyamat"]:
                     print(f"  {'':<24}   folyamat mappája: {r['folyamat']}")
             db = {}
@@ -750,17 +821,40 @@ def main():
         a.src = forras_mappa(cfg)
         if not a.src:
             ap.error("nincs forrásmappa: adj meg egyet, vagy állítsd be a config.json forras_mappa értékét")
+    forras = a.src
     if a.src:
         a.src = forraszip.forras(a.src)  # .zip: kibontva (eszkoztar/forraszip.py)
     if a.src and not Path(a.src).is_dir():
         ap.error(f"a forrásmappa nem létezik: {a.src}")
 
+    nagyok, tipusok = {}, {}
+    a.full = a.full or bool(a.src and v["minden_ujra"])
+    kimenet_ki = a.kimenet if v["kimenet"] or not a.src else ""
+    if a.src:  # --json: a szabványos kimenet tiszta JSON marad, a lépések a hibakimenetre mennek
+        with contextlib.redirect_stdout(sys.stderr if a.json else sys.stdout):
+            if v["kategorizalas"] or v["kinyeres"]:
+                nagyok, tipusok = elokeszites(a.src, cfg, a.kimenet, forras, v["kategorizalas"], a.full)
+            if v["adatbazis_torlese"]:
+                adatbazis_torles(a.db)
+                print("\nA régi adatbázis törölve (vezerlo.json: adatbazis_torlese). Ha nem akarsz minden futásnál "
+                      "elölről kezdeni, állítsd vissza N-re.")
+            if v["kinyeres"]:
+                ki = [k for k, be in v["kinyerok"].items() if not be]
+                print("\n3. Kinyerők futtatása" + (f" (kikapcsolva: {', '.join(ki)})" if ki else ""), flush=True)
+            else:
+                print("\n3. Kinyerők futtatása: kikapcsolva")
+        if not v["kinyeres"]:
+            if a.json:
+                print(json.dumps({"kinyeres": False}))
+            return
     con = open_db(a.db)
     with con:  # egy tranzakció: hiba esetén semmi sem módosul
-        changes = sync_folder(con, a.src, cfg, reg, full=a.full) if a.src else {}
+        changes = sync_folder(con, a.src, cfg, reg, full=a.full, nagyok=nagyok, tipusok=tipusok) if a.src else {}
         stale_cfg = get_meta(con, "config_hash") != cfg_hash(cfg, reg)
         for f in a.file:
-            changes[fajl_azonosito(f, cfg)] = upsert_file(con, f, cfg, reg, force=stale_cfg)
+            rel, eleje = fajl_azonosito(f, cfg), json.loads(get_meta(con, "csak_eleje") or "[]")
+            changes[rel] = upsert_file(con, f, cfg, reg, force=stale_cfg or rel in eleje)  # itt a nagy is teljes
+            set_meta(con, "csak_eleje", json.dumps([x for x in eleje if x != rel], ensure_ascii=False))
         for f in a.remove:
             changes[str(f).replace("\\", "/")] = remove_file(con, f)
         if not get_meta(con, "config_hash"):  # első futás egyfájlos módban
@@ -780,17 +874,17 @@ def main():
     with open(Path(a.db).with_suffix(".report.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=2)
     kimenet_info = graf_info = None
-    if a.kimenet:  # a frissített tudásbázisból (csak olvasnak belőle)
+    if kimenet_ki:  # a frissített tudásbázisból (csak olvasnak belőle)
         import graf
         import kimenet
         kimenet_info = kimenet.write_kimenet(a.db, a.kimenet, reg)
-        graf_info = graf.write_graph(a.db, Path(a.kimenet) / "tudasgraf.html")
+        graf_info = graf.write_graph(a.db, Path(a.kimenet) / "tudasgraf.html", reg)
 
     summary = {k: sum(1 for v in changes.values() if v[0] == k) for k in LABELS}
     if a.json:
         print(json.dumps({"osszesites": summary, "valtozasok": {k: {"muvelet": v[0], "reszletek": v[1]}
                           for k, v in changes.items()}, "adatbazis": counts, "riport": report,
-                          "kimenet": a.kimenet or None},
+                          "kimenet": kimenet_ki or None},
                          ensure_ascii=False, indent=2))
         return
     print(f"Adatbázis: {a.db}  — {counts['tudaselem']} tudáselem, {counts['jelolt']} jelölt, "
@@ -815,7 +909,7 @@ def main():
                 print(f"     - {w}")
     if stale_cfg:
         print("\nFIGYELEM: a config.json vagy a tudaselemek.json változott — futtass teljes szinkront a mappára.")
-    if a.kimenet:
+    if kimenet_ki:
         print(f"\nKimenet: {a.kimenet}")
         print(f"  tudasbazis.html, dokumentaltsag.csv, dataverse/  ({kimenet_info})")
         print(f"  tudasgraf.html  ({graf_info})")
@@ -825,13 +919,6 @@ def main():
         for fname, details in hibas.items():
             print(f"  {fname}\n     {details}")
     print("\nTudáselemek áttekintése: py tudas.py")
-    if a.src and a.kimenet and not a.kategoriak_nelkul:
-        print("\n===== Objektumok és dokumentumkategóriák =====")
-        try:  # csak listáz; ha hibázik, a tudásbázis ettől még kész
-            import kategorizalas
-            kategorizalas.futas(a.src, cfg, kategorizalas.betolt(HERE / "kategoriak.json"), a.kimenet)
-        except Exception as e:
-            print(f"A kategorizálás nem sikerült ({type(e).__name__}: {e}); a tudásbázis elkészült. Külön: py kategorizalas.py")
 
 
 if __name__ == "__main__":

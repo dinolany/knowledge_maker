@@ -1,0 +1,29 @@
+{
+  "_leiras": "Mit csináljon a py extract.py. Y = igen, N = nem.",
+
+  "kategorizalas": "Y",
+  "_kategorizalas": "2. lépés: minden dokumentum kategóriája -> kimenet/kategoriak.html és .csv",
+
+  "kinyeres": "Y",
+  "_kinyeres": "3. lépés: a kinyerők futtatása -> adatbázis. N: az adatbázishoz nem nyúl (kivéve, ha a törlés Y)",
+
+  "adatbazis_torlese": "N",
+  "_adatbazis_torlese": "Y: a kinyerés előtt törli a régi adatbázist, és üresről indul. Futás után állítsd vissza N-re, különben minden futás elölről kezdi",
+
+  "minden_ujra": "N",
+  "_minden_ujra": "Y: minden fájlt újraolvas; N: csak az újakat és a módosultakat",
+
+  "kimenet": "Y",
+  "_kimenet": "a tudasbazis.html, a tudasgraf.html és a Copilot-táblák (dataverse/) elkészítése a kinyerés után",
+
+  "_kinyerok": "melyik kinyerő fusson. N: a tudáselemei az adatbázisból is kikerülnek, Y-ra visszaállítva újra bekerülnek",
+  "kinyerok": {
+    "folyamatfelelos": "Y",
+    "folyamatlepesek": "Y",
+    "folyamatszereplok": "Y",
+    "folyamatkontakt": "Y",
+    "folyamathivatkozas": "Y",
+    "folyamatraci": "Y",
+    "folyamatabra": "Y"
+  }
+}

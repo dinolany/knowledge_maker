@@ -34,15 +34,28 @@ from eszkoztar.folyamatlista import folyamat_kulcs, mappa_folyamata, nev_kulcs
 HERE = Path(__file__).parent
 REGISTRY_PATH = HERE / "tudaselemek.json"
 
-def load_registry(path=REGISTRY_PATH):
+def load_registry(path=REGISTRY_PATH, kapcsolok=None):
     """A tudáselem-definíció összerakva.
       tudaselemek.json        a bekapcsolt típusok listája + a dokumentumforrások (melyik dokumentumtípus, melyik dátum)
       kinyerok/<típus>.py     a típus teljes leírása: DEFINICIO (megnevezés, tárgy, forma), FORRASOK (sorrend,
                               szorzó), HIBAK (csak az eltérő szövegek; az esetek és súlyosságuk:
                               kinyerok/_sablon.py), ELLENORZESEK
-    Eredmény: reg["forrasok"] a JSON-ból, reg["tipusok"][kód] = a típus leírása (lásd tipus_definicio)."""
+    Eredmény: reg["forrasok"] a JSON-ból, reg["tipusok"][kód] = a típus leírása (lásd tipus_definicio).
+    kapcsolok: {típuskód: bool}, a vezerlo.json "kinyerok" része (alapból onnan); a kikapcsolt típus kimarad, és
+    az a más típusnál lévő ellenőrzés is, amely vele vetne össze."""
     reg = json.load(open(path, encoding="utf-8"))
-    return {**reg, "tipusok": {kod: tipus_definicio(kod, reg) for kod in reg["tipusok"]}}
+    if kapcsolok is None:
+        from eszkoztar.vezerlo import betolt
+        kapcsolok = betolt()["kinyerok"]
+    ismeretlen = set(kapcsolok) - set(reg["tipusok"])
+    if ismeretlen:
+        raise ValueError(f"vezerlo.json, kinyerok: nincs ilyen kinyerő: {', '.join(sorted(ismeretlen))} "
+                         f"(lehet: {', '.join(reg['tipusok'])})")
+    ki = {k for k in reg["tipusok"] if not kapcsolok.get(k, True)}
+    tipusok = {kod: tipus_definicio(kod, reg) for kod in reg["tipusok"] if kod not in ki}
+    for t in tipusok.values() if ki else ():
+        t["ellenorzesek"] = {e: x for e, x in t["ellenorzesek"].items() if x.get("osszevetve") not in ki}
+    return {**reg, "tipusok": tipusok}
 
 
 def tipus_definicio(kod, reg):
@@ -217,9 +230,12 @@ def resolve(con, reg=None):
     con.execute("UPDATE tudaselem_jelolt SET tudaselem_kulcs = NULL, egyezes = NULL")
     # a forrásdokumentumok folyamatonként (a folyamat mappájában lévők; a név szerint kapcsolódók a jelöltjeikkel)
     dokumentumok = defaultdict(lambda: defaultdict(set))  # folyamat kulcs -> dokumentumtípus -> {fájl}
+    # a nagy fájl, amelynek csak az elejét néztük: ad kontaktot, hivatkozást, de abból, hogy más nincs meg, nem következik hiány
+    r = con.execute("SELECT ertek FROM meta WHERE kulcs='csak_eleje'").fetchone()
+    csak_eleje = set(json.loads(r[0])) if r else set()
     for fajl, dtipus in con.execute("SELECT fajl, dokumentum_tipus FROM forrasdokumentum WHERE duplikatum IS NULL"):
         f = mappa_folyamata(fajl, folyamatlista)
-        if f:
+        if f and fajl not in csak_eleje:
             dokumentumok[folyamat_kulcs(f)][dtipus].add(fajl)
     hianyok = defaultdict(lambda: defaultdict(lambda: {"nem_kereshetok": [], "gyengebb": []}))
     elvart = set(forras_dokumentumtipusok(reg))  # a mátrix oszlopai (a nem gyűjtő típusok forrásai)
@@ -261,7 +277,8 @@ def resolve(con, reg=None):
                 continue
             kulcs = f"{tipus_kod}|{folyamat_kulcs(f)}"
             helyek[kulcs].append(r)
-            dokumentumok[folyamat_kulcs(f)][fdef[r["forras"]]["dokumentum_tipus"]].add(r["fajl"])
+            if r["fajl"] not in csak_eleje:
+                dokumentumok[folyamat_kulcs(f)][fdef[r["forras"]]["dokumentum_tipus"]].add(r["fajl"])
             con.execute("UPDATE tudaselem_jelolt SET tudaselem_kulcs=? WHERE id=?", (kulcs, r["id"]))
 
         # 2. folyamatonként: nincs / egy / több jelölt
@@ -405,16 +422,16 @@ def _gyujto_tudaselem(con, reg, tudaselemek, kinyero, kulcs, tipus_kod, targy, m
                      len(elem["elofordulasok"])))
 
 
-DOKUMENTUMTIPUS_NEV = {"bic_word": "BIC Word export", "folyamatleiras": "Folyamatleírás", "one_pager": "One pager",
-                       "bic_abra": "BIC-ábra", "raci": "RACI", "felhasznaloi_kezikonyv": "Felhasználói kézikönyv",
-                       "beallitasi_utmutato": "Beállítási útmutató", "szabalyzat": "Szabályzat"}
+DOKUMENTUMTIPUS_SORREND = ["bic_word", "folyamatleiras", "one_pager", "bic_abra", "raci", "felhasznaloi_kezikonyv",
+                           "beallitasi_utmutato"]  # a mátrix oszlopai
 
 
 def dokumentumtipus_nev(reg, d):
     for fd in reg["forrasok"].values():
         if fd["dokumentum_tipus"] == d:
             return fd["megnevezes"]
-    return DOKUMENTUMTIPUS_NEV.get(d, d)
+    from eszkoztar.kategoria import tipus_nev
+    return tipus_nev(d) if d else ""
 
 
 def forras_dokumentumtipusok(reg):
@@ -579,7 +596,7 @@ def dokumentaltsag(con, reg=None):
         sorok.append(d)
     forras = list(oszlopok)
     egyeb = sorted({t for s in sorok for t in s["dokumentumok"]} - set(forras),
-                   key=lambda t: (list(DOKUMENTUMTIPUS_NEV).index(t) if t in DOKUMENTUMTIPUS_NEV else 99, t))
+                   key=lambda t: (DOKUMENTUMTIPUS_SORREND.index(t) if t in DOKUMENTUMTIPUS_SORREND else 99, t))
     oszlopok = {**oszlopok, **{t: dokumentumtipus_nev(reg, t) for t in egyeb}}
     for s in sorok:
         s["dokumentumok"] = {t: s["dokumentumok"].get(t, []) for t in oszlopok}

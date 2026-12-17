@@ -14,7 +14,7 @@ from _kozos import GYOKER as HERE, formatum_mintak, minta_docs  # noqa: E402
 import extract  # noqa: E402
 import tudas  # noqa: E402
 from common import norm  # noqa: E402
-from eszkoztar import Dokumentum, cim_szoveg, datum_normal, doc_type, forras_fajlok  # noqa: E402
+from eszkoztar import Dokumentum, cim_szoveg, datum_normal, forras_fajlok  # noqa: E402
 from eszkoztar.formatumok import hasznalhato  # noqa: E402
 
 CFG = json.load(open(HERE / "config.json", encoding="utf-8"))
@@ -29,8 +29,8 @@ def chk(label, name, cond, info=""):
     print(f"{'OK  ' if cond else 'HIBA'} [{label:>8}] {name}" + ("" if cond else f"\n      kapott: {info}"))
 
 
-def _tartalom_szerinti_tipusok():
-    """config.json tartalom_szerinti_tipusok: a felhasználói kézikönyvet és a beállítási útmutatót a tartalma
+def _dokumentumtipusok():
+    """kategoriak.json: a felhasználói kézikönyvet és a beállítási útmutatót a tartalma
     ismeri fel (cím, eleje, címsorok), formátumtól függetlenül; a szabályzat a „Beállítások” fejezettől szabályzat marad."""
     import shutil
     import tempfile
@@ -53,26 +53,24 @@ def _tartalom_szerinti_tipusok():
         kapott = {f.name: Dokumentum(f, CFG).tipus for f in sorted(tmp.iterdir())}
         var = {"vpn_1.docx": "beallitasi_utmutato", "vpn_2.docx": "felhasznaloi_kezikonyv",
                "outlook.docx": "beallitasi_utmutato", "jira.docx": "felhasznaloi_kezikonyv",
-               "szab.docx": "szabalyzat", "snow.html": "felhasznaloi_kezikonyv"}
-        chk("elemi", "tartalom szerinti típus: a cím (minden típusnál) megelőzi a borítót és a címsorokat; "
-            "a kizáró szó ('szabályzat') a címben véd", kapott == var, kapott)
+               "szab.docx": "sz", "snow.html": "besorolatlan"}
+        chk("elemi", "dokumentumtípus a kategóriákból (kategoriak.json): cím, fejezetek; a 'szabályzat' a címben véd; "
+            "amire egyik sem igaz: besorolatlan", kapott == var, kapott)
         d = Dokumentum(tmp / "jira.docx", CFG)
-        chk("elemi", "a típus oka olvasható (tipus_indok)", d.tipus_indok.startswith("tartalom: címsorok:"), d.tipus_indok)
-        # rögzített típus: a címéből útmutatónak látszik, de SZ-szám / BIR mappa -> szabályzat marad
-        bir = tmp / "02_BIR" / "SZ" / "SZ-099"
-        write_docx(bir / "SZ-099-v03 Kliens beállítása.docx", "Kliens beállítása", [], [("h1", "Telepítés")])
-        write_docx(tmp / "EDTHU_IE_013 Felhasználói kézikönyv.docx", "Felhasználói kézikönyv", [], [("h1", "Bejelentkezés")])
-        write_docx(tmp / "Kliens beállítása.docx", "Kliens beállítása", [], [("h1", "Telepítés")])
-        kapott = {f.name: (Dokumentum(f, CFG, relativ=f.relative_to(tmp).as_posix()).tipus)
-                  for f in [bir / "SZ-099-v03 Kliens beállítása.docx", tmp / "EDTHU_IE_013 Felhasználói kézikönyv.docx",
-                            tmp / "Kliens beállítása.docx"]}
-        chk("elemi", "rögzített típus (config.json rogzitett_tipusok): a BIR mappa és az SZ-/IE-/UT- szám mindig "
-            "szabályzat, a tartalom nem írja felül; szám nélkül a tartalom dönt",
-            kapott == {"SZ-099-v03 Kliens beállítása.docx": "szabalyzat",
-                       "EDTHU_IE_013 Felhasználói kézikönyv.docx": "szabalyzat",
-                       "Kliens beállítása.docx": "beallitasi_utmutato"}, kapott)
-        d = Dokumentum(bir / "SZ-099-v03 Kliens beállítása.docx", CFG, relativ="02_BIR/SZ/SZ-099/SZ-099-v03 Kliens beállítása.docx")
-        chk("elemi", "   ... és az oka olvasható", d.tipus_indok.startswith("rögzített típus"), d.tipus_indok)
+        chk("elemi", "a típus oka olvasható (tipus_indok)", d.tipus_indok.startswith("fejezet: „"), d.tipus_indok)
+        pl = "01_EDTHU Process Landscape/3_Beszerzés/3.1.3_Számlabefogadás/3.1.3_Csatolmányok/"
+        esetek = {  # a besorolatlan fájl átmenetileg a neve („majdnem”), majd a helye szerint kap típust
+            pl + "Leírás.docx": "folyamatleiras", pl + "Hosszú útmutató.docx": "felhasznaloi_kezikonyv",
+            pl + "Emlékeztető.docx": "jegyzokonyv", pl + "SZ-12 Beszerzés.docx": "sz", pl + "Szabályzatkezelés folyamatleírás.docx": "folyamatleiras",
+            pl + "Számla RACI.docx": "raci", pl + "Folyamatábra.docx": "bic_abra",
+            "02_BIR/SZ/SZ-12/Leírás.docx": "besorolatlan", "02_BIR/UT/UT-3_X/UT-3 X.docx": "ut", "03_CSLC/ISS/3_X/ISS X.docx": "iss"}
+        for rel in esetek:
+            write_docx(tmp / "hely" / rel, "Valami", [], [("p", "Szöveg.")])
+        kapott = {rel: Dokumentum(tmp / "hely" / rel, CFG, relativ=rel).tipus for rel in esetek}
+        chk("elemi", "típus: a név és a tartalom dönt, a besorolatlannál átmenetileg a „majdnem” kategória, majd a hely",
+            kapott == esetek, {k: v for k, v in kapott.items() if esetek[k] != v})
+        x = tmp / "hely" / next(iter(esetek))
+        chk("elemi", "típus: a kategorizálásból kapott típus elsőbbséget élvez", Dokumentum(x, CFG, tipus=("raci", "x")).tipus == "raci")
         # segédletek, útmutatók a Process Landscape folyamatmappáiban: nem folyamatleírások
         pl = "01_EDTHU Process Landscape/3_Beszerzés/3.1.3_Számlabefogadás/3.1.3_Csatolmányok/"
         esetek = {  # relatív út -> (cím a dokumentumban, várt típus)
@@ -81,7 +79,7 @@ def _tartalom_szerinti_tipusok():
             pl + "Segédletek/Számla jóváhagyása.docx": ("Számla jóváhagyása", "felhasznaloi_kezikonyv"),
             pl + "Oktató és segéd anyagok/Képernyők.docx": ("Képernyők", "felhasznaloi_kezikonyv"),
             pl + "Számla.docx": ("Útmutató a számlák rögzítéséhez", "felhasznaloi_kezikonyv"),
-            pl + "Kliens.docx": ("Útmutató a kliens beállításához", "beallitasi_utmutato"),
+            pl + "Kliens.docx": ("Útmutató a kliens beállításához", "felhasznaloi_kezikonyv"),
             pl + "Beállítási útmutató – szkenner.docx": ("Szkenner", "beallitasi_utmutato"),
         }
         kapott = {}
@@ -113,12 +111,7 @@ def main():
     chk("elemi", "datum_normal: nem dátum -> None", datum_normal("5 munkanap, 2025 db") is None)
     chk("elemi", "cim_szoveg: a sorszámozás nélkül", [cim_szoveg(x) for x in ("2.1. Hatály", "IV. Fejezet", "a) pont")]
         == ["Hatály", "Fejezet", "pont"])
-    tip = {"dokumentum_tipusok": {"folyamatleiras": ["Folyamatleírások/*", "*/BIC/*", "FL-*"]}}
-    chk("elemi", "doc_type: mappa szerint (Folyamatleírások/*), bármilyen mélységű mappa (*/BIC/*), fájlnév (FL-*)",
-        [doc_type(x, tip) for x in ("Folyamatleirasok/Penzugy/a.docx", "BIC/m.xlsx", "Szabályzatok/bic/m.xlsx",
-                                    "Szabályzatok/FL-B.docx", "Szabályzatok/SZ-1.pdf", "Egyéb/Folyamatleírások/x.docx")]
-        == ["folyamatleiras"] * 4 + ["szabalyzat"] * 2)
-    _tartalom_szerinti_tipusok()
+    _dokumentumtipusok()
     chk("elemi", "csak támogatott formátum; régi .doc -> érthető hiba", _hiba(F / "x.doc") and ".docx" in _hiba(F / "x.doc"))
     chk("elemi", "a sync minden támogatott formátumot lát",
         {f.suffix for f in forras_fajlok(F)} == {".docx", ".pdf", ".pptx", ".png", ".vsdx", ".html", ".xlsx"}, forras_fajlok(F))

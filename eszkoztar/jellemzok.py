@@ -127,9 +127,9 @@ def jellemzok(path, rel, cfg, olvasas):
     j = alap(path, rel)
     nagy = j["meret"] > olvasas.get("nagy_mb", 5) * 1024 * 1024
     oldal = olvasas.get("pdf_oldal_nagy" if nagy else "pdf_oldal", 10)
-    cfg = {**cfg, "pdf": {**cfg.get("pdf", {}), "max_oldal": oldal}}
+    cfg = {**cfg, "pdf": {**cfg.get("pdf", {}), "max_oldal": oldal, "max_ocr": olvasas.get("ocr_oldal", 1)}}
     try:
-        j.update(tartalmi(Dokumentum(path, cfg, relativ=rel), path))
+        j.update(tartalmi(Dokumentum(path, cfg, relativ=rel, tipus=("", "")), path))
     except Exception as e:
         j["hiba"] = str(e) or type(e).__name__
     return j

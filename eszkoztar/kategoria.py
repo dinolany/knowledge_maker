@@ -8,7 +8,7 @@ Egy feltétel eredménye: True | False | None (nem tudjuk: a fájl tartalma nem 
   {"szoveg": [szavak]}         a szövegben bárhol
   {"cimsor": [szavak]}         valamelyik fejezetcímben
   {"cimsorok_mind": [címek]}   MINDEGYIK fejezetcím megvan (pontosan)
-  {"ut": [minták]}             útvonalminta, mint a config.json dokumentum_tipusok-ban (*BIR/*, FL-*)
+  {"ut": [minták]}             útvonalminta (dokumentum._illeszkedik): *BIR/*, FL-*
   {"teljes_datum": true}       év + hónap + nap a fájlnévben vagy a címben, valódi naptári dátum
   {"max_oldal": n}             legfeljebb n oldal / dia
   {"min_mb": n}                n MB-nál nagyobb
@@ -16,8 +16,10 @@ Egy feltétel eredménye: True | False | None (nem tudjuk: a fájl tartalma nem 
   {"legalabb": n, "ezekbol": [feltételek]}      {"mind": [feltételek]}
 """
 import datetime
+import functools
 import json
 import re
+from pathlib import Path
 
 from common import norm
 from eszkoztar.dokumentum import _illeszkedik
@@ -235,3 +237,36 @@ def besorol(j, szabalyok):
     mind = biztos + gyenge
     return {"kategoria": mind[0][0] if mind else None, "indok": mind[0][1] if mind else "",
             "bizonytalan": bool(mind) and not biztos, "tovabbi": mind[1:], "majdnem": majdnem}
+
+
+# ---------- a dokumentumtípus: ez dönti el, melyik kinyerő keres a dokumentumban ----------
+FAJL = Path(__file__).resolve().parent.parent / "kategoriak.json"
+BESOROLATLAN = "besorolatlan"  # nincs típusa: egyik kinyerő sem keres benne
+SZABALYZATOK = {"sz", "ut", "ie", "iss", "csd"}
+
+
+@functools.lru_cache(maxsize=1)
+def alap_szabalyok():
+    return betolt(FAJL)
+
+
+def dokumentumtipus(j, szabalyok=None, b=None):
+    """(típus, indok) a jellemzőkből. A típus a kategória; a besorolatlan fájlnál ÁTMENETILEG: amelyik kategória a
+    neve szerint majdnem igaz rá, különben a helye szerint (kategoriak.json besorolatlan_tipusa), különben BESOROLATLAN."""
+    szabalyok = szabalyok or alap_szabalyok()
+    b = b or besorol(j, szabalyok)
+    kat = {k["kod"]: k for k in szabalyok["kategoriak"]}
+    if b["kategoria"]:
+        return kat[b["kategoria"]].get("tipus", b["kategoria"]), b["indok"]
+    if b["majdnem"]:
+        kod, indok = b["majdnem"][0]
+        return kat[kod].get("tipus", kod), f"besorolatlan, majdnem {kat[kod]['nev']} ({indok})"
+    for tipus, mintak in szabalyok.get("besorolatlan_tipusa", {}).items():
+        m = next((m for m in mintak if _illeszkedik(j["fajl"], m)), None)
+        if m:
+            return tipus, f"besorolatlan, a helye szerint ({m})"
+    return BESOROLATLAN, "egyik kategória sem igaz rá"
+
+
+def tipus_nev(tipus):
+    return next((k["nev"] for k in alap_szabalyok()["kategoriak"] if k["kod"] == tipus), tipus.capitalize())

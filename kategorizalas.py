@@ -3,7 +3,7 @@ nem nyúl, a forrásfájlokat nem mozgatja.
 
   py kategorizalas.py                  a config.json forras_mappa (mappa vagy SharePointról letöltött .zip)
   py kategorizalas.py <mappa vagy zip>
-  (az extract.py teljes futása a végén ezt is elvégzi)
+  (az extract.py teljes futásának 1. és 2. lépése ugyanez; a 3. a kinyerés)
   py kategorizalas.py --ujra           minden fájl újraolvasása (különben csak az új / megváltozott)
 
 Kimenet (kimenet/): kategoriak.html (térkép + listák), kategoriak.csv (Excelben szűrhető, fájlonként egy sor).
@@ -24,8 +24,8 @@ from pathlib import Path
 from common import hosszu_ut
 from eszkoztar import forraszip, matrix, relativ_ut, terkep
 from eszkoztar.jellemzok import VERZIO, alap, jellemzok
-from eszkoztar.kategoria import besorol, betolt
-from eszkoztar.objektumlista import fajl_objektuma, fajl_terulete, objektum_nev, objektumok
+from eszkoztar.kategoria import BESOROLATLAN, besorol, betolt, dokumentumtipus, tipus_nev
+from eszkoztar.objektumlista import fajl_objektuma, fajl_terulete, objektum_nev, objektumok, teruletek
 from eszkoztar.klaszter import csoportosit, kozos, legkozelebbi, vektorok
 
 HERE = Path(__file__).resolve().parent
@@ -51,8 +51,26 @@ def fajlok(mappa):
     return sorted(((relativ_ut(f, mappa), f) for f in out), key=lambda x: x[0].lower())
 
 
-def felmeres(mappa, cfg, olvasas, tar_ut=None, ujra=False):
-    """Minden fájl jellemzői. tar_ut: gyorsítótár (méret + módosítás ideje szerint)."""
+def _nagy(meret, szabalyok):
+    return meret > szabalyok.get("olvasas", {}).get("nagy_mb", 5) * 1024 * 1024
+
+
+def _csak_eleje(j, b, szabalyok):
+    """Nagy fájl, amelyből a 3. lépés (kinyerés) csak az elejét nézi, és csak kontaktot, hivatkozást keres benne:
+    (mód, ok), különben None. Ilyen, ha a kategóriája nagyban_eleje (pl. user guide), vagy besorolatlan.
+    Mód: "eleje", vagy "kihagy", ha már a kategorizálás sem tudta elolvasni (nem próbáljuk újra)."""
+    if not _nagy(j["meret"], szabalyok):
+        return None
+    k = next((k for k in szabalyok["kategoriak"] if k["kod"] == b["kategoria"]), None)
+    if k and not k.get("nagyban_eleje"):
+        return None
+    return "kihagy" if j["hiba"] else "eleje", f"{j['meret'] / 1048576:.0f} MB, {k['nev'] if k else 'besorolatlan'}"
+
+
+def felmeres(mappa, cfg, szabalyok, tar_ut=None, ujra=False, csak_nagy=False):
+    """Minden (csak_nagy: csak a nagy) fájl jellemzői: mindegyikbe belenéz, de csak egy kicsit (kategoriak.json "olvasas").
+    tar_ut: gyorsítótár (méret + módosítás ideje szerint)."""
+    olvasas = szabalyok.get("olvasas", {})
     from extract import Munkas
     # ami a jellemzőket befolyásolja: ha változik, a tár elavul
     kulcs = json.dumps([VERZIO, olvasas] + [cfg.get(k) for k in ("formatumok", "pdf", "ocr", "heading_styles", "vsdx")],
@@ -65,6 +83,8 @@ def felmeres(mappa, cfg, olvasas, tar_ut=None, ujra=False):
         except (OSError, ValueError, KeyError):
             pass
     lista, uj = fajlok(mappa), {}
+    if csak_nagy:
+        lista = [(rel, f) for rel, f in lista if _nagy(f.stat().st_size, szabalyok)]
     munkas, korlat = Munkas(cfg, olvasas, fo=_munkas), olvasas.get("idokorlat_mp", 60)
     try:
         for i, (rel, f) in enumerate(lista, 1):
@@ -89,7 +109,7 @@ def felmeres(mappa, cfg, olvasas, tar_ut=None, ujra=False):
         munkas.leallit()
     if tar_ut:
         Path(tar_ut).parent.mkdir(parents=True, exist_ok=True)
-        Path(tar_ut).write_text(json.dumps({"kulcs": kulcs, "fajlok": uj}, ensure_ascii=False), encoding="utf-8")
+        Path(tar_ut).write_text(json.dumps({"kulcs": kulcs, "fajlok": {**tar, **uj} if csak_nagy else uj}, ensure_ascii=False), encoding="utf-8")
     return [v["j"] for v in uj.values()]
 
 
@@ -115,9 +135,16 @@ def kategorizal(jell, szabalyok, objektumlista=()):
             csoportok.append({**adat, "kozos": kozos([jell[i] for i in tagok])})
         else:
             kilogok.append(adat)
-    return {"nev": nev, "jell": jell, "vek": vek, "objektumok": list(objektumlista),
+    tipusok = {j["fajl"]: dokumentumtipus(j, szabalyok, b) for j, b in zip(jell, bes)}
+    return {"nev": nev, "jell": jell, "tipusok": tipusok, "vek": vek,
+            "nagyok": {j["fajl"]: m for j, b in zip(jell, bes) if (m := _csak_eleje(j, b, szabalyok))}, "objektumok": list(objektumlista),
             "obj": [fajl_objektuma(j["fajl"], objektumlista) for j in jell], "bes": bes, "kat": kat, "csoportok": csoportok, "kilogok": kilogok,
             "hibridek": dict(sorted(hibrid.items(), key=lambda x: -len(x[1])))}
+
+
+def _kinyeresi(e, fajl):
+    t = e["tipusok"][fajl][0]
+    return "" if t == BESOROLATLAN else tipus_nev(t)
 
 
 def csoport_nev(cs):
@@ -132,7 +159,7 @@ def csv_ir(e, path, cfg):
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["fájl", "terület", "objektum típusa", "objektum", "kategória", "biztos?", "miért", "más kategória is igaz", "majdnem", "csoport (besorolatlan)",
-                    "formátum", "méret (MB)", "oldal", "van benne RACI", "van benne folyamatábra", "olvasási hiba"])
+                    "formátum", "méret (MB)", "oldal", "van benne RACI", "van benne folyamatábra", "olvasási hiba", "nagy: a kinyerésnél", "típus a kinyerésnél"])
         for i, (j, b) in enumerate(zip(e["jell"], e["bes"])):
             jel = j.get("jelek", {})
             o = e["obj"][i]
@@ -141,7 +168,7 @@ def csv_ir(e, path, cfg):
                    ", ".join(e["nev"][k] for k, _ in b["tovabbi"]), "; ".join(e["nev"][k] for k, _ in b["majdnem"]),
                    csoport.get(i, ""), j["formatum"], f"{j['meret'] / 1048576:.2f}".replace(".", ","),
                    str(j.get("oldalak") or ""), "igen" if jel.get("raci") else "", "igen" if jel.get("abra") else "",
-                   j["hiba"] or ""]
+                   j["hiba"] or "", {"eleje": "csak az eleje", "kihagy": "kimarad"}.get(e["nagyok"].get(j["fajl"], ("",))[0], ""), _kinyeresi(e, j["fajl"])]
             w.writerow(["'" + x if x[:1] in ("=", "+", "-", "@") else x for x in sor])  # az Excel ne képletnek vegye
 
 
@@ -165,6 +192,11 @@ def html_ir(e, path, forras, cfg):
         jegyzet += [f"majdnem {e['nev'][k]}; {m}" for k, m in b["majdnem"] if not b["kategoria"]]
         if j["hiba"]:
             jegyzet.append("nem olvasható: " + j["hiba"])
+        if not b["kategoria"] and _kinyeresi(e, j["fajl"]):
+            jegyzet.append(f"a kinyerésnél átmenetileg: {_kinyeresi(e, j['fajl'])}")
+        if j["fajl"] in e["nagyok"]:
+            jegyzet.append("NAGY: " + ("a kinyerésből kimarad" if j["hiba"] else
+                                       "csak az elejét nézzük, kontaktot és hivatkozást keresünk benne"))
         return jegyzet
 
     def sor(i):
@@ -232,9 +264,11 @@ def kiir(e):
         print(f"  {e['nev'][k]:<42} {len(idx):>5}")
     print(f"  {'BESOROLATLAN':<42} {sum(b['kategoria'] is None for b in e['bes']):>5}")
     if e["objektumok"]:
-        db = Counter(o["tipus"] for o in e["objektumok"])
-        print("\nObjektumok a mappaszerkezetből: " + ", ".join(f"{t}: {n}" for t, n in db.items())
-              + f"; egyikhez sem tartozó fájl: {sum(o is None for o in e['obj'])}")
+        print(f"\nEgyik objektumhoz sem tartozó fájl: {sum(o is None for o in e['obj'])}")
+    atm = Counter(_kinyeresi(e, j["fajl"]) for j, b in zip(e["jell"], e["bes"]) if not b["kategoria"])
+    if atm:
+        print("A besorolatlanok a kinyerésnél, átmenetileg: "
+              + ", ".join(f"{t or 'nem keresünk bennük'}: {n}" for t, n in atm.most_common()))
     if e["hibridek"]:
         print("\nHibridek (több kategória is igaz):")
         for k, idx in e["hibridek"].items():
@@ -243,6 +277,9 @@ def kiir(e):
         print("\nCsoportok a besorolatlanok között (új kategória ötletek):")
         for c in e["csoportok"]:
             print(f"  {len(c['tagok']):>4}  {csoport_nev(c)}")
+    if e["nagyok"]:
+        print(f"\nNagy fájl, csak az elejéből kontakt és hivatkozás: {sum(m == 'eleje' for m, _ in e['nagyok'].values())}, "
+              f"olvashatatlan, kimarad: {sum(m == 'kihagy' for m, _ in e['nagyok'].values())}")
     print(f"\nKilógó fájl: {len(e['kilogok'])}")
     hibak = Counter("időtúllépés" if j["hiba"].startswith("időtúllépés") else f".{j['formatum']}"
                     for j in e["jell"] if j["hiba"])
@@ -250,20 +287,42 @@ def kiir(e):
         print("Nem olvasható, csak a név számított: " + ", ".join(f"{k}: {n}" for k, n in hibak.most_common()))
 
 
-def futas(mappa, cfg, szabalyok, ki, forras=None, ujra=False):
-    """A teljes kategorizálás egy (kibontott) mappára: kategoriak.html + .csv a ki mappába, összesítés a konzolra."""
-    ki = Path(ki)
-    ki.mkdir(parents=True, exist_ok=True)
-    jell = felmeres(mappa, cfg, szabalyok.get("olvasas", {}), ki / "kategoriak_gyorsitotar.json", ujra)
-    e = kategorizal(jell, szabalyok, objektumok(mappa, cfg))
-    html_ir(e, ki / "kategoriak.html", forras or mappa, cfg)
+def landscapek(mappa, cfg):
+    """1. lépés: a mappaszerkezetből a landscape-ek (folyamat, szabályzat, security) objektumai; kiírja, melyikben mennyi."""
+    lista = objektumok(mappa, cfg)
+    for t, gyoker in teruletek(cfg):
+        db = Counter(o["tipus"] for o in lista if o["terulet"] == t)
+        print(f"  {t:<24} " + (", ".join(f"{n} {x}" for x, n in db.items()) or f"nincs benne objektum (keresett mappa: {gyoker})"))
+    return lista
+
+
+def csak_nagyok(mappa, cfg, szabalyok, ki, ujra=False):
+    """Ha a kategorizálás ki van kapcsolva: csak a nagy fájlokba néz bele, hogy a kinyerők ne rágják végig őket.
+    Visszatérés, mint a futas()-é, de csak a nagy fájlokról."""
+    jell = felmeres(mappa, cfg, szabalyok, ki and Path(ki) / "kategoriak_gyorsitotar.json", ujra, csak_nagy=True)
+    bes = [besorol(j, szabalyok) for j in jell]
+    return ({j["fajl"]: m for j, b in zip(jell, bes) if (m := _csak_eleje(j, b, szabalyok))},
+            {j["fajl"]: dokumentumtipus(j, szabalyok, b) for j, b in zip(jell, bes)})
+
+
+def futas(mappa, cfg, szabalyok, ki, forras=None, ujra=False, lista=None):
+    """2. lépés: minden fájl kategóriája: kategoriak.html + .csv a ki mappába (ha van), összesítés a konzolra.
+    lista: az 1. lépés objektumai. Visszatérés a 3. lépésnek: ({nagy fájl: (mód, ok)}, {fájl: (dokumentumtípus, indok)})."""
+    ki = Path(ki) if ki else None
+    if ki:
+        ki.mkdir(parents=True, exist_ok=True)
+    jell = felmeres(mappa, cfg, szabalyok, ki and ki / "kategoriak_gyorsitotar.json", ujra)
+    e = kategorizal(jell, szabalyok, objektumok(mappa, cfg) if lista is None else lista)
     kiir(e)
-    print(f"\nRészletek: {ki / 'kategoriak.html'}")
-    try:
-        csv_ir(e, ki / "kategoriak.csv", cfg)
-        print(f"Excelhez:  {ki / 'kategoriak.csv'}")
-    except PermissionError:
-        print(f"A {ki / 'kategoriak.csv'} nyitva van (Excel?), nem frissült: zárd be, és futtasd újra.")
+    if ki:
+        html_ir(e, ki / "kategoriak.html", forras or mappa, cfg)
+        print(f"\nRészletek: {ki / 'kategoriak.html'}")
+        try:
+            csv_ir(e, ki / "kategoriak.csv", cfg)
+            print(f"Excelhez:  {ki / 'kategoriak.csv'}")
+        except PermissionError:
+            print(f"A {ki / 'kategoriak.csv'} nyitva van (Excel?), nem frissült: zárd be, és futtasd újra.")
+    return e["nagyok"], e["tipusok"]
 
 
 def main():
@@ -287,7 +346,10 @@ def main():
     mappa = forraszip.forras(src)
     if not mappa or not hosszu_ut(mappa).is_dir():
         ap.error(f"a forrás nem létezik: {src}")
-    futas(mappa, cfg, szabalyok, a.kimenet, src, a.ujra)
+    print("1. Mappaszerkezet: landscape-ek")
+    lista = landscapek(mappa, cfg)
+    print("\n2. Dokumentumok kategorizálása", flush=True)
+    futas(mappa, cfg, szabalyok, a.kimenet, src, a.ujra, lista)
 
 
 if __name__ == "__main__":

@@ -124,13 +124,13 @@ def objektum_teszt(tmp):
     chk("objektumok: SZ, UT, IE, ISS, CSD és folyamat a mappákból, a fájl a legközelebbihez tartozik; a kategóriák is jók",
         kapott == {p.name: v for p, v in fajl.items()}, (kapott, r.stderr[-300:]))
     chk("objektumok: az összesítésben, és a befoglaló szabályzat látszik az UT-nál",
-        all(x in r.stdout for x in ("SZ: 2", "UT: 1", "IE: 1", "ISS: 1", "CSD: 1", "FOLYAMAT: 1", "tartozó fájl: 1"))
+        all(x in r.stdout for x in ("2 SZ", "1 UT", "1 IE", "1 ISS", "1 CSD", "1 FOLYAMAT", "tartozó fájl: 1"))
         and '"ebben":"SZ-PU-001"' in (tmp / "ki3" / "kategoriak.html").read_text(encoding="utf-8"), r.stdout)
     docx(o / "Egyéb" / "z.docx", "Valami")
     futtat(o, tmp / "ki3")
     mx = json.loads((tmp / "ki3" / "kategoriak.html").read_text(encoding="utf-8").split("var MATRIX=", 1)[1].split(";\n", 1)[0])
     chk("mátrix: választható területek, az objektumok számával",
-        [(m["nev"], m["db"]) for m in mx] == [("Folyamat landscape", 1), ("BIR", 4), ("Security landscape", 2), ("Egyéb mappák", 0)],
+        [(m["nev"], m["db"]) for m in mx] == [("Folyamat landscape", 1), ("Szabályzat landscape", 4), ("Security landscape", 2), ("Egyéb mappák", 0)],
         [(m["nev"], m["db"]) for m in mx])
     chk("mátrix: minden fájl pontosan egyszer, a BIR-ben az objektumon kívüli is",
         sorted(f[0] for m in mx for s in m["sorok"] for f in s["f"]) == sorted([p.name for p in fajl] + ["z.docx"])
@@ -139,13 +139,15 @@ def objektum_teszt(tmp):
 
 
 def extract_teszt(tmp):
-    """Az extract.py egy futásban: tudásbázis, majd objektumok és kategóriák; a kinyerők csak a folyamatokon."""
+    """Az extract.py egy futásban: landscape-ek, kategóriák, végül a kinyerők; ezek csak a folyamatokon."""
     def extract(ki, *tobbi):
         return subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(tmp / "obj"), "--db", str(tmp / "x.db"),
                                "--kimenet", str(ki), *tobbi], capture_output=True, text=True, encoding="utf-8", errors="replace")
     r = extract(tmp / "ki4")
-    chk("extract.py: a tudásbázis után a kategorizálás is elkészül",
-        r.returncode == 0 and "SZ: 2" in r.stdout and all((tmp / "ki4" / f).exists() for f in
+    lepesek = [r.stdout.find(x) for x in ("1. Mappa", "2 SZ", "2. Dokumentumok", "BESOROLATLAN", "3. Kinyerők", "Adatbázis:")]
+    chk("extract.py: a három lépés sorrendben", -1 not in lepesek and lepesek == sorted(lepesek), (lepesek, r.stdout[:900]))
+    chk("extract.py: a tudásbázis és a kategóriák is elkészülnek",
+        r.returncode == 0 and "2 SZ" in r.stdout and all((tmp / "ki4" / f).exists() for f in
                                                          ("tudasgraf.html", "kategoriak.html", "kategoriak.csv")), r.stdout[-600:] + r.stderr[-600:])
     with sqlite3.connect(tmp / "x.db") as con:
         folyamatok = [x[0] for x in con.execute("SELECT nev FROM folyamat")]
@@ -153,8 +155,125 @@ def extract_teszt(tmp):
     chk("extract.py: az adatbázis folyamatlistájában csak a folyamatok", folyamatok == ["Próba"], folyamatok)
     r = extract(tmp / "ki5", "--json")
     chk("extract.py --json: a gépi kimenet tiszta JSON marad", json.loads(r.stdout)["adatbazis"], r.stdout[-200:])
-    r = extract(tmp / "ki6", "--kategoriak-nelkul")
-    chk("extract.py --kategoriak-nelkul: kimarad", not (tmp / "ki6" / "kategoriak.html").exists())
+
+
+def vezerlo_teszt(tmp):
+    """vezerlo.json: lépések, adatbázistörlés, kinyerők ki- és bekapcsolása."""
+    src, ki, db = tmp / "vz", tmp / "vzki", tmp / "vz.db"
+    cs = src / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok"
+    docx(cs / "Próba folyamatleírás.docx", "Próba folyamatleírás", "Folyamatgazda: Kiss Anna", "Helpdesk: helpdesk@pelda.hu")
+    docx(cs / "Nagy user guide.docx", "Nagy", "Text. info@pelda.hu", toltelek=6)
+
+    def extract(**kapcsolok):
+        (tmp / "v.json").write_text(json.dumps(kapcsolok), encoding="utf-8")
+        return subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(src), "--db", str(db), "--kimenet", str(ki),
+                               "--vezerlo", str(tmp / "v.json")], capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    def tipusok():
+        con = sqlite3.connect(db)
+        t = {x[0] for x in con.execute("SELECT DISTINCT tipus FROM tudaselem")}
+        con.close()
+        return t
+    r = extract(kinyeres="N")
+    chk("vezérlő: csak kategorizálás, adatbázis nem készül", r.returncode == 0 and (ki / "kategoriak.html").exists() and not db.exists()
+        and not (ki / "tudasbazis.html").exists(), r.stdout[-500:] + r.stderr[-500:])
+    (ki / "kategoriak.html").unlink()
+    r = extract(kategorizalas="n", kimenet="nem")
+    chk("vezérlő: csak kinyerés, kimenet nélkül; a nagy fájlnak így is csak az eleje",
+        r.returncode == 0 and tipusok() == {"folyamatfelelos", "folyamatkontakt"} and "(NAGY, csak az eleje" in r.stdout
+        and not (ki / "kategoriak.html").exists() and not (ki / "tudasbazis.html").exists(), r.stdout[-900:] + r.stderr[-900:])
+    r = extract(kinyerok={"folyamatkontakt": "N", "folyamatszereplok": "N"})
+    chk("vezérlő: a kikapcsolt kinyerő elemei kikerülnek, a többi (és a kimenet) megvan",
+        r.returncode == 0 and tipusok() == {"folyamatfelelos"} and (ki / "tudasbazis.html").exists(), r.stdout[-500:] + r.stderr[-900:])
+    extract()
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE regi (x)")
+    con.commit()
+    con.close()
+    r = extract(adatbazis_torlese="Y")
+    con = sqlite3.connect(db)
+    regi = con.execute("SELECT 1 FROM sqlite_master WHERE name='regi'").fetchone()
+    con.close()
+    chk("vezérlő: adatbázistörlés, majd üresről újraépül", regi is None and "ÚJ: 2" in r.stdout
+        and tipusok() == {"folyamatfelelos", "folyamatkontakt"}, r.stdout[-700:] + r.stderr[-500:])
+    r = extract(minden_ujra="Y")
+    chk("vezérlő: minden_ujra a kategorizálásnál is", r.stderr.count("folyamatleírás.docx ...") == 2, r.stderr)
+    r = extract(adatbazis_torlese="Y", kinyeres="N")
+    chk("vezérlő: törlés kinyerés nélkül", r.returncode == 0 and not db.exists(), r.stderr[-500:])
+    for rossz in ({"kinyeres": "talán"}, {"kinyers": "Y"}, {"kinyerok": {"nincs": "Y"}}):
+        r = extract(**rossz)
+        chk(f"vezérlő: hibás beállítás {rossz}: nem indul el, érthető hiba", r.returncode == 2 and "vezerlo.json" in r.stderr, r.stderr)
+    from eszkoztar.vezerlo import ALAP, betolt
+    v = betolt()
+    chk("vezérlő: a kiadott fájl alapértékei, minden kinyerővel", {k: v[k] for k in ALAP} == ALAP and all(v["kinyerok"].values())
+        and list(v["kinyerok"]) == json.loads((GYOKER / "tudaselemek.json").read_text(encoding="utf-8"))["tipusok"], v)
+
+
+def pdf_eleje_teszt(tmp):
+    """A nagy PDF-nek tényleg csak az első 5 oldalát olvassa a kinyerés is."""
+    sys.path.insert(0, str(GYOKER))
+    from eszkoztar.dokumentum import Dokumentum
+    from extract import _eleje_cfg
+    cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))
+    p = tmp / "hosszu.pdf"
+    obj = ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Count 8/Kids[{' '.join(f'{4 + 2 * n} 0 R' for n in range(8))}]>>",
+           "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for n in range(8):
+        szoveg = f"BT /F1 12 Tf 72 500 Td (oldal{n + 1}@pelda.hu) Tj ET"
+        obj += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents {5 + 2 * n} 0 R/Resources<</Font<</F1 3 0 R>>>>>>",
+                f"<</Length {len(szoveg)}>>stream\n{szoveg}\nendstream"]
+    ki, helyek = "%PDF-1.4\n", []
+    for i, o in enumerate(obj, 1):
+        helyek.append(len(ki))
+        ki += f"{i} 0 obj\n{o}\nendobj\n"
+    p.write_bytes((ki + f"xref\n0 {len(obj) + 1}\n0000000000 65535 f \n" + "".join(f"{h:010} 00000 n \n" for h in helyek)
+                   + f"trailer<</Size {len(obj) + 1}/Root 1 0 R>>\nstartxref\n{len(ki)}\n%%EOF").encode("latin-1"))
+    sz = " ".join(e.szoveg for e in Dokumentum(p, _eleje_cfg(cfg)).elemek())
+    chk("nagy PDF: csak az első 5 oldal", "oldal5@" in sz and "oldal6@" not in sz, sz)
+
+
+def nagy_teszt(tmp):
+    """A nagy útmutatónak, besorolatlan fájlnak csak az elejét nézzük, és csak kontaktot, hivatkozást keresünk benne."""
+    src = tmp / "nagy" / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok"
+    src.mkdir(parents=True)
+    ertelmetlen = os.urandom(6 * 1024 * 1024)
+    (src / "Rendszer felhasználói kézikönyv.pdf").write_bytes(ertelmetlen)
+    docx(src / "Valami nagy.docx", "Valami", "Felelős: Nagy Béla", "Helpdesk: helpdesk@pelda.hu", "https://pelda.hu/portal", toltelek=6)
+    docx(src / "Próba folyamatleírás.docx", "Próba folyamatleírás", "Felelős: Kiss Anna", toltelek=6)
+    docx(src / "Kis user guide.docx", "Kis", "Text.")
+
+    cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))  # a --file a forras_mappa szerint azonosít
+    (tmp / "n.json").write_text(json.dumps({**cfg, "forras_mappa": str(tmp / "nagy")}), encoding="utf-8")
+
+    def extract(*tobbi):
+        r = subprocess.run([sys.executable, str(GYOKER / "extract.py"), *([] if "--file" in tobbi else [str(tmp / "nagy")]),
+                            "--config", str(tmp / "n.json"), "--db", str(tmp / "n.db"), *tobbi],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        con = sqlite3.connect(tmp / "n.db")
+        db = {f.rsplit("/", 1)[-1] for (f,) in con.execute("SELECT fajl FROM forrasdokumentum")}
+        con.close()
+        return r, db
+    r, db = extract("--kimenet", str(tmp / "ki7"))
+    jo = {"Próba folyamatleírás.docx", "Kis user guide.docx", "Valami nagy.docx"}
+    chk("nagy fájl: az olvashatatlan kimarad, a besorolatlannak csak az eleje, a folyamatleírás teljes",
+        db == jo and r.stdout.count("[KIHAGYVA (nagy)]") == 1 and r.stdout.count("(NAGY, csak az eleje") == 1, (db, r.stdout[-900:], r.stderr[-900:]))
+
+    def jeloltek():
+        con = sqlite3.connect(tmp / "n.db")
+        j = {x[0] for x in con.execute("SELECT j.tipus FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id=j.dokumentum_id "
+                                       "WHERE d.fajl LIKE '%Valami nagy.docx'")}
+        con.close()
+        return j
+    chk("nagy fájl: csak kontakt és hivatkozás jön belőle", jeloltek() == {"folyamatkontakt", "folyamathivatkozas"}, jeloltek())
+    chk("nagy fájl: a kategorizálás ebbe is belenéz", "kézikönyv.pdf ..." in r.stderr
+        and "csak az elejéből kontakt és hivatkozás: 1, olvashatatlan, kimarad: 1" in r.stdout, r.stderr)
+    r, db2 = extract("--kimenet", "")
+    chk("nagy fájl: kimenet nélküli futásnál is ugyanígy", db2 == db, (db2, r.stderr[-300:]))
+    r, db3 = extract("--kimenet", "", "--file", str(src / "Valami nagy.docx"))
+    chk("nagy fájl: kifejezett kérésre (--file) feldolgozza", "Valami nagy.docx" in db3 and "folyamatfelelos" in jeloltek(), (db3, jeloltek()))
+    extract("--kimenet", "")
+    chk("nagy fájl: a következő teljes futás újra csak az elejét nézi", "folyamatfelelos" not in jeloltek(), jeloltek())
+    pdf_eleje_teszt(tmp)
 
 
 def main():
@@ -216,6 +335,8 @@ def main():
 
         objektum_teszt(tmp)
         extract_teszt(tmp)
+        nagy_teszt(tmp)
+        vezerlo_teszt(tmp)
 
         chk("teljes dátum: formák", all(teljes_datum(x) == "2026-01-02" for x in
             ("x 20260102", "2026-01-02", "2026.01.02.", "2026_01_02 x", "02.01.2026", "2026. 01. 02.")))

@@ -26,7 +26,7 @@ py extract.py --szerkezet <fájl>      # mit lát a program egy dokumentumban (k
 
 | Mappa | Mi van benne | Élesbe kerül? |
 |---|---|---|
-| a program mappája | `extract.py`, `tudas.py`, `common.py`, `graf.py`, `kimenet.py`, `kategorizalas.py`, `eszkoztar/`, `kinyerok/`, `config.json`, `tudaselemek.json`, `egyezesek.json`, `kategoriak.json`, `tessdata/` | igen |
+| a program mappája | `extract.py`, `tudas.py`, `common.py`, `graf.py`, `kimenet.py`, `kategorizalas.py`, `eszkoztar/`, `kinyerok/`, `config.json`, `tudaselemek.json`, `egyezesek.json`, `kategoriak.json`, `vezerlo.json`, `tessdata/` | igen |
 | `forras.zip` | a feldolgozandó dokumentumok: a SharePointról letöltött ZIP, ezen a néven a program mappájában; más hely vagy mappa: `config.json` `forras_mappa` | nem (te teszed oda) |
 | `forras.kibontva/` | a program munkamappája, a `forras.zip`-ből magától készül és frissül | nem (helyben készül) |
 | `szabalyzat.db`, `kimenet/` | a futás eredménye | nem (helyben készül) |
@@ -419,45 +419,24 @@ A forrásmappába mindenki mindent betesz, ezért ugyanaz a dokumentum gyakran t
 
 **Külön változat, nem duplikátum:** ha mindkét dokumentum magában hordozza a dátumát (a fejlécben, nem a fájl metaadatában) vagy a verziószámát, és ezek eltérnek. Egy régi változat szövege lehet 90% felett azonos (például csak egy név más), de az eltérését jelezni kell. A Word és a PDF-exportja viszont ugyanazt a fejlécdátumot hordozza. A rövid szöveg (30 szó alatt, például egy üres sablon) nem duplikátum.
 
+## Vezérlés (`vezerlo.json`)
+
+A `py extract.py` teljes futásának kapcsolói, `"Y"` vagy `"N"`:
+
+| Kapcsoló | Mit tesz | Alap |
+|---|---|---|
+| `kategorizalas` | 2. lépés: `kategoriak.html` és `.csv`. `N` esetén csak a nagy fájlokba néz bele, hogy a kinyerők ne dolgozzák fel őket végig | Y |
+| `kinyeres` | 3. lépés. `N`: az adatbázis és a tudásbázis kimenete változatlan | Y |
+| `adatbazis_torlese` | a 3. lépés előtt törli a `szabalyzat.db`-t, és üresről indul. Futás után vissza kell állítani `N`-re | N |
+| `minden_ujra` | minden fájl újraolvasása (mint a `--full`), a kategorizálásnál is | N |
+| `kimenet` | `tudasbazis.html`, `tudasgraf.html`, `dataverse/` | Y |
+| `kinyerok` | kinyerőnként; a kikapcsolt kinyerő tudáselemei kikerülnek az adatbázisból | mind Y |
+
+Elírt kapcsolónál vagy értéknél a program nem indul el, és megmondja, mi a baj. A `--file` / `--remove` módra csak a `kinyerok` rész hat. Más vezérlőfájl: `--vezerlo <fájl>`.
+
 ## Beállítás (`config.json`)
 
-- `dokumentum_tipusok`: melyik dokumentum milyen típusú, a **helye** (mappa) vagy a **neve** alapján. Az első illeszkedő minta nyer; ami egyikre sem illeszkedik, az szabályzat. Kis-nagybetű és ékezet nem számít.
-  - mappa szerint (a mintában van `/`): `"Folyamatleírások/*"` = minden, ami a `forras/Folyamatleírások` mappában vagy annak almappáiban van; `"*/BIC/*"` = bármilyen mélységű `BIC` nevű mappában;
-  - fájlnév szerint (nincs `/`): `"FL-*"`.
-
-  ```json
-  "dokumentum_tipusok": {
-    "one_pager": ["*Process Landscape/*one*pager*"],
-    "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html"],
-    "folyamatleiras": ["*Process Landscape/*", "FL-*"]
-  }
-  ```
-  A sorrend számít: a Process Landscape mappában előbb a one pager (a nevében „one pager”), aztán a BIC-ábra (a formátuma vagy a „Folyamatábra” név szerint), a RACI, a beállítási útmutató („beállítási útmutató”, „setup guide” … a nevében), a felhasználói kézikönyv / segédlet (a nevében vagy a mappájában „segédlet”, „útmutató”, „kézikönyv”, „oktató”, „segédanyag”, „tananyag”, „user guide”, „how to”, „GYIK” …), és ami ezután marad, az folyamatleírás. A tartalom szerinti felismerés ezt felülírhatja: a dokumentumon belüli címben „segédlet”, „útmutató”, „kézikönyv”, „oktatóanyag” → felhasználói kézikönyv (ha a cím beállításról / telepítésről szól: beállítási útmutató; „folyamatleírás” a címben: nem írja felül). Ellenőrzés: `py extract.py --tipusok`. Új dokumentumtípusból (pl. `one_pager`) addig nem nyer ki semmit, amíg a `tudaselemek.json` `forrasok` részében nincs hozzá forrás.
-- `rogzitett_tipusok`: útvonal- vagy fájlnévminták, amelyek típusát **semmi nem írja felül**, a tartalom szerinti felismerés sem. Alapból a `BIR` mappában lévő, illetve az `SZ-`, `IE-`, `UT-` számú dokumentumok (pl. `SZ-011-v06 …`, `EDTHU_SZ_096 …`) mindig szabályzatok, akkor is, ha a címük vagy a címsoraik útmutatóra emlékeztetnek. A minták formája ugyanaz, mint a `dokumentum_tipusok`-é.
-- `tartalom_szerinti_tipusok`: típus a dokumentum **tartalma** alapján, bármilyen formátumban (a dokumentumcím: Word címe vagy első sora, PDF legnagyobb betűs sora, a nyitódia címe, HTML `<title>`). Felülírja a hely szerinti típust (a `rogzitett_tipusok`-at nem). Egy típushoz egy szabály vagy szabályok listája tartozik. Egy szabályon belül **minden** megadott feltételnek teljesülnie kell:
-
-  | Feltétel | Mikor teljesül |
-  |---|---|
-  | `formatumok` | a fájl formátuma ezek egyike (ha nincs megadva: bármilyen) |
-  | `cim` | a dokumentum címe tartalmazza valamelyik kifejezést (szó elejétől: `beállítás` ~ „beállítása”) |
-  | `eleje` | a dokumentum első 25 eleme (borító, bevezető) tartalmazza valamelyiket |
-  | `cimsorok` | **minden** felsorolt címsor megvan (pontos egyezés) |
-  | `cimsorok_barmelyik` + `legalabb` | legalább ennyi címsor tartalmazza valamelyik kifejezést |
-  | `nem` | kizáró: ha a cím tartalmazza valamelyiket, a szabály nem illeszkedik (pl. „szabályzat”) |
-
-  **Fordulókban** dől el: előbb minden típus 1. szabálya, aztán minden típus 2. szabálya, … Ezért érdemes a listát a legerősebb jellel kezdeni (cím → eleje → címsorok): így egy beállítási útmutató, amelynek a bevezetője megemlíti a felhasználói kézikönyvet, a címe szerint dől el. A típus okát a `--tipusok` („miért: …”) és a `--szerkezet` („a típus oka: …”) mutatja; ebből hangolhatók a kifejezések.
-  ```json
-  "tartalom_szerinti_tipusok": {
-    "bic_word": { "formatumok": ["docx"], "cimsorok": ["Process graphic", "Description of used resources"] },
-    "felhasznaloi_kezikonyv": [
-      { "cim": ["felhasználói kézikönyv", "user manual", "..."], "nem": ["szabályzat", "..."] },
-      { "eleje": ["felhasználói kézikönyv", "user guide", "..."], "nem": ["..."] },
-      { "cimsorok_barmelyik": ["bejelentkezés", "getting started", "..."], "legalabb": 2, "nem": ["..."] }
-    ],
-    "beallitasi_utmutato": [ "... ugyanígy ..." ]
-  }
-  ```
-  A `--tipusok` azokat a fájlokat, amelyek formátumára van tartalmi szabály, megnyitja (szabály `formatumok` nélkül: mindet), ezért lassabb; szkennelt PDF-nél és képnél OCR-rel.
+- A dokumentumtípusok szabályai nem itt vannak, hanem a [kategoriak.json](kategoriak.json)-ban (lásd: Dokumentumkategóriák).
 - `folyamatlista`: honnan jön a folyamatlista. `gyoker`: a Process Landscape mappa neve (minta: `"*Process Landscape"` = „01_EDTHU Process Landscape” is); `csatolmany_mappa`: erről az almappáról ismerjük fel a folyamat mappáját (`"*_Csatolmány*"`).
   ```json
   "folyamatlista": { "gyoker": "*Process Landscape", "csatolmany_mappa": "*_Csatolmány*" }
@@ -470,7 +449,18 @@ A forrásmappába mindenki mindent betesz, ezért ugyanaz a dokumentum gyakran t
 
 ## Dokumentumkategóriák (`kategorizalas.py`)
 
-Az `extract.py` teljes futása a végén ezt is elvégzi (`--kategoriak-nelkul`: kihagyja), de önállóan is futtatható: a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A kinyerés egyelőre **nem** ezt használja, hanem a `config.json` `dokumentum_tipusok` beállításait.
+Az `extract.py` teljes futása három lépés:
+
+1. **Mappaszerkezet:** létrejön a három landscape (folyamat, szabályzat, security) és az objektumaik.
+2. **Kategorizálás:** minden fájlba belenéz egy kicsit, és megmondja a típusát. A `kategoriak.html` már itt elkészül.
+3. **Kinyerők.**
+
+Az első két lépés önállóan is futtatható (`kategorizalas.py`): a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A 3. lépés ugyanezt a típust használja. Két független kérdés:
+
+- **Milyen típusú a dokumentum?** A kategóriája. Ettől függ, melyik kinyerő keres benne (`tudaselemek.json` `forrasok`, a kinyerők `FORRASOK` listája). Amelyik típus nem forrás (jegyzőkönyv, űrlap, SZ, UT, IE, ISS, CSD), abból egyelőre nem nyerünk ki semmit.
+- **Kihez tartozik?** A mappája mondja meg. A tudáselemek egyelőre csak folyamathoz köthetők.
+
+**Besorolatlan fájl, átmeneti szabály:** ha egy kategória a neve szerint „majdnem” igaz rá, a kinyerők annak tekintik; különben a helye szerint (`kategoriak.json` `besorolatlan_tipusa`): a `Process Landscape` alatt az Excel, Visio és HTML folyamatábra, a többi folyamatleírás. Máshol nem keresünk benne. Az oldalon és a CSV-ben látszik, mi lett a típusa. Ellenőrzés: `py extract.py --tipusok`.
 
 ```
 py kategorizalas.py                   # a config.json forras_mappa (mappa vagy .zip)
@@ -480,10 +470,11 @@ py kategorizalas.py --ujra            # minden fájl újraolvasása
 
 - **Kimenet:** `kimenet/kategoriak.html` (térkép a halmazokkal, hibridekkel, kilógókkal, [eszkoztar/terkep.py](eszkoztar/terkep.py); alatta a listák, szűrővel) és `kimenet/kategoriak.csv` (Excelhez, fájlonként egy sor).
 - **Feltételek:** [kategoriak.json](kategoriak.json), igaz/hamis szabályok: `kell` (mind igaz), `jelek` (legalább egy igaz), `kizarja` (egyik sem igaz), `kizarja_kategoria` (ha az már igaz, ez nem). A lehetséges feltételek: [eszkoztar/kategoria.py](eszkoztar/kategoria.py). A sorrend számít: az első igaz kategória nyer. Átírása után a futás gyors, mert a beolvasott jellemzők gyorsítótárban vannak (`kimenet/kategoriak_gyorsitotar.json`).
-- **Objektumok** ([eszkoztar/objektumlista.py](eszkoztar/objektumlista.py), `config.json` `objektumlista`): a mappaszerkezetből a folyamatok mellett a velük egyenrangú szabályzatok (`*BIR` alatt az `SZ-…`, `UT-…`, `IE-…` mappák; SZ > UT > IE) és security irányelvek (`*CSLC*` alatt az `ISS`, illetve `CSD` mappa számozott mappái). Minden fájl a legközelebbi befoglaló objektumé. Az oldalon **mátrixban** böngészhetők ([eszkoztar/matrix.py](eszkoztar/matrix.py)): a terület (Folyamat landscape / BIR / Security landscape) választható, sorokban az objektumok, oszlopokban a dokumentumkategóriák, a számra kattintva a fájlok. Az objektumok egyelőre csak itt látszanak, az adatbázisba nem kerülnek. A szabályzatok egymás közti kapcsolata a szövegükben van, azt még nem nyerjük ki.
+- **Objektumok** ([eszkoztar/objektumlista.py](eszkoztar/objektumlista.py), `config.json` `objektumlista`): a mappaszerkezetből a folyamatok mellett a velük egyenrangú szabályzatok (`*BIR` alatt az `SZ-…`, `UT-…`, `IE-…` mappák; SZ > UT > IE) és security irányelvek (`*CSLC*` alatt az `ISS`, illetve `CSD` mappa számozott mappái). Minden fájl a legközelebbi befoglaló objektumé. Az oldalon **mátrixban** böngészhetők ([eszkoztar/matrix.py](eszkoztar/matrix.py)): a terület (Folyamat / Szabályzat / Security landscape) választható, sorokban az objektumok, oszlopokban a dokumentumkategóriák, a számra kattintva a fájlok. Az objektumok egyelőre csak itt látszanak, az adatbázisba nem kerülnek. A szabályzatok egymás közti kapcsolata a szövegükben van, azt még nem nyerjük ki.
 - **Hibrid:** több kategória is igaz a fájlra. **Majdnem:** a neve szerint az, de egy feltétel hiányzik. **Csak a név alapján:** a tartalma nem olvasható (pl. régi `.doc`).
 - **Klaszterezés** ([eszkoztar/klaszter.py](eszkoztar/klaszter.py)): a besorolatlan fájlokat a fajtájuk szerint csoportosítja (név, fejezetcímek, címkék, szerkezet; a folyamat neve nélkül). Ami semmire sem hasonlít: **kilógó**. A csoportok finomsága: `klaszter.hasonlosag` (nagyobb érték: kisebb, egyformább csoportok).
-- **Nagy fájl:** PDF-nél csak az első 10 oldalt olvassa, 5 MB felett az első 5-öt (`olvasas`).
+- **Nagy fájl (5 MB felett) a kinyerésnél:** a 2. lépésben ugyanúgy kategóriát kap, mint a többi. Amelyik kategóriánál a [kategoriak.json](kategoriak.json) szerint `nagyban_eleje` (jegyzőkönyv, űrlap, admin útmutató, nagy segédlet, user guide), és a besorolatlan nagy fájlnál a 3. lépés **csak az elejét** nézi (PDF: az első 5 oldal; Word, PowerPoint: a szövege), és csak **kontaktot és hivatkozást** keres benne. Amit már a 2. lépés sem tudott elolvasni, kimarad (`KIHAGYVA (nagy)`). A nagy szabályzat, folyamatleírás, BIC export stb. teljesen feldolgozódik. Egyszeri teljes feldolgozás: `py extract.py --file <fájl>` (a következő teljes futás újra csak az elejét nézi); tartósan: a kategória `nagyban_eleje` jelzőjét kell törölni.
+- **Nagy fájl a kategorizálásnál:** PDF-nél csak az első 10 oldalt olvassa, 5 MB felett az első 5-öt; szkennelt PDF-ből egyetlen oldalt olvas OCR-rel (`olvasas`).
 
 ## Kimenet
 

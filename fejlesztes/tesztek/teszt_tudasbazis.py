@@ -585,7 +585,7 @@ def _tesztek():
     # egy jelölt / több jelölt / nincs jelölt
     chk("alapelv", "a szabályzatok (BIR) felelősségi mátrixa egyelőre nem forrás: a szabályzatból nincs jelölt",
         con.execute("SELECT count(*) FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
-                    "WHERE d.dokumentum_tipus='szabalyzat'").fetchone()[0] == 0, "")
+                    "WHERE d.dokumentum_tipus='sz'").fetchone()[0] == 0, "")
     e = elem(con, "folyamatfelelos", "Szerződéskötés")
     chk("tudaselem", "egy jelölt (folyamatleírás) -> tudáselem a forrás szorzójával (70%) + dátum, üres hibalista",
         "Szabó Eszter" in e["ertek_szoveg"] and e["megbizhatosag"] == 0.7 and e["forras_datum"] == "2025.09.10."

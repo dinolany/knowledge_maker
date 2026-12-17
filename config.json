@@ -17,51 +17,11 @@
     "kozremukodo": ["közreműködő", "közreműködők"],
     "modositva": ["utolsó módosítás", "módosítva", "módosítás dátuma", "utolsó felülvizsgálat"]
   },
-  "rogzitett_tipusok": {
-    "szabalyzat": ["*BIR/*", "SZ-[0-9]*", "IE-[0-9]*", "UT-[0-9]*",
-                   "*[-_ ]SZ[-_][0-9]*", "*[-_ ]IE[-_][0-9]*", "*[-_ ]UT[-_][0-9]*"],
-    "one_pager": ["*Process Landscape/*one*pager*", "*Process Landscape/*onepager*"]
-  },
-  "dokumentum_tipusok": {
-    "one_pager": ["*Process Landscape/*one*pager*"],
-    "raci": ["*Process Landscape/*RACI*"],
-    "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm",
-                 "*Process Landscape/*Folyamatábra*", "*Process Landscape/*Folyamatabra*"],
-    "beallitasi_utmutato": ["*beállítási útmutató*", "*beallitasi utmutato*", "*konfigurációs útmutató*", "*telepítési útmutató*",
-                            "*admin guide*", "*installation guide*", "*setup guide*", "*configuration guide*"],
-    "felhasznaloi_kezikonyv": ["*Process Landscape/Oktató és segéd anyagok/*",
-                               "*oktató*/*", "*segédanyag*/*", "*segéd anyag*/*", "*segédlet*/*", "*útmutató*/*", "*kézikönyv*/*",
-                               "*segédlet*", "*útmutató*", "*kézikönyv*", "*oktatóanyag*", "*oktató anyag*", "*oktatási anyag*",
-                               "*tananyag*", "*user guide*", "*userguide*", "*user manual*", "*how to*", "*howto*",
-                               "*quick guide*", "*quick reference*", "*gyik*", "*faq*"],
-    "folyamatleiras": ["*Process Landscape/*", "FL-*", "*folyamatleiras*", "*folyamatleírás*"]
-  },
-  "tartalom_szerinti_tipusok": {
-    "bic_word": { "formatumok": ["docx"], "cimsorok": ["Process graphic", "Description of used resources"] },
-    "felhasznaloi_kezikonyv": [
-      { "cim": ["felhasználói kézikönyv", "felhasználói útmutató", "használati útmutató", "kezelési útmutató", "gyorsútmutató", "gyors útmutató", "user manual", "user guide", "end user guide", "quick guide", "quick reference"],
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
-      { "eleje": ["felhasználói kézikönyv", "felhasználói útmutató", "használati útmutató", "kezelési útmutató", "user manual", "user guide"],
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
-      { "cimsorok_barmelyik": ["bejelentkezés", "első lépések", "kezdő lépések", "használat", "felhasználói felület", "gyakori kérdések", "login", "getting started", "user interface", "how to", "faq"], "legalabb": 2,
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
-      { "cim": ["segédlet", "útmutató", "kézikönyv", "oktatóanyag", "oktató anyag", "oktatási anyag", "tananyag", "user manual", "how to", "gyik"],
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy", "beállítás", "konfigur", "telepítés", "configuration", "setup", "installation"] }
-    ],
-    "beallitasi_utmutato": [
-      { "cim": ["beállítás", "konfigurál", "konfigurációs", "telepítés", "configuration", "setup", "installation", "admin guide", "administrator guide"],
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
-      { "eleje": ["beállítási útmutató", "konfigurációs útmutató", "telepítési útmutató", "configuration guide", "setup guide", "installation guide"],
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] },
-      { "cimsorok_barmelyik": ["konfiguráció", "konfigurálás", "beállítások", "paraméter", "telepítés", "előfeltétel", "configuration", "settings", "parameters", "installation", "prerequisites"], "legalabb": 2,
-        "nem": ["szabályzat", "folyamatleírás", "eljárásrend", "policy"] }
-    ]
-  },
   "folyamatlista": { "gyoker": "*Process Landscape", "csatolmany_mappa": "*_Csatolmány*" },
   "objektumlista": [
-    { "tipus": "SZ", "terulet": "BIR", "gyoker": "*BIR", "mappa": "^SZ[-_ ].*\\d" },
-    { "tipus": "UT", "terulet": "BIR", "gyoker": "*BIR", "mappa": "^UT[-_ ].*\\d" },
-    { "tipus": "IE", "terulet": "BIR", "gyoker": "*BIR", "mappa": "^IE[-_ ].*\\d" },
+    { "tipus": "SZ", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^SZ[-_ ].*\\d" },
+    { "tipus": "UT", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^UT[-_ ].*\\d" },
+    { "tipus": "IE", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^IE[-_ ].*\\d" },
     { "tipus": "ISS", "terulet": "Security landscape", "gyoker": "*CSLC*", "ag": "ISS", "mappa": "^(ISS)?[-_ ]*\\d" },
     { "tipus": "CSD", "terulet": "Security landscape", "gyoker": "*CSLC*", "ag": "CSD", "mappa": "^(CSD)?[-_ ]*\\d" }
   ],
