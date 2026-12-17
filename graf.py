@@ -12,7 +12,11 @@ Folyamatközpontú tudásgráf (tulajdonsággráf eredetkövetéssel):
                         │
                         └──eleme──► ENTITÁS     (listaérték eleme, pl. szerepkör; több folyamat közös eleme)
 
-Két nézet:
+Három fül: Folyamatok (az alábbi két nézettel), Szabályzatok (SZ, UT, IE) és Security (ISS, CSD). A két utóbbi NEM az
+adatbázisból jön, hanem a kategorizálás kimenetéből (kimenet/objektumok.json): az objektumok és a dokumentumaik,
+kategóriánként színezve; tudáselem még nincs hozzájuk.
+
+A Folyamatok két nézete:
   Áttekintés     a folyamatok (szín: Process Landscape terület) és a közös entitások: mely folyamatokat köt össze
                  ugyanaz a szerepkör
   Folyamatnézet  egy folyamat: Dokumentumok -> Tudáselemek -> Entitások oszlopokban; látszik, melyik tudáselem
@@ -45,6 +49,23 @@ EL_MINOSITO = ("szerep",)
 TIPUS_SZINEK = ["#7c3aed", "#db2777", "#0891b2", "#65a30d", "#ea580c", "#4f46e5"]  # tudáselem-típusonként
 TERULET_SZINEK = ["#2563eb", "#0d9488", "#9333ea", "#ea580c", "#db2777", "#65a30d", "#0891b2", "#b45309", "#4f46e5"]
 DOK_SZINEK = ["#1d4ed8", "#0f766e", "#7e22ce", "#c2410c", "#be185d", "#4d7c0f", "#0e7490", "#a16207", "#475569"]
+
+
+FULEK = [  # a Folyamatok melletti fülek: (kód, cím, a config.json objektumlista "terulet" neve, mik az objektumai)
+    ("szabalyzatok", "Szabályzatok", "Szabályzat landscape", "szabályzat (SZ), utasítás (UT) vagy IE"),
+    ("security", "Security", "Security landscape", "ISS vagy CSD irányelv")]
+KAT_SZINEK = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]  # a leggyakoribb dokumentumkategóriák; a többi szürke
+
+
+def objektum_fulek(path):
+    """A FULEK adatai a kategorizálás kimenetéből; ha még nem készült el (vagy sérült), üres fülek."""
+    try:
+        t = {x["nev"]: x for x in json.loads(Path(path).read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        t = {}
+    return {"van_objektum": bool(t), "kat_szinek": KAT_SZINEK,
+            "fulek": [{"kod": k, "cim": c, "mi": mi, "objektumok": t.get(n, {}).get("objektumok", []),
+                       "kivul": t.get(n, {}).get("kivul", [])} for k, c, n, mi in FULEK]}
 
 
 def _elem_kulcs(item):
@@ -280,7 +301,12 @@ HTML = r"""<!DOCTYPE html>
           --warn:#ca8a04; --entitas:#f59e0b; }
   * { box-sizing:border-box; }
   body { margin:0; font:14px/1.45 "Segoe UI",system-ui,sans-serif; color:var(--ink); background:var(--bg); }
-  #app { display:grid; grid-template-columns:1fr 380px; height:100vh; }
+  #app { display:grid; grid-template-columns:1fr 380px; grid-template-rows:auto 1fr; height:100vh; }
+  #fulek { grid-column:1 / -1; display:flex; gap:4px; padding:8px 12px 0; background:#e2e8f0; }
+  #fulek button { font-family:inherit; font-size:18px; font-weight:600; color:#334155; background:none; border:0; border-radius:10px 10px 0 0;
+                  padding:11px 34px; cursor:pointer; }
+  #fulek button:hover { background:#f1f5f9; } #fulek button[aria-selected=true] { background:var(--bg); color:#0f172a; }
+  #fulek span { font-weight:400; font-size:13px; color:#64748b; margin-left:4px; }
   #stage { position:relative; overflow:hidden; }
   svg { width:100%; height:100%; display:block; cursor:grab; }
   #bar { position:absolute; top:12px; left:12px; right:12px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;
@@ -289,7 +315,7 @@ HTML = r"""<!DOCTYPE html>
   #bar h1 { font-size:15px; margin:0 6px 0 0; }
   .btn { border:1px solid var(--line); background:#fff; border-radius:8px; padding:4px 10px; cursor:pointer; font:inherit; }
   .btn:hover { background:#f1f5f9; } .btn.primary { background:#2563eb; color:#fff; border-color:#2563eb; }
-  #filters { display:flex; gap:8px; flex-wrap:wrap; }
+  #filters { display:contents; }
   .chip { display:inline-flex; align-items:center; gap:5px; border:1px solid var(--line); border-radius:999px;
           padding:2px 9px; font-size:12.5px; cursor:pointer; user-select:none; background:#fff; white-space:nowrap; }
   .chip.off { opacity:.4; } .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
@@ -332,7 +358,7 @@ HTML = r"""<!DOCTYPE html>
   .cimke { font-size:10.5px; fill:var(--muted); }
   .oszlopfej { font-size:12px; font-weight:600; fill:var(--muted); letter-spacing:.06em; }
 </style></head><body>
-<div id="app"><div id="stage">
+<div id="app"><div id="fulek" role="tablist"></div><div id="stage">
   <div id="bar"></div>
   <svg id="svg"><defs>
     <marker id="nyil" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -384,10 +410,10 @@ svg.addEventListener("wheel", ev => { ev.preventDefault(); const k = Math.min(4,
   view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; applyView(); }, {passive: false});
 const toWorld = ev => { const r = svg.getBoundingClientRect(); return [(ev.clientX - r.left - view.x) / view.k, (ev.clientY - r.top - view.y) / view.k]; };
 svg.addEventListener("pointerdown", ev => { if (drag) return; pan = [ev.clientX - view.x, ev.clientY - view.y]; svg.style.cursor = "grabbing"; });
-svg.addEventListener("pointermove", ev => { if (drag) { [drag.x, drag.y] = toWorld(ev); ovRender(); }
+svg.addEventListener("pointermove", ev => { if (drag) { [drag.x, drag.y] = toWorld(ev); nezet === "objektum" ? obRender() : ovRender(); }
   else if (pan) { view.x = ev.clientX - pan[0]; view.y = ev.clientY - pan[1]; applyView(); } });
 svg.addEventListener("pointerup", () => { drag = null; pan = null; svg.style.cursor = "grab"; });
-function fitBox(x0, y0, x1, y1) { const top = 70, pad = 40;
+function fitBox(x0, y0, x1, y1) { const top = Math.max(70, bar.offsetHeight + 36), pad = 40;
   const k = Math.min((W() - 2 * pad) / Math.max(1, x1 - x0), (H() - top - pad) / Math.max(1, y1 - y0), 1.6);
   view = {k, x: (W() - (x1 - x0) * k) / 2 - x0 * k, y: top + (H() - top - pad - (y1 - y0) * k) / 2 - y0 * k}; applyView(); }
 
@@ -570,20 +596,20 @@ function ovBar() {
 }
 let nezet = "", ovKesz = false;
 function attekintes() {
-  nezet = "attekintes"; history.replaceState(null, "", "#");
+  nezet = "attekintes"; fulJelol("folyamatok"); history.replaceState(null, "", "#");
   ovBar(); ovRajz();
   if (!ovKesz) { const elore = Math.max(60, Math.min(500, Math.floor(2e7 / Math.max(1, OV.nodes.length) ** 2)));
     for (let i = 0; i < elore; i++) ovTick(); ovKesz = true; }
   ovSzur(); ovRender(); ovFit(); ovValaszt(null);
 }
 (function loop() { if (nezet === "attekintes" && ovG && (ovAlpha > 0.021 || drag)) { ovTick(); ovRender(); } requestAnimationFrame(loop); })();
-svg.addEventListener("click", () => { if (nezet === "attekintes") ovValaszt(null); else fnValaszt(null); });
+svg.addEventListener("click", () => { if (nezet === "attekintes") ovValaszt(null); else if (nezet === "objektum") obValaszt(null); else fnValaszt(null); });
 
 // ================= FOLYAMATNÉZET: Dokumentumok -> Tudáselemek -> Entitások =================
 let FN = null;
 function folyamatNezet(fk) {
   const f = F[fk]; if (!f) return;
-  nezet = "folyamat"; history.replaceState(null, "", "#f=" + encodeURIComponent(fk));
+  nezet = "folyamat"; fulJelol("folyamatok"); history.replaceState(null, "", "#f=" + encodeURIComponent(fk));
   bar.innerHTML = `<button class=btn onclick="attekintes()">← Áttekintés</button><h1>${esc(fnev(f))}</h1>
     <span class=meta>${esc(f.terulet)}</span>
     <span class=meta style="margin-left:auto">teli vonal: ebből lett a tudáselem · szaggatott: további jelölt · piros: eltérő jelölt</span>`;
@@ -683,9 +709,131 @@ function fnValaszt(id) {
   } else { panel.innerHTML = entitasPanel(E[kulcs]); }
 }
 
-// indulás: #f=<folyamat> -> folyamatnézet, különben áttekintés
+// ================= SZABÁLYZATOK, SECURITY: objektumok a mappaszerkezetből, körülöttük a dokumentumaik =================
+// nagy kör = szabályzat / utasítás / irányelv; a kis körök a dokumentumai, a kategória színével (hibrid: több színű);
+// vonal = az egyik objektum mappája a másikban van. Tudáselem még nincs hozzájuk.
+const KAT_SZIN = {};  // a leggyakoribb kategóriák kapnak színt, a két fülön ugyanazt; a többi szürke
+(function () { const db = {};
+  DATA.fulek.forEach(t => t.objektumok.forEach(o => o.dok.forEach(d => d[1].forEach(k => db[k] = (db[k] || 0) + 1))));
+  Object.keys(db).sort((a, b) => db[b] - db[a] || a.localeCompare(b)).forEach((k, i) => KAT_SZIN[k] = DATA.kat_szinek[i] || "#94a3b8"); })();
+const BESNEK = "Besorolatlan", katok = d => d[1].length ? d[1] : [BESNEK];
+const fajlnev = p => p.split("/").pop();
+let OB = null;  // a megnyitott fül gráfja
+const OBK = {};
+function obEpit(t) {
+  const tipusok = [...new Set(t.objektumok.map(o => o.tipus))], byId = {};
+  const nodes = [...t.objektumok].sort((a, b) => a.nev.localeCompare(b.nev, "hu", {numeric: true})).map(o => { const pont = [];
+    let db = 0, sugar = 27;  // a dokumentumok gyűrűkben a kör körül
+    while (db < o.dok.length) { const fer = Math.min(o.dok.length - db, Math.floor(2 * Math.PI * sugar / 10));
+      for (let j = 0; j < fer; j++) { const a = 2 * Math.PI * j / fer - Math.PI / 2; pont.push([sugar * Math.cos(a), sugar * Math.sin(a)]); }
+      db += fer; sugar += 10; }
+    const R = o.dok.length ? sugar - 4 : 19;  // SZ, MF, ML: fél szélesség a felirattal, fel és le
+    return byId[o.id] = {o, pont, R, SZ: Math.max(R, Math.min(o.nev.length, 26) * 3.2) + 9, MF: R + 6, ML: R + 24, vx: 0, vy: 0, gyerek: []}; });
+  const edges = [];
+  nodes.forEach(n => { const s = byId[n.o.szulo]; if (s) { edges.push([s, n]); s.gyerek.push(n); n.szulo = s; } });
+  // hely: egy család (az objektum, alatta az alá tartozók) egy fa; a családok sorokban, típusonként új sorban kezdve
+  const mer = n => { n.gyerek.forEach(mer); n.w = Math.max(2 * n.SZ, n.gyerek.reduce((s, g) => s + g.w, 0));
+    n.h = n.MF + n.ML + (n.gyerek.length ? 16 + Math.max(...n.gyerek.map(g => g.h)) : 0); };
+  const tesz = (n, x, y) => { n.x = x + n.w / 2; n.y = y + n.MF; let gx = x + (n.w - n.gyerek.reduce((s, g) => s + g.w, 0)) / 2;
+    n.gyerek.forEach(g => { tesz(g, gx, y + n.MF + n.ML + 16); gx += g.w; }); };
+  const fok = nodes.filter(n => !n.szulo); fok.forEach(mer);
+  const elrendez = szeles => { let y = 0, max = 0;  // visszatérés: ekkora nagyítással fér ki
+    tipusok.forEach(tp => { let sor = [], x = 0;
+      const zar = () => { if (!sor.length) return; let sx = 0; sor.forEach(n => { tesz(n, sx, y); sx += n.w; });
+        max = Math.max(max, sx); y += Math.max(...sor.map(n => n.h)) + 14; sor = []; x = 0; };
+      fok.filter(n => n.o.tipus === tp).forEach(n => { if (x + n.w > szeles) zar(); sor.push(n); x += n.w; });
+      zar(); y += 26; });
+    return Math.min((W() - 80) / Math.max(1, max), (H() - 180) / Math.max(1, y)); };
+  let jo = [0, 700];  // a sorok szélessége: amelyikkel a legnagyobb a kép
+  for (let sz = 500; sz < 12000; sz *= 1.08) { const k = elrendez(sz); if (k > jo[0]) jo = [k, sz]; }
+  elrendez(jo[1]);
+  return {t, nodes, edges, byId, tipusok, valasztott: null, szuro: {tipus: new Set(), kat: new Set(), ures: false, q: ""}};
+}
+function pontRajz(d, x, y, parent) {  // egy dokumentum: kör, hibridnél kategóriánként egy cikk
+  const g = el("g", {transform: `translate(${x},${y})`}, parent), ks = katok(d), r = 4;
+  if (ks.length === 1) el("circle", {r, fill: KAT_SZIN[ks[0]] || "#fff", stroke: KAT_SZIN[ks[0]] ? "none" : "#64748b", "stroke-width": 1.2}, g);
+  else ks.forEach((k, i) => { const p = j => { const a = 2 * Math.PI * j / ks.length - Math.PI / 2; return `${r * Math.cos(a)},${r * Math.sin(a)}`; };
+    el("path", {d: `M0,0 L${p(i)} A${r},${r} 0 0 1 ${p(i + 1)} Z`, fill: KAT_SZIN[k]}, g); });
+  el("title", {}, g).textContent = fajlnev(d[0]) + "\n" + ks.join(" + ");
+  return g;
+}
+function obNezet(kod) {
+  const t = DATA.fulek.find(x => x.kod === kod); if (!t) return attekintes();
+  nezet = "objektum"; ovG = null; drag = null; history.replaceState(null, "", "#ful=" + kod); fulJelol(kod);
+  OB = OBK[kod] = OBK[kod] || obEpit(t);
+  vp.innerHTML = ""; const g = el("g", {}, vp), eg = el("g", {}, g), ng = el("g", {}, g);
+  OB.edges.forEach(e => e.line = el("line", {stroke: "#94a3b8", "stroke-width": 1.8}, eg));
+  OB.nodes.forEach(n => { const c = n.g = el("g", {style: "cursor:pointer"}, ng);
+    el("circle", {r: n.R, fill: "#f6f7fb"}, c);
+    n.kor = el("circle", {r: 19, fill: n.o.dok.length ? "#1e293b" : "#fff", stroke: "#1e293b", "stroke-width": 1.8, "stroke-dasharray": n.o.dok.length ? "" : "3 2"}, c);
+    el("text", {y: 4, "text-anchor": "middle", style: `font-size:11.5px;font-weight:700;fill:${n.o.dok.length ? "#fff" : "#1e293b"}`}, c).textContent = n.o.tipus;
+    n.dg = n.o.dok.map((d, i) => pontRajz(d, n.pont[i][0], n.pont[i][1], c));
+    el("text", {class: "lbl", y: n.R + 13, "text-anchor": "middle"}, c).textContent = rov(n.o.nev, 26);
+    el("title", {}, n.kor).textContent = `${n.o.nev}\n${n.o.dok.length} dokumentum`;
+    c.addEventListener("pointerdown", ev => { ev.stopPropagation(); drag = n; });
+    c.addEventListener("click", ev => { ev.stopPropagation(); obValaszt(n); }); });
+  obBar(); obRender(); obValaszt(null); obFit();
+}
+function obRender() {
+  OB.edges.forEach(({0: a, 1: b, line}) => { line.setAttribute("x1", a.x); line.setAttribute("y1", a.y); line.setAttribute("x2", b.x); line.setAttribute("y2", b.y); });
+  OB.nodes.forEach(n => n.g.setAttribute("transform", `translate(${n.x},${n.y})`));
+}
+function obFit() { const ns = OB.nodes.filter(n => !n.hidden); if (!ns.length) return;
+  const m = (f, j) => Math[f](...ns.map(j)); fitBox(m("min", n => n.x - n.SZ), m("min", n => n.y - n.R), m("max", n => n.x + n.SZ), m("max", n => n.y + n.ML)); }
+function obSzur() {
+  const s = OB.szuro, q = fold(s.q);
+  OB.nodes.forEach(n => { n.hidden = s.tipus.has(n.o.tipus) || (s.ures && !n.o.dok.length); n.g.style.display = n.hidden ? "none" : "";
+    n.g.classList.toggle("faded", q ? !fold(n.o.nev + " " + n.o.dok.map(d => fajlnev(d[0])).join(" ")).includes(q) : !!OB.valasztott && !obKozel(OB.valasztott).has(n));
+    n.o.dok.forEach((d, i) => n.dg[i].style.display = katok(d).every(k => s.kat.has(k)) ? "none" : ""); });
+  OB.edges.forEach(e => e.line.style.display = e[0].hidden || e[1].hidden ? "none" : "");
+}
+function obBar() {
+  const s = OB.szuro, db = {};
+  OB.nodes.forEach(n => n.o.dok.forEach(d => katok(d).forEach(k => db[k] = (db[k] || 0) + 1)));
+  bar.innerHTML = `<h1>${esc(OB.t.cim)}</h1><span id=filters></span><input id=q placeholder="Keresés névre, fájlra…" value="${esc(s.q)}">`;
+  const filt = document.getElementById("filters");
+  const chip = (nev, pont, be, cb) => { const c = document.createElement("span"); c.className = "chip" + (be ? "" : " off");
+    c.innerHTML = pont + esc(nev); c.onclick = () => { cb(); c.classList.toggle("off"); obSzur(); }; filt.appendChild(c); };
+  const valt = (h, x) => () => h.has(x) ? h.delete(x) : h.add(x);
+  const fej = s => { const c = document.createElement("span"); c.className = "meta"; c.style.alignSelf = "center"; c.textContent = s; filt.appendChild(c); };
+  if (OB.nodes.length) fej("Nagy kör:");
+  OB.tipusok.forEach(t => chip(`${t} (${OB.nodes.filter(n => n.o.tipus === t).length})`, "", !s.tipus.has(t), valt(s.tipus, t)));
+  if (Object.keys(db).length) fej("Dokumentumok:");
+  Object.keys(db).sort((a, b) => (a === BESNEK) - (b === BESNEK) || db[b] - db[a]).forEach(k => chip(`${k} (${db[k]})`,
+    `<span class=dot style="${KAT_SZIN[k] ? "background:" + KAT_SZIN[k] : "background:#fff;border:1.5px solid #64748b"}"></span>`, !s.kat.has(k), valt(s.kat, k)));
+  const ures = OB.nodes.filter(n => !n.o.dok.length).length;
+  if (ures) chip(`dokumentum nélküliek elrejtése (${ures})`, "", s.ures, () => { s.ures = !s.ures; });
+  document.getElementById("q").oninput = ev => { s.q = ev.target.value; obSzur(); };
+}
+const dokLista = dok => { const by = {}; dok.forEach(d => katok(d).forEach(k => (by[k] = by[k] || []).push(d)));
+  return Object.keys(by).sort((a, b) => (a === BESNEK) - (b === BESNEK) || by[b].length - by[a].length).map(k => `<h3>${esc(k)} (${by[k].length})</h3><ul class=lista>${by[k].map(d =>
+    `<li title="${esc(d[0])}">${esc(fajlnev(d[0]))}${d[1].length > 1 ? `<br><span class=meta>${esc(d[1].join(" + "))}</span>` : ""}</li>`).join("")}</ul>`).join(""); };
+const obLink = n => `<a class=link onclick="obValaszt(OB.nodes[${OB.nodes.indexOf(n)}])">${esc(n.o.nev)}</a>`;
+const obKozel = n => new Set([n, n.szulo, ...n.gyerek]);
+function obValaszt(n) {
+  OB.valasztott = n; obSzur();
+  OB.nodes.forEach(m => { m.kor.setAttribute("stroke", m === n ? "#2563eb" : "#1e293b"); m.kor.setAttribute("stroke-width", m === n ? 4 : 1.8); });
+  OB.edges.forEach(e => e.line.classList.toggle("faded", !!n && e[0] !== n && e[1] !== n));
+  if (n) { panel.innerHTML = `<div class=meta>${esc(n.o.tipus)}</div><h2>${esc(n.o.nev)}</h2><div class="mono meta">${esc(n.o.id)}</div>
+    ${n.szulo ? `<h3>Ez alá tartozik</h3>${obLink(n.szulo)}` : ""}
+    ${n.gyerek.length ? `<h3>Alá tartozik (${n.gyerek.length})</h3><ul class=lista>${n.gyerek.map(g => `<li>${obLink(g)}</li>`).join("")}</ul>` : ""}
+    <p class=meta>${n.o.dok.length} dokumentum. Tudáselem még nincs hozzá.</p>${dokLista(n.o.dok)}`; return; }
+  const t = OB.t, osszes = OB.nodes.reduce((s, m) => s + m.o.dok.length, 0);
+  panel.innerHTML = `<h2>${esc(t.cim)}</h2>${OB.nodes.length ? `<div class=stat>${OB.tipusok.map(x => `<div><b>${OB.nodes.filter(m => m.o.tipus === x).length}</b>${esc(x)}</div>`).join("")}
+      <div><b>${osszes}</b>dokumentum</div></div>
+    <p class=meta>Nagy kör: ${esc(t.mi)}. Körülötte a kis körök a dokumentumai, a kategória színével; a több színű kör hibrid. Vonal: az egyik mappája a másikban van.
+      A szaggatott, üres körhöz nincs dokumentum. Kattintás: a dokumentumok listája. Ezekhez még nincsenek tudáselemek.</p>`
+    : `<p>${DATA.van_objektum ? "A mappaszerkezetben nincs ilyen objektum." : "Még nincs hozzá adat: egy teljes futás (py extract.py) vagy a kategorizálás (py kategorizalas.py, utána py graf.py) készíti el."}</p>`}
+    ${t.kivul.length ? `<h3>Egyik objektum mappájában sincs benne: ${t.kivul.length} fájl</h3><details><summary class=link>Lista</summary>${dokLista(t.kivul)}</details>` : ""}`;
+}
+function fulJelol(kod) { document.querySelectorAll("#fulek button").forEach(b => b.setAttribute("aria-selected", b.dataset.ful === kod)); }
+document.getElementById("fulek").innerHTML = [["folyamatok", "Folyamatok", DATA.folyamatok.length], ...DATA.fulek.map(t => [t.kod, t.cim, t.objektumok.length])]
+  .map(([k, c, n]) => `<button role=tab data-ful="${k}">${esc(c)} <span>${n}</span></button>`).join("");
+document.querySelectorAll("#fulek button").forEach(b => b.onclick = () => b.dataset.ful === "folyamatok" ? attekintes() : obNezet(b.dataset.ful));
+
+// indulás: #f=<folyamat> -> folyamatnézet, #ful=<fül>, különben áttekintés
 const h = decodeURIComponent((location.hash || "").replace(/^#f=/, ""));
-if (h && F[h]) { attekintesElokeszit(); folyamatNezet(h); } else attekintes();
+if (h && F[h]) { attekintesElokeszit(); folyamatNezet(h); } else if (/^#ful=/.test(location.hash)) obNezet(location.hash.slice(5)); else attekintes();
 function attekintesElokeszit() { if (!ovKesz) { for (let i = 0; i < 200; i++) ovTick(); ovKesz = true; } }
 </script></body></html>
 """
@@ -695,7 +843,7 @@ def write_graph(db_path, out_path, reg=None):
     """A gráf elkészítése a tudásbázisból a megadott HTML fájlba. Visszatérés: rövid összesítő szöveg."""
     con = sqlite3.connect(db_path)
     try:
-        g = build_graph(con, reg)
+        g = {**build_graph(con, reg), **objektum_fulek(Path(out_path).parent / "objektumok.json")}
     finally:
         con.close()
     data = json.dumps(g, ensure_ascii=False).replace("</", "<\\/")
@@ -703,7 +851,7 @@ def write_graph(db_path, out_path, reg=None):
     Path(out_path).write_text(HTML.replace("__DATA__", data), encoding="utf-8")
     kozos = sum(1 for e in g["elemek"] if len({k["folyamat"] for k in e["kapcsolatok"]}) > 1)
     return (f"{len(g['folyamatok'])} folyamat, {len(g['dokumentumok'])} dokumentum, {len(g['elemek'])} entitás "
-            f"({kozos} közös)")
+            f"({kozos} közös); " + ", ".join(f"{t['cim']}: {len(t['objektumok'])}" for t in g["fulek"]))
 
 
 def main():

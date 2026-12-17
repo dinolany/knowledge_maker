@@ -126,6 +126,13 @@ def objektum_teszt(tmp):
     chk("objektumok: az összesítésben, és a befoglaló szabályzat látszik az UT-nál",
         all(x in r.stdout for x in ("2 SZ", "1 UT", "1 IE", "1 ISS", "1 CSD", "1 FOLYAMAT", "tartozó fájl: 1"))
         and '"ebben":"SZ-PU-001"' in (tmp / "ki3" / "kategoriak.html").read_text(encoding="utf-8"), r.stdout)
+    ob = {t["nev"]: t for t in json.loads((tmp / "ki3" / "objektumok.json").read_text(encoding="utf-8"))}
+    szab = {x["nev"]: x for x in ob["Szabályzat landscape"]["objektumok"]}
+    chk("gráf füleihez: objektumok a befoglalójukkal, kategóriánként a dokumentumaik, és ami objektumon kívül van",
+        list(ob) == ["Szabályzat landscape", "Security landscape"] and len(szab) == 4 and len(ob["Security landscape"]["objektumok"]) == 2
+        and szab["UT-034 Elszámolás"]["szulo"] == szab["SZ-PU-001"]["id"]
+        and [d[1] for d in szab["SZ-012 Beszerzés"]["dok"]] == [["Szabályzat melléklet"], ["SZ"]]
+        and [d[0] for d in ob["Szabályzat landscape"]["kivul"]] == ["02_BIR/SZ/gazdátlan.docx"], ob)
     docx(o / "Egyéb" / "z.docx", "Valami")
     futtat(o, tmp / "ki3")
     mx = json.loads((tmp / "ki3" / "kategoriak.html").read_text(encoding="utf-8").split("var MATRIX=", 1)[1].split(";\n", 1)[0])
@@ -149,6 +156,9 @@ def extract_teszt(tmp):
     chk("extract.py: a tudásbázis és a kategóriák is elkészülnek",
         r.returncode == 0 and "2 SZ" in r.stdout and all((tmp / "ki4" / f).exists() for f in
                                                          ("tudasgraf.html", "kategoriak.html", "kategoriak.csv")), r.stdout[-600:] + r.stderr[-600:])
+    gr = json.loads((tmp / "ki4" / "tudasgraf.html").read_text(encoding="utf-8").split("const DATA = ", 1)[1].split(";\n", 1)[0])
+    chk("gráf: három fül: folyamatok, szabályzatok, security", len(gr["folyamatok"]) == 1
+        and [(t["cim"], len(t["objektumok"])) for t in gr["fulek"]] == [("Szabályzatok", 4), ("Security", 2)], gr.get("fulek"))
     with sqlite3.connect(tmp / "x.db") as con:
         folyamatok = [x[0] for x in con.execute("SELECT nev FROM folyamat")]
     con.close()

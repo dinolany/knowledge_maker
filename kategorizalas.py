@@ -6,7 +6,8 @@ nem nyúl, a forrásfájlokat nem mozgatja.
   (az extract.py teljes futásának 1. és 2. lépése ugyanez; a 3. a kinyerés)
   py kategorizalas.py --ujra           minden fájl újraolvasása (különben csak az új / megváltozott)
 
-Kimenet (kimenet/): kategoriak.html (térkép + listák), kategoriak.csv (Excelben szűrhető, fájlonként egy sor).
+Kimenet (kimenet/): kategoriak.html (térkép + listák), kategoriak.csv (Excelben szűrhető, fájlonként egy sor),
+objektumok.json (a tudásgráf Szabályzatok és Security füléhez, graf.py).
   1. minden fájl jellemzői (eszkoztar/jellemzok.py); gyorsítótár: kimenet/kategoriak_gyorsitotar.json, így a
      kategoriak.json átírása után az újrafuttatás gyors
   2. besorolás igaz/hamis feltételekkel (kategoriak.json, eszkoztar/kategoria.py); ha több kategória is igaz: HIBRID
@@ -342,6 +343,7 @@ def futas(mappa, cfg, szabalyok, ki, forras=None, ujra=False, lista=None):
     kiir(e)
     if ki:
         html_ir(e, ki / "kategoriak.html", forras or mappa, cfg)
+        (ki / "objektumok.json").write_text(json.dumps(matrix.grafadat(e, cfg), ensure_ascii=False), encoding="utf-8")  # graf.py
         print(f"\nRészletek: {ki / 'kategoriak.html'}")
         try:
             csv_ir(e, ki / "kategoriak.csv", cfg)

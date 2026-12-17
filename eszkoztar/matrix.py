@@ -6,7 +6,7 @@
   cellák     hány ilyen fájl tartozik az objektumhoz; kattintásra a fájlok
 A területek: Folyamat landscape, majd a config.json objektumlista "terulet" nevei; ami egyikben sincs: „Egyéb mappák”.
 """
-from eszkoztar.objektumlista import EGYEB, fajl_terulete, objektum_nev, teruletek
+from eszkoztar.objektumlista import EGYEB, FOLYAMAT_TERULET, fajl_terulete, objektum_nev, teruletek
 
 
 def matrix(e, cfg):
@@ -39,6 +39,23 @@ def matrix(e, cfg):
             sorok.append({"cs": "", "nev": "Objektumon kívüli fájlok" if obj else "Fájlok", "f": kivul, "ebben": None})
         out.append({"nev": terulet, "oszlopok": [e["nev"].get(k, "Besorolatlan").split(" (")[0] for k in oszlopok],
                     "sorok": sorok, "db": len(obj)})
+    return out
+
+
+def grafadat(e, cfg):
+    """A tudásgráf Szabályzatok és Security füle (graf.py): [{"nev": terület, "objektumok": [{"id": mappa, "tipus", "nev",
+    "szulo": a befoglaló objektum mappája | None, "dok": [[fájl, [kategóriák]]]}], "kivul": [[fájl, [kategóriák]]]}].
+    A folyamatok nincsenek benne: azokat a gráf az adatbázisból rajzolja."""
+    out = []
+    for terulet in [t for t, _ in teruletek(cfg) if t != FOLYAMAT_TERULET]:
+        obj = {o["mappa"]: {"id": o["mappa"], "tipus": o["tipus"], "nev": objektum_nev(o), "szulo": o["szulo"], "dok": []}
+               for o in e["objektumok"] if o["terulet"] == terulet}
+        kivul = []
+        for j, b, o in zip(e["jell"], e["bes"], e["obj"]):
+            if fajl_terulete(j["fajl"], cfg) == terulet:
+                (obj[o["mappa"]]["dok"] if o and o["mappa"] in obj else kivul).append(
+                    [j["fajl"], [e["nev"][k].split(" (")[0] for k, _ in b["kategoriak"]]])
+        out.append({"nev": terulet, "objektumok": list(obj.values()), "kivul": kivul})
     return out
 
 

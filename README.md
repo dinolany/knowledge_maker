@@ -330,7 +330,11 @@ FOLYAMAT ──dokumentuma──► DOKUMENTUM        (a folyamat mappájában v
                       └──eleme──► ENTITÁS   (pl. szerepkör: több folyamat közös eleme)
 ```
 
-Két nézet:
+Felül három nagy fül: **Folyamatok**, **Szabályzatok** (SZ, UT, IE) és **Security** (ISS, CSD). Közvetlen link: `tudasgraf.html#ful=szabalyzatok`, `#ful=security`.
+
+**Szabályzatok és Security:** ezekhez még nincsenek tudáselemek, és az adatbázisban sincsenek benne. A gráf a kategorizálás eredményéből (`kimenet/objektumok.json`) rajzolja őket. Nagy kör: az objektum, alatta vonallal, ami a mappájában van (SZ > UT > IE). Körülötte kis körök a dokumentumai a kategória színével, a több színű hibrid; a nyolc leggyakoribb kategória kap színt, a többi szürke. Szűrhető típusra, kategóriára, kereshető névre és fájlra; kattintásra a panelen a dokumentumok listája. Ha csak a kategorizálás futott (`py kategorizalas.py`, vagy `vezerlo.json` `kinyeres`: N), a gráfot a `py graf.py` frissíti.
+
+A Folyamatok fül két nézete:
 
 - **Áttekintés:** a folyamatok (szín: a Process Landscape területe, méret: hány tudáselem van meg, szaggatott üres kör: egy sincs, piros keret: hibás) és a közös entitások (sárga, pl. szerepkörök), amelyek több folyamatot összekötnek. Szűrés területre, entitásokra és a hibás folyamatokra; keresés. Kattintás: részletek; dupla kattintás: folyamatnézet.
 - **Folyamatnézet:** egy folyamat oszlopokban: **Dokumentumok → Tudáselemek → Entitások**. A teli vonal mutatja, melyik dokumentumból lett a tudáselem; a szaggatott a további jelölt, a piros az eltérő jelölt. A hiányzó tudáselem is látszik az okával („nincs forrásdokumentum” vagy „nincs benne”). Közvetlen link: `tudasgraf.html#f=6.2.2.3`. A **Folyamat RACI** tudáselemre kattintva a panel a RACI-t mátrixként rajzolja ki: sorok a lépések, oszlopok a szerepkörök, a betűk színezve. A további jelöltek (pl. a folyamatleírás RACI-ja) is mátrixként jelennek meg, és narancs keret jelöli a választott RACI-tól eltérő cellákat.
@@ -485,6 +489,7 @@ A [kimenet.py](kimenet.py) minden frissítés végén elkészíti a `kimenet/` m
 |---|---|---|
 | `tudasbazis.html` | **embernek** | áttekintés (típusonként: van / elsődleges forrásból / más forrásból / nincs, hibák esetenként), tartalomjegyzék, majd folyamatonként a tudáselemek (a hiányzók is, „Nincs tudáselem”): érték, forrás (fájl, hely, dátum), állapot és a hibáik. Böngészőben megnyitható, nyomtatható. |
 | `tudasgraf.html` | embernek | a tudásgráf (lásd fent) |
+| `objektumok.json` | a gráfnak | a szabályzatok és security irányelvek a dokumentumaikkal |
 | `dataverse/tudaselem.csv` + `.json` | **Copilotnak** | Dataverse tábla, tudáselemenként egy sor |
 | `dataverse/tudaselem_hiba.csv` + `.json` | Power Automate | a hibalista, hibánként egy sor |
 
