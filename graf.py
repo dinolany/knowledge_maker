@@ -779,7 +779,7 @@ function entitasPanel(e) {
   return `<div class=meta>${m ? "melléklet" : e.szabalyzat ? "hivatkozott szabályzat" : "kapcsolódó elem"}</div><h2>${esc(e.label)}</h2>
     <div class=meta>${hanyban(e)}</div>
     ${m ? `<ul class=lista>${mellekletSor(m)}</ul>` : ""}
-    ${e.szabalyzat ? `${e.szabalyzat.megvan ? "" : "<p>Nincs a forrásdokumentumok között, csak hivatkoznak rá.</p>"}${e.szabalyzat.url ? `<p><a class=link target=_blank href="${esc(e.szabalyzat.url)}">a hivatkozás linkje</a></p>` : ""}` : ""}
+    ${e.szabalyzat ? `${e.szabalyzat.megvan ? `<p><button class="btn primary" data-id="${esc(e.szabalyzat.objektum)}" onclick="reszletes(this.dataset.id)">Részletes nézet megnyitása →</button></p>` : "<p>Nincs a forrásdokumentumok között, csak hivatkoznak rá.</p>"}${e.szabalyzat.url ? `<p><a class=link target=_blank href="${esc(e.szabalyzat.url)}">a hivatkozás linkje</a></p>` : ""}` : ""}
     ${szemelyek.length ? `<h3>Kiegészítő adat (pl. személy)</h3><div class=meta>${szemelyek.map(esc).join(" · ")}</div>` : ""}
     <h3>Itt szerepel</h3><ul class=lista>${Object.entries(by).map(([id, ks]) => `<li>${objLink(id)}<br>
       <span class=meta>${ks.map(k => esc(k.tipus + (k.minosito ? ": " + k.minosito : "") + (m && k.tobbi.nev ? ": " + k.tobbi.nev : ""))).join(" · ")}</span>
@@ -796,7 +796,7 @@ function reszletes(id) {
   nezet = "reszletes"; drag = null; fulJelol(f.ful); history.replaceState(null, "", "#f=" + encodeURIComponent(id));
   bar.innerHTML = `<button class=btn onclick="attekintes('${f.ful}')">← Áttekintés</button>${valasztoLista(TAB[f.ful], id)}<h1>${esc(fnev(f))}</h1>
     <span class=meta>${esc(f.terulet)}</span>
-    <span class=meta style="margin-left:auto">teli vonal: ebből lett a tudáselem · szaggatott: további jelölt · piros: eltérő jelölt</span>`;
+    <span class=meta style="margin-left:auto">teli vonal: ebből lett a tudáselem · szaggatott: további jelölt · piros: eltérő jelölt · kék kártya: másik szabályzat</span>`;
   vp.innerHTML = ""; const g = el("g", {}, vp), eg = el("g", {}, g), ng = el("g", {}, g);
   const X = {dok: 0, te: 400, ent: 800}, DW = 290, TW = 300, EW = 220;
   // dokumentumok: előbb amelyik forrás, utána a többi típus szerint
@@ -836,9 +836,12 @@ function reszletes(id) {
     kartya("t:" + t.kulcs, X.te, y0(1) + i * (TH + GAP), TW, TH, {csik: t.szin, dash: van ? "" : "5 4", fill: van ? "#fff" : "#fafafa",
       stroke: t.hibak.length ? "var(--hiba)" : "#e2e8f0", sw: t.hibak.length ? 1.6 : 1, jel: JEL[t.allapot], hiba: t.hibak.length || 0,
       sorok: [t.megnevezes, masodik, van ? rov(t.gyujto ? new Set(t.jeloltek.map(j => j.fajl)).size + " dokumentumban" : t.forras + (t.forras_datum ? " · " + t.forras_datum : ""), 44) : ""], title: t.ertek_szoveg || ALLAPOT[t.allapot] }); });
-  entIds.forEach((id, i) => { const e = E[id], n = objektumai(e).length;
-    kartya("e:" + id, X.ent, y0(2) + i * (EH + GAP), EW, EH, {fill: "#fffbeb", stroke: "#fcd34d", csik: "var(--entitas)",
-      sorok: [rov(e.label, n > 1 ? 18 : 28)], jel: n > 1 ? {t: `${n} helyen`, bg: "#fef3c7", fg: "#92400e", w: 56} : null, title: e.label }); });
+  // kék: hivatkozás egy másik nagy körre (folyamat / szabályzat / irányelv); szaggatott, ha az nincs a források között. Sárga: minden más
+  entIds.forEach((id, i) => { const e = E[id], n = objektumai(e).length, hiv = e.szabalyzat;
+    kartya("e:" + id, X.ent, y0(2) + i * (EH + GAP), EW, EH, {fill: hiv ? "#eff6ff" : "#fffbeb", stroke: hiv ? "#60a5fa" : "#fcd34d", csik: hiv ? "#2563eb" : "var(--entitas)", dash: hiv && !hiv.megvan ? "5 4" : "",
+      sorok: [rov(e.label, n > 1 ? 18 : 28)], jel: n > 1 ? {t: `${n} helyen`, bg: hiv ? "#dbeafe" : "#fef3c7", fg: hiv ? "#1e40af" : "#92400e", w: 56} : null,
+      title: e.label + (hiv ? hiv.megvan ? "\ndupla kattintás: a részletes nézete" : "\nnincs a forrásdokumentumok között" : "") });
+    if (hiv && O[hiv.objektum]) FN.kartyak["e:" + id].g.addEventListener("dblclick", ev => { ev.stopPropagation(); reszletes(hiv.objektum); }); });
   // élek
   const gorbe = (a, b, attrs, cimke) => { const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2, dx = (x2 - x1) / 2;
     const p = el("path", {d: `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`, fill: "none", "marker-end": "url(#nyil)", ...attrs}, eg);
