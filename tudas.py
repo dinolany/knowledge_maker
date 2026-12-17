@@ -392,7 +392,7 @@ def resolve(con, reg=None):
                 osszevetes_hibaja(ossz, cs, hiba, kulcs, targy, megnev, fdef)
 
     _ellenorzesek(reg, kinyerok, tudaselemek, hibak)
-    _kartyak(con, reg, kinyerok, tudaselemek, hibak)
+    _kartyak(con, reg, kinyerok, tudaselemek, hibak, kornyezet)
     _sync_hibak(con, hibak)
     _dokumentaltsag(con, reg, folyamatlista, dokumentumok, hianyok)
 
@@ -427,29 +427,30 @@ def egy_dokumentum(kinyero, cs, hiba, kulcs, targy, megnev, fdef):
     return dok[cs[0]["fajl"]]
 
 
-def _kartyak(con, reg, kinyerok, tudaselemek, hibak):
+def _kartyak(con, reg, kinyerok, tudaselemek, hibak, kornyezet):
     """Folyamatokon átívelő entitáskártyák (pl. kontaktkártya): a gyűjtő típus kinyerőjének kartyak() metódusa a
     folyamatonkénti elemekből kártyákat fésül (melyik ugyanaz, egységes megnevezés, folyamatonként a szerep), és
     a KARTYA_HIBAK eseteit adja a hibalistára. Az eredmény az entitas_kartya táblába kerül.
     Ha egy típus más típus kártyájába gyűjt (DEFINICIO "kartya", pl. BIR gazda -> folyamatkontakt), az elemei annak a
-    kártyáiba kerülnek: ugyanaz a személy egy kártya, akár folyamat kontaktja, akár szabályzat gazdája."""
+    kártyáiba kerülnek: ugyanaz a személy egy kártya, akár folyamat kontaktja, akár szabályzat gazdája.
+    A hivatkozott szabályzatok kártyái (kinyerok/_szabalyzatkartya.py) is itt készülnek."""
     con.execute("DELETE FROM entitas_kartya")
     gazdaja = {k: t["kartya"] if t.get("kartya") in reg["tipusok"] else k for k, t in reg["tipusok"].items()}
     for tipus_kod, t in reg["tipusok"].items():
         kinyero = kinyerok[tipus_kod]
-        if not t.get("gyujto") or not hasattr(kinyero, "kartyak") or gazdaja[tipus_kod] != tipus_kod:
+        if not hasattr(kinyero, "kartyak") or gazdaja[tipus_kod] != tipus_kod:
             continue
         elemek = [{"tudaselem": e["kulcs"], "folyamat": e["kulcs"].split("|", 2)[1], "folyamat_nev": e["megnevezes"],
-                   "ertek": e["ertek"], "megbizhatosag": e["megbizhatosag"]}
+                   "ertek": e["ertek"], "megbizhatosag": e.get("megbizhatosag")}
                   for e in tudaselemek.values() if gazdaja[e["tipus"]] == tipus_kod]
-        kartyak, talalt = kinyero.kartyak(elemek)
+        kartyak, talalt = kinyero.kartyak(elemek, *([kornyezet] if getattr(kinyero, "KARTYA_KORNYEZET", False) else []))
         for k in kartyak:
             con.execute("INSERT INTO entitas_kartya (kulcs, tipus, megnevezes, adatok) VALUES (?,?,?,?)",
                         (f"{tipus_kod}|{k['kulcs']}", tipus_kod, k["megnevezes"],
                          json.dumps(k["adatok"], ensure_ascii=False)))
             # a kártya egységes neve minden folyamatnál a tudáselemben is ("kartya_nev"): a szöveg (lista, kimenet)
             # ezt mutatja; a forrás saját elnevezése az elem előfordulásaiban marad
-            for fo in k["adatok"]["folyamatok"]:
+            for fo in k["adatok"].get("folyamatok", []):
                 te = tudaselemek.get(fo["tudaselem"])
                 if te:
                     te["ertek"] = {**te["ertek"], "kartya_nev": k["megnevezes"]}
