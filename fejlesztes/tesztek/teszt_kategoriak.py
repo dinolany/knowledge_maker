@@ -56,7 +56,7 @@ LEPESEK = [f"{i}. Kattintson a gombra" for i in range(1, 7)]
 VART = {  # fájlnév: (kategória, biztos?)
     "Heti meeting minutes 20260101.docx": ("Jegyzőkönyv", "igen"),
     "Egyeztetés jegyzőkönyv.docx": ("Jegyzőkönyv", "igen"),                 # dátum nincs, a tartalma az
-    "Meeting minutes sablon 20260101.docx": ("Kérvény / űrlap", "igen"),
+    "Meeting minutes sablon 20260101.docx": ("Jegyzőkönyv + Kérvény / űrlap", "igen"),
     "Emlékeztető a jelszócseréről.docx": ("BESOROLATLAN", ""),              # nincs dátum, nincs napirend: majdnem
     "Beléptetés one pager.docx": ("One pager", "igen"),
     "Hosszú one pager.docx": ("BESOROLATLAN", ""),                          # 12 oldal: majdnem
@@ -70,7 +70,7 @@ VART = {  # fájlnév: (kategória, biztos?)
     "Útmutató a rendhez.docx": ("BESOROLATLAN", ""),                        # puszta „útmutató”, jel nélkül: majdnem
     "Nagy felhasználói kézikönyv.docx": ("Nagy felhasználói segédlet (5 MB felett)", "igen"),
     "Nagy képes melléklet.docx": ("BESOROLATLAN", ""),                      # a méret önmagában nem elég
-    "SZ-IT-009 felhasználói segédlet.docx": ("User guide", "igen"),         # hibrid: szabályzatszám is
+    "SZ-IT-009 felhasználói segédlet.docx": ("User guide + SZ (szabályzat)", "igen"),         # hibrid: szabályzatszám is
 }
 
 
@@ -112,7 +112,7 @@ def objektum_teszt(tmp):
         bir / "SZ" / "SZ-PU-001" / "UT-034 Elszámolás" / "UT-034 Elszámolás.docx": ("UT", "UT-034 Elszámolás", "UT (szabályzat alatti)"),
         bir / "IE" / "IE-7 Rend" / "IE-7 Rend.docx": ("IE", "IE-7 Rend", "IE (UT alatti)"),
         bir / "SZ" / "gazdátlan.docx": ("", "", "BESOROLATLAN"),
-        cslc / "01_ISS" / "3.2_Access control" / "ISS Access.docx": ("ISS", "3.2 Access control", "ISS (security irányelv)"),
+        cslc / "01_ISS" / "3.2_Access control" / "ISS Access.docx": ("ISS", "3.2 Access control", "User guide + ISS (security irányelv)"),
         cslc / "01_ISS" / "3.2_Access control" / "01_Régi" / "x.docx": ("ISS", "3.2 Access control", "BESOROLATLAN"),
         cslc / "CSD" / "04 Backup" / "CSD-04.docx": ("CSD", "04 Backup", "CSD (security irányelv)"),
         o / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok" / "y.docx": ("FOLYAMAT", "1.1 Próba", "BESOROLATLAN"),
@@ -135,7 +135,7 @@ def objektum_teszt(tmp):
     chk("mátrix: minden fájl pontosan egyszer, a BIR-ben az objektumon kívüli is",
         sorted(f[0] for m in mx for s in m["sorok"] for f in s["f"]) == sorted([p.name for p in fajl] + ["z.docx"])
         and [f[0] for f in mx[1]["sorok"][-1]["f"]] == ["gazdátlan.docx"]
-        and all(f[2] < len(m["oszlopok"]) for m in mx for s in m["sorok"] for f in s["f"]), mx)
+        and all(x < len(m["oszlopok"]) for m in mx for s in m["sorok"] for f in s["f"] for x in f[2]), mx)
 
 
 def extract_teszt(tmp):
@@ -169,10 +169,18 @@ def szabaly_teszt(tmp):
         "X/SZ-013 szabályzat mellékletekkel.docx": "SZ (szabályzat)", pl + "Folyamat melléklet.docx": "BESOROLATLAN",
         sec + "CIS/CIS_Windows_Benchmark v2 configuration guide.docx": "CIS (security benchmark)", sec + "Cisco leírás.docx": "BESOROLATLAN",
         pl + "CIS leírás.docx": "BESOROLATLAN", pl + "Kapcsolódó információk.docx": ug, pl + "Hasznos linkek.docx": ug,
-        pl + "Lépéslista.docx": ug, pl + "Igénylés lépései.docx": ug, pl + "Próba folyamatleírás lépések.docx": "Folyamatleírás",
-        "X/Információbiztonság.docx": "BESOROLATLAN", pl + "Levélsablon.docx": url, pl + "One pager sablon.docx": url,
-        pl + "Template - jegyzőkönyv 20260101.xlsx": url, pl + "Sablonkezelés folyamatleírás.docx": "Folyamatleírás",
-        pl + "Szabadságkérelem.xlsx": "BESOROLATLAN"}
+        pl + "Lépéslista.docx": ug, pl + "Igénylés lépései.docx": ug, pl + "Próba folyamatleírás lépések.docx": f"{ug} + Folyamatleírás",
+        "X/Információbiztonság.docx": "BESOROLATLAN", pl + "Levélsablon.docx": url, pl + "One pager sablon.docx": f"One pager + {url}",
+        pl + "Template - jegyzőkönyv 20260101.xlsx": f"{jk} + {url}", pl + "Sablonkezelés folyamatleírás.docx": "Folyamatleírás",
+        pl + "Szabadságkérelem.xlsx": "BESOROLATLAN",
+        pl + "Üzemeltetési kézikönyv.docx": ug, pl + "VPN access.docx": ug, pl + "Számlázás részletes leírás.docx": f"{ug} + Folyamatleírás",
+        pl + "JOGOSULTSAG KERESE.pdf": url, pl + "Hozzáférés kérő.xlsx": url, pl + "Jogosultság-igénylő.docx": url,
+        pl + "Igénylő útmutató.docx": url, pl + "Kitöltési kézikönyv.docx": f"{url} + {ug}", pl + "Kitöltési útmutató.docx": url, pl + "Hibajegy feladása.docx": url,
+        pl + "Access_form_2.pdf": f"{url} + {ug}", pl + "RequestForm3.docx": url, pl + "Szerződés minta.docx": url,
+        pl + "Platform.docx": "BESOROLATLAN", pl + "Formátumok.docx": "BESOROLATLAN", pl + "Feladatok.docx": "BESOROLATLAN",
+        pl + "Jogosultság kérése folyamat leírás.docx": f"{url} + Folyamatleírás", pl + "Számla folyamat leírása segédlet.docx": f"{ug} + Folyamatleírás",
+        "02_BIR/SZ/SZ-7_X/SZ-7 Jogosultság kérése.docx": f"{url} + SZ (szabályzat)", sec + "ISS/1_X/ISS-1 Access control.docx": f"{ug} + ISS (security irányelv)",
+        pl + "Részletes leírás/Számla leírás.docx": "BESOROLATLAN"}
     for rel in vart:
         docx(src / rel, "Valami", "Szöveg.", oldal=1 if "One" in rel else 5)
     kimarad = ["99_Archív/a.docx", "99_Archív/mély/01_Y Process Landscape/2_Z/2_Csatolmányok/b.docx", pl + "Régi/c.docx", "X/Titok/d.docx"]
@@ -191,6 +199,28 @@ def szabaly_teszt(tmp):
                         "--vezerlo", str(tmp / "v.json")], capture_output=True, text=True, encoding="utf-8", errors="replace")
     chk("kihagyott mappák: a kinyerésből is kimaradnak", r.returncode == 0 and "e.docx ..." in r.stderr
         and not any("/" + x.rsplit("/", 1)[-1] + " ..." in r.stderr for x in kimarad), r.stderr[-900:])
+
+
+def hibrid_teszt(tmp):
+    """Hibrid: mindegyik kategóriánál ott van, és mindegyik típusa szerint kinyerünk belőle, de jelöltenként egyszer."""
+    src, db, ki = tmp / "hib", tmp / "hib.db", tmp / "hibki"
+    cs = src / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok"
+    for nev, mb in (("Kézikönyv, folyamatleírás, űrlap sablon.docx", 0), ("Nagy folyamatleírás kézikönyv.docx", 6)):
+        docx(cs / nev, "Próba", "Folyamatgazda: Kiss Anna", "Helpdesk: helpdesk@pelda.hu", toltelek=mb)
+    r = subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(src), "--db", str(db), "--kimenet", str(ki)],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    con = sqlite3.connect(db)
+    jel = sorted((f.rsplit("/", 1)[-1][:5], t) for f, t in con.execute(
+        "SELECT d.fajl, j.tipus FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id=j.dokumentum_id"))
+    con.close()
+    chk("hibrid: minden típusa szerint, fájlonként egy jelölt; a nagy folyamatleírást is végigolvassa",
+        jel == [("Kézik", "folyamatfelelos"), ("Kézik", "folyamatkontakt"), ("Nagy ", "folyamatfelelos"), ("Nagy ", "folyamatkontakt")],
+        (jel, r.stderr[-600:]))
+    mx = json.loads((ki / "kategoriak.html").read_text(encoding="utf-8").split("var MATRIX=", 1)[1].split(";\n", 1)[0])
+    f = next(f for f in mx[0]["sorok"][0]["f"] if f[0].startswith("Kézik"))
+    chk("hibrid: a mátrixban minden oszlopánál, az összesítőben minden kategóriánál",
+        [mx[0]["oszlopok"][x] for x in f[2]] == ["Kérvény / űrlap", "User guide", "Folyamatleírás"]
+        and "2 fájl, ebből 2 besorolva" in (ki / "kategoriak.html").read_text(encoding="utf-8"), (mx[0]["oszlopok"], f))
 
 
 def sor_teszt(tmp):
@@ -373,7 +403,7 @@ def main():
         chk("minden fájl a listán, a zárolási fájl nem", len(s) == len(VART) + 5 and "~$zarolt.docx" not in s, sorted(s))
         chk("sérült fájl: a listán, a hibájával", s["serult.docx"]["olvasási hiba"], s["serult.docx"])
         chk("hibrid: a másik igaz kategória is látszik",
-            s["SZ-IT-009 felhasználói segédlet.docx"]["más kategória is igaz"] == "SZ (szabályzat)")
+            s["SZ-IT-009 felhasználói segédlet.docx"]["hibrid"] == "igen")
         chk("majdnem: megmondja, melyik kategória", s["Emlékeztető a jelszócseréről.docx"]["majdnem"] == "Jegyzőkönyv"
             and s["Hosszú one pager.docx"]["majdnem"] == "One pager", s["Hosszú one pager.docx"])
         cs = {s[f"{t} kockázatértékelés.docx"]["csoport (besorolatlan)"] for t in ("Leltár", "Beszerzés", "Képzés", "Utazás")}
@@ -418,6 +448,7 @@ def main():
         vezerlo_teszt(tmp)
         sor_teszt(tmp)
         szabaly_teszt(tmp)
+        hibrid_teszt(tmp)
 
         chk("teljes dátum: formák", all(teljes_datum(x) == "2026-01-02" for x in
             ("x 20260102", "2026-01-02", "2026.01.02.", "2026_01_02 x", "02.01.2026", "2026. 01. 02.")))

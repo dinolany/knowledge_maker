@@ -82,7 +82,7 @@ def terkep(e, vek, csoport_nev):
      "vonalak": [[x1, y1, x2, y2], ...]}   (t: kategóriában, csoportban, hibrid, kilógó)"""
     hibrid = {i for idx in e["hibridek"].values() for i in idx}
     kat_kod = {k: [i for i in idx if i not in hibrid] for k, idx in e["kat"].items()}
-    erintett = {k for i in hibrid for k in [e["bes"][i]["kategoria"]] + [x for x, _ in e["bes"][i]["tovabbi"]]}
+    erintett = {k for i in hibrid for k, _ in e["bes"][i]["kategoriak"]}
     halmazok = [{"kod": k, "nev": e["nev"][k].split(" (")[0], "fajta": "kategoria", "idx": idx}
                 for k, idx in kat_kod.items() if idx or k in erintett]
     halmazok += [{"kod": None, "nev": csoport_nev(c), "fajta": "csoport", "idx": c["tagok"]} for c in e["csoportok"]]
@@ -94,7 +94,7 @@ def terkep(e, vek, csoport_nev):
 
     parok = {}  # két kategória közös hibridjeinek száma: ezek egymás mellé
     for i in hibrid:
-        kodok = [e["bes"][i]["kategoria"]] + [k for k, _ in e["bes"][i]["tovabbi"]]
+        kodok = [k for k, _ in e["bes"][i]["kategoriak"]]
         for a in kodok:
             for b in kodok:
                 if a != b:
@@ -113,7 +113,7 @@ def terkep(e, vek, csoport_nev):
                    for i, (px, py) in zip(sorrend, _kupac(x, y, len(sorrend)))]
     for idx in e["hibridek"].values():
         b = e["bes"][idx[0]]
-        felek = [hol[k] for k in [b["kategoria"]] + [k for k, _ in b["tovabbi"]]]
+        felek = [hol[k] for k, _ in b["kategoriak"]]
         r = _sugar(len(idx)) - 0.3
         # két halmaznál a körök közti hézag közepe, többnél a középpontok átlaga
         if len(felek) == 2:
@@ -179,7 +179,7 @@ def html_resz(db):
             '<canvas role="img" aria-label="A fájlok térképe; ugyanezek a fájlok az alábbi listákban is benne vannak"></canvas>'
             '<div id="sugo" hidden></div></div>'
             '<p class="m">Egy pont egy fájl. A kör egy kategória vagy egy besorolatlan csoport: középen a legjellemzőbb fájlok, a '
-            "szélén a kevésbé jellemzők. A hibrid a saját kategóriái között áll, a kilógó annál messzebb a hozzá leghasonlóbb "
+            "szélén a kevésbé jellemzők. A kör száma a csak oda tartozó fájloké; a hibrid a saját kategóriái között áll, a kilógó annál messzebb a hozzá leghasonlóbb "
             "kategóriától, minél kevésbé hasonlít rá; a külső gyűrűn az áll, ami egyikre sem. A tengelyeknek nincs mértékegységük. "
             "Kattints egy körre a nagyításhoz, húzással mozgatható.</p>")
 

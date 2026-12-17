@@ -72,7 +72,7 @@ ELEMI ESZKÖZÖK (eszkoztar/, minden formátumra ugyanúgy: DOCX, PDF, szkennelt
   A config.json-ra épülő kényelmi eszközök:
     doc.fejlec("azonosito")              a fejléc 'Címke: érték' sora a metadata_labels címkéi szerint
     doc.tablazat_sorok(["folyamat", "felelos"])   táblázatsorok a matrix_columns oszlopnevei szerint
-  A dokumentum adatai: doc.tipus  doc.formatum  doc.cim  doc.azonosito  doc.datum  doc.fajl  doc.oldal_ismert
+  A dokumentum adatai: doc.tipusok  doc.formatum  doc.cim  doc.azonosito  doc.datum  doc.fajl  doc.oldal_ismert
 
 Példa: "a szabályzat hatálya az első oldalon van, 'Hatály: ...' formában, vagy a Hatály fejezet első bekezdése":
     t = doc.oldal(1).cimkes_ertek("Hatály", "Hatálya") or doc.szakasz("Hatály").bekezdesek().elso()

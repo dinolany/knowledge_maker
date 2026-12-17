@@ -11,7 +11,7 @@ from eszkoztar.objektumlista import EGYEB, fajl_terulete, objektum_nev, terulete
 
 def matrix(e, cfg):
     """[{"nev", "oszlopok": [kategória], "sorok": [{"cs": csoport, "nev", "ebben": befoglaló objektum | None,
-    "f": [[fájlnév, almappa, oszlop indexe, indok]]}], "db": az objektumok száma}], az üres területek nélkül."""
+    "f": [[fájlnév, almappa, [oszlopok indexei: hibridnél több], indok]]}], "db": az objektumok száma}], az üres területek nélkül."""
     terulet_of = [fajl_terulete(j["fajl"], cfg) for j in e["jell"]]
     ismert = {o["mappa"]: o for o in e["objektumok"]}
     kat_sorrend = list(e["nev"]) + [None]
@@ -21,7 +21,8 @@ def matrix(e, cfg):
         idx = [i for i, t in enumerate(terulet_of) if t == terulet]
         if not obj and not idx:
             continue
-        van = {e["bes"][i]["kategoria"] for i in idx}
+        kodok = {i: [k for k, _ in e["bes"][i]["kategoriak"]] or [None] for i in idx}
+        van = {k for ks in kodok.values() for k in ks}
         oszlopok = [k for k in kat_sorrend if k in van]
         fajlok = {o["mappa"]: [] for o in obj}
         kivul = []
@@ -30,7 +31,8 @@ def matrix(e, cfg):
             alap = o["mappa"] if o else ""
             mappa, _, nev = j["fajl"].rpartition("/")
             (fajlok[alap] if alap in fajlok else kivul).append(
-                [nev, mappa[len(alap):].strip("/"), oszlopok.index(b["kategoria"]), b["indok"]])
+                [nev, mappa[len(alap):].strip("/"), [oszlopok.index(k) for k in kodok[i]],
+                 "; ".join(dict.fromkeys(m for _, m in b["kategoriak"]))])
         sorok = [{"cs": o["csoport"], "nev": objektum_nev(o), "f": fajlok[o["mappa"]],
                   "ebben": objektum_nev(ismert[o["szulo"]]) if o["szulo"] else None} for o in obj]
         if kivul:
@@ -77,12 +79,12 @@ function rajz(){var M=MATRIX[most],q=sz.value.toLowerCase(),n=M.oszlopok.length;
   function nyit(k){return function(){var a=most+':'+i;nyitva[a]=nyitva[a]===k?undefined:k;rajz()}}
   nev.appendChild(s.f.length?gomb(s.nev,nyit(-1)):document.createTextNode(s.nev));
   var m=[s.ebben?'ebben van: '+s.ebben:'',s.f.length?'':'nincs benne fájl'].filter(Boolean).join(' · ');if(m)nev.appendChild(el('div',m,'m'));r.appendChild(nev);
-  for(var k=0;k<n;k++){var x=s.f.filter(function(f){return f[2]===k}).length,c=r.insertCell();c.className='c';
+  for(var k=0;k<n;k++){var x=s.f.filter(function(f){return f[2].indexOf(k)>=0}).length,c=r.insertCell();c.className='c';
    if(x){var g=gomb(x,nyit(k),M.oszlopok[k]=='Besorolatlan'?'b':'');g.setAttribute('aria-label',s.nev+', '+M.oszlopok[k]+': '+x+' fájl');c.appendChild(g)}}
   var ossz=r.insertCell();ossz.className='c';ossz.textContent=s.f.length||'';
   var ny=nyitva[most+':'+i];if(ny===undefined)return;
   var fr=b.insertRow();fr.className='fl';var fc=fr.insertCell();fc.colSpan=n+2;var ul=el('ul');
-  s.f.forEach(function(f){if(ny>=0&&f[2]!==ny)return;var li=el('li',f[0]);li.appendChild(el('div',[f[1],M.oszlopok[f[2]],f[3]].filter(Boolean).join(' · '),'m'));ul.appendChild(li)});fc.appendChild(ul)});
+  s.f.forEach(function(f){if(ny>=0&&f[2].indexOf(ny)<0)return;var li=el('li',f[0]);li.appendChild(el('div',[f[1],f[2].map(function(k){return M.oszlopok[k]}).join(' + '),f[3]].filter(Boolean).join(' · '),'m'));ul.appendChild(li)});fc.appendChild(ul)});
  if(!db){var c=b.insertRow().insertCell();c.colSpan=n+2;c.textContent='Nincs a szűrésnek megfelelő objektum.'}
  o.textContent=M.db+' objektum'+(q?', a szűrésnek '+db+' sor felel meg':'')+(ures?', ebből '+ures+' üres':'')+'. Kattints egy számra vagy névre a fájlokhoz.';
  v.querySelectorAll('button').forEach(function(b,i){b.setAttribute('aria-pressed',i==most?'true':'false')})}

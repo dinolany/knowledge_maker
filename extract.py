@@ -175,7 +175,9 @@ def kinyerok_hash():
 
 def candidates(doc, reg, kinyerok, hibak=None, csak_gyujto=False):
     """A dokumentumból minden tudáselem-típus jelöltjei + a kinyerők figyelmeztetései.
-    Egy forrás akkor fut, ha a dokumentum típusa egyezik a forrás dokumentum_tipus-ával. Üres értékű jelölt nincs.
+    Egy forrás akkor fut, ha a dokumentum típusai között van a forrás dokumentum_tipus-a. Üres értékű jelölt nincs.
+    Hibrid dokumentumnál a típusok forrásai a FORRASOK sorrendjében próbálkoznak, és az első eredményes típusé számít:
+    így egy dokumentum ugyanabból a szövegből nem ad két, egymással versengő jelöltet.
     Hogy a jelölt melyik folyamathoz tartozik, azt a feloldás dönti el (tudas.resolve, a folyamatlista alapján).
     Ha egy jelölt tárgya nem felel meg a definíciónak, az a kinyerő hibája: alapból leáll (semmi sem módosul);
     ha 'hibak' lista van megadva (próbafuttatás), oda gyűjti és megy tovább.
@@ -184,13 +186,16 @@ def candidates(doc, reg, kinyerok, hibak=None, csak_gyujto=False):
     for tipus_kod, t in reg["tipusok"].items():
         if csak_gyujto and not t.get("gyujto"):
             continue
-        k = kinyerok[tipus_kod]
+        k, eredmenyes = kinyerok[tipus_kod], None
         for forras in t["forrasok"]:
             f = tudas.forras_def(reg, t, forras)
-            if f["dokumentum_tipus"] != doc.tipus:
+            if f["dokumentum_tipus"] not in doc.tipusok or eredmenyes not in (None, f["dokumentum_tipus"]):
                 continue
             jeloltek = k.kinyer(doc, forras)
-            warns += k.ellenoriz(doc, forras, jeloltek)
+            if len(doc.tipusok) == 1:  # hibridnél nem hiba, ha az egyik típusa szerint nincs benne
+                warns += k.ellenoriz(doc, forras, jeloltek)
+            if any((j.ertek_szoveg or "").strip() for j in jeloltek):
+                eredmenyes = f["dokumentum_tipus"]
             for j in jeloltek:
                 text = (j.ertek_szoveg or "").strip()
                 if not text:
@@ -217,11 +222,11 @@ def candidates(doc, reg, kinyerok, hibak=None, csak_gyujto=False):
 def validate_doc(doc):
     """Dokumentumszintű ellenőrzés (a típusonkénti ellenőrzés a kinyerőkben van). Csak a szabályzatra és a
     folyamatleírásra van szabály; a többi típusra (pl. one pager, BIC-ábra) még nincs, azokra nem jelez."""
-    if doc.tipus == "folyamatleiras":
+    if "folyamatleiras" in doc.tipusok:
         if doc.datum_forras != "fejléc":
             return [f"nincs módosítás dátum a fejlécben; a fájl metaadatát használjuk ({doc.datum or 'az sincs'})"]
         return []
-    if doc.tipus not in ("sz", "ut", "ie"):
+    if not {"sz", "ut", "ie"} & set(doc.tipusok):
         return []
     return [f"hiányzó fejléc mező: {label}" for val, label in
             ((doc.azonosito, "azonosító"), (doc.datum, "hatályba lépés"), (doc.gazda, "gazda")) if not val]
@@ -507,7 +512,7 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False, nagyok=None, tipusok=No
     files = {rel: f for rel, f in files.items() if rel not in kihagy}
     kell, kell_eleje = forrastipusok(reg), forrastipusok(reg, csak_gyujto=True)
     nem_kell = {rel: tipusok[rel][0] for rel in files if rel in (tipusok or {})
-                and tipusok[rel][0] not in (kell_eleje if rel in eleje else kell)}
+                and not set(tipusok[rel][0].split("+")) & (kell_eleje if rel in eleje else kell)}
     files = {rel: f for rel, f in files.items() if rel not in nem_kell}
     eleje = {rel: ok for rel, ok in eleje.items() if rel not in nem_kell}
     names = set(files)
@@ -640,7 +645,7 @@ def proba(paths, cfg, reg, tipus=None):
         for tk, t in reg["tipusok"].items():
             for forras in t["forrasok"]:
                 f_def = tudas.forras_def(reg, t, forras)
-                fut = f_def["dokumentum_tipus"] == doc.tipus
+                fut = f_def["dokumentum_tipus"] in doc.tipusok
                 res["forrasok"].append({
                     "tipus": tk, "forras": forras, "fut": fut,
                     "miert_nem": None if fut else f"a forrás {f_def['dokumentum_tipus']} dokumentumon fut, ez {doc.tipus}",

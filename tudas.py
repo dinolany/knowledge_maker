@@ -236,7 +236,8 @@ def resolve(con, reg=None):
     for fajl, dtipus in con.execute("SELECT fajl, dokumentum_tipus FROM forrasdokumentum WHERE duplikatum IS NULL"):
         f = mappa_folyamata(fajl, folyamatlista)
         if f and fajl not in csak_eleje:
-            dokumentumok[folyamat_kulcs(f)][dtipus].add(fajl)
+            for t in (dtipus or "").split("+"):  # a hibrid mindegyik típusának dokumentuma
+                dokumentumok[folyamat_kulcs(f)][t].add(fajl)
     hianyok = defaultdict(lambda: defaultdict(lambda: {"nem_kereshetok": [], "gyengebb": []}))
     elvart = set(forras_dokumentumtipusok(reg))  # a mátrix oszlopai (a nem gyűjtő típusok forrásai)
     hibak = {}
@@ -427,6 +428,8 @@ DOKUMENTUMTIPUS_SORREND = ["bic_word", "folyamatleiras", "one_pager", "bic_abra"
 
 
 def dokumentumtipus_nev(reg, d):
+    if "+" in (d or ""):  # hibrid dokumentum
+        return " + ".join(dokumentumtipus_nev(reg, x) for x in d.split("+"))
     for fd in reg["forrasok"].values():
         if fd["dokumentum_tipus"] == d:
             return fd["megnevezes"]

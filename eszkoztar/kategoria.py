@@ -72,13 +72,14 @@ _mintak = {}
 
 
 def _szo_minta(szo):
-    """'*kérelem*' -> regex a normalizált szövegre: egész szavak, a * a szó elején / végén bármi."""
+    """'*kérelem*' -> regex a normalizált szövegre: egész szavak, a * a szó elején / végén bármi,
+    a # a végén szám lehet (form# ~ form, form2)."""
     if szo not in _mintak:
         reszek = []
         for s in szo.split():
             n = norm(s).replace(" ", " +")
             if n:
-                reszek.append(("[a-z0-9]*" if s.startswith("*") else "") + n + ("[a-z0-9]*" if s.endswith("*") else ""))
+                reszek.append(("[a-z0-9]*" if s.startswith("*") else "") + n + ("[a-z0-9]*" if s.endswith("*") else "[0-9]*" if s.endswith("#") else ""))
         _mintak[szo] = re.compile(r"(?<![a-z0-9])" + " +".join(reszek) + r"(?![a-z0-9])")
     return _mintak[szo]
 
@@ -111,7 +112,7 @@ def teljes_datum(szoveg):
 
 
 def _idez(szo):
-    return f"„{szo.replace('*', '')}”"
+    return f"„{szo.replace('*', '').replace('#', '')}”"
 
 
 def _kulcs(f):
@@ -232,8 +233,8 @@ def _egy(k, j, igazak):
 
 
 def besorol(j, szabalyok):
-    """{"kategoria": kód | None, "indok", "bizonytalan": bool, "tovabbi": [(kód, indok)], "majdnem": [(kód, indok)]}.
-    Az első biztosan igaz kategória nyer; ha nincs ilyen, az első, amely csak a név alapján igaz."""
+    """{"kategoriak": [(kód, indok)]: MINDEN igaz kategória, a szabályok sorrendjében, egyenrangúan; üres: besorolatlan,
+     "bizonytalan": mindegyik csak a név alapján igaz, "majdnem": [(kód, indok)]}."""
     igazak, biztos, gyenge, majdnem = set(), [], [], []
     for k in szabalyok["kategoriak"]:
         allapot, indok = _egy(k, j, igazak)
@@ -248,9 +249,9 @@ def besorol(j, szabalyok):
             gyenge.append((k["kod"], indok))
         elif allapot == "majdnem":
             majdnem.append((k["kod"], indok))
-    mind = biztos + gyenge
-    return {"kategoria": mind[0][0] if mind else None, "indok": mind[0][1] if mind else "",
-            "bizonytalan": bool(mind) and not biztos, "tovabbi": mind[1:], "majdnem": majdnem}
+    sorrend = [k["kod"] for k in szabalyok["kategoriak"]]
+    mind = sorted(biztos + gyenge, key=lambda x: sorrend.index(x[0]))
+    return {"kategoriak": mind, "bizonytalan": bool(mind) and not biztos, "majdnem": majdnem}
 
 
 # ---------- a dokumentumtípus: ez dönti el, melyik kinyerő keres a dokumentumban ----------
@@ -265,13 +266,14 @@ def alap_szabalyok():
 
 
 def dokumentumtipus(j, szabalyok=None, b=None):
-    """(típus, indok) a jellemzőkből. A típus a kategória; a besorolatlan fájlnál ÁTMENETILEG: amelyik kategória a
+    """(típus, indok) a jellemzőkből. A típus a kategória; ha több is igaz, mind, + jellel ("folyamatleiras+urlap"); a besorolatlan fájlnál ÁTMENETILEG: amelyik kategória a
     neve szerint majdnem igaz rá, különben a helye szerint (kategoriak.json besorolatlan_tipusa), különben BESOROLATLAN."""
     szabalyok = szabalyok or alap_szabalyok()
     b = b or besorol(j, szabalyok)
     kat = {k["kod"]: k for k in szabalyok["kategoriak"]}
-    if b["kategoria"]:
-        return kat[b["kategoria"]].get("tipus", b["kategoria"]), b["indok"]
+    if b["kategoriak"]:
+        tipusok = dict.fromkeys(kat[k].get("tipus", k) for k, _ in b["kategoriak"])
+        return "+".join(tipusok), "; ".join(dict.fromkeys(i for _, i in b["kategoriak"] if i))
     if b["majdnem"]:
         kod, indok = b["majdnem"][0]
         return kat[kod].get("tipus", kod), f"besorolatlan, majdnem {kat[kod]['nev']} ({indok})"
@@ -283,4 +285,5 @@ def dokumentumtipus(j, szabalyok=None, b=None):
 
 
 def tipus_nev(tipus):
-    return next((k["nev"] for k in alap_szabalyok()["kategoriak"] if k["kod"] == tipus), tipus.capitalize())
+    nev = {k["kod"]: k["nev"] for k in alap_szabalyok()["kategoriak"]}
+    return " + ".join(nev.get(t, t.capitalize()) for t in tipus.split("+"))

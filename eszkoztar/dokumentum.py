@@ -143,10 +143,11 @@ class Dokumentum:
             from eszkoztar.jellemzok import alap, tartalmi
             tipus = dokumentumtipus({**alap(self.path, self.fajl), **tartalmi(self, self.path)})
         self.tipus, self.tipus_indok = tipus
+        self.tipusok = self.tipus.split("+")  # hibrid dokumentumnál több is
         self.azonosito = self.fejlec("azonosito")
         self.verzio = self.fejlec("verzio")
         self.gazda = self.fejlec("gazda")
-        if self.tipus not in SZABALYZATOK:  # folyamatdokumentum: a módosítás dátuma (fejléc, vagy a fájl metaadata)
+        if not set(self.tipusok) <= SZABALYZATOK:  # folyamatdokumentum: a módosítás dátuma (fejléc, vagy a fájl metaadata)
             self.datum, self.datum_forras = self.fejlec("modositva"), "fejléc"
             if not self.datum:
                 self.datum, self.datum_forras = self.modositva, "fájl metaadat"

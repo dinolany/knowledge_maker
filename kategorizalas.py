@@ -14,6 +14,7 @@ Kimenet (kimenet/): kategoriak.html (térkép + listák), kategoriak.csv (Excelb
 """
 import argparse
 import csv
+import functools
 import html
 import json
 import sys
@@ -57,16 +58,27 @@ def _nagy(meret, szabalyok):
     return meret > szabalyok.get("olvasas", {}).get("nagy_mb", 5) * 1024 * 1024
 
 
+@functools.lru_cache(maxsize=1)
+def _forrastipusok():
+    """A dokumentumtípusok, amelyek valamelyik kinyerő forrásai lehetnek (tudaselemek.json)."""
+    d = json.loads((HERE / "tudaselemek.json").read_text(encoding="utf-8"))
+    return {f["dokumentum_tipus"] for f in d["forrasok"].values()}
+
+
 def _csak_eleje(j, b, szabalyok):
     """Nagy fájl, amelyből a 3. lépés (kinyerés) csak az elejét nézi, és csak kontaktot, hivatkozást keres benne:
     (mód, ok), különben None. Ilyen, ha a kategóriája nagyban_eleje (pl. user guide), vagy besorolatlan.
     Mód: "eleje", vagy "kihagy", ha már a kategorizálás sem tudta elolvasni (nem próbáljuk újra)."""
     if not _nagy(j["meret"], szabalyok):
         return None
-    k = next((k for k in szabalyok["kategoriak"] if k["kod"] == b["kategoria"]), None)
-    if k and not k.get("nagyban_eleje"):
+    igaz = {k for k, _ in b["kategoriak"]}
+    kat = [k for k in szabalyok["kategoriak"] if k["kod"] in igaz]
+    # hibrid: ha van köztük olyan, amelyiket nagyban is végig kell olvasni (pl. folyamatleírás), akkor végigolvassuk
+    if kat and (not any(k.get("nagyban_eleje") for k in kat)
+                or any(not k.get("nagyban_eleje") and k.get("tipus", k["kod"]) in _forrastipusok() for k in kat)):
         return None
-    return "kihagy" if j["hiba"] else "eleje", f"{j['meret'] / 1048576:.0f} MB, {k['nev'] if k else 'besorolatlan'}"
+    return ("kihagy" if j["hiba"] else "eleje",
+            f"{j['meret'] / 1048576:.0f} MB, {' + '.join(k['nev'] for k in kat) or 'besorolatlan'}")
 
 
 def felmeres(mappa, cfg, szabalyok, tar_ut=None, ujra=False, csak_nagy=False):
@@ -123,12 +135,11 @@ def kategorizal(jell, szabalyok, objektumlista=()):
     bes = [besorol(j, szabalyok) for j in jell]
     kat, hibrid = {k: [] for k in nev}, {}
     for i, b in enumerate(bes):
-        if b["kategoria"]:
-            kat[b["kategoria"]].append(i)
-            if b["tovabbi"]:
-                kodok = [b["kategoria"]] + [k for k, _ in b["tovabbi"]]
-                hibrid.setdefault(" + ".join(nev[k] for k in kodok), []).append(i)
-    maradek = [i for i, b in enumerate(bes) if not b["kategoria"]]
+        for k, _ in b["kategoriak"]:  # a hibrid mindegyikbe beletartozik
+            kat[k].append(i)
+        if len(b["kategoriak"]) > 1:
+            hibrid.setdefault(" + ".join(nev[k] for k, _ in b["kategoriak"]), []).append(i)
+    maradek = [i for i, b in enumerate(bes) if not b["kategoriak"]]
     vek = vektorok(jell)
     csoportok, kilogok = [], []
     for t in csoportosit([vek[i] for i in maradek], szabalyok.get("klaszter", {}).get("hasonlosag", 0.35)):
@@ -151,6 +162,12 @@ def _kinyeresi(e, fajl):
     return "" if t == BESOROLATLAN else tipus_nev(t)
 
 
+def _indok(e, b):
+    """Miért ez a kategóriája; hibridnél kategóriánként."""
+    kt = b["kategoriak"]
+    return kt[0][1] if len(kt) == 1 else "; ".join(f"{e['nev'][k]}: {m}" for k, m in kt)
+
+
 def csoport_nev(cs):
     k = cs["kozos"]
     return ", ".join(k["nev"][:3] or k["cimsorok"][:2] or k["szerkezet"][:2]) or "vegyes"
@@ -162,14 +179,14 @@ def csv_ir(e, path, cfg):
     csoport.update({k["tagok"][0]: "kilógó" for k in e["kilogok"]})
     with open(path, "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["fájl", "terület", "objektum típusa", "objektum", "kategória", "biztos?", "miért", "más kategória is igaz", "majdnem", "csoport (besorolatlan)",
+        w.writerow(["fájl", "terület", "objektum típusa", "objektum", "kategória", "biztos?", "miért", "hibrid", "majdnem", "csoport (besorolatlan)",
                     "formátum", "méret (MB)", "oldal", "van benne RACI", "van benne folyamatábra", "olvasási hiba", "nagy: a kinyerésnél", "típus a kinyerésnél"])
         for i, (j, b) in enumerate(zip(e["jell"], e["bes"])):
             jel = j.get("jelek", {})
             o = e["obj"][i]
-            sor = [j["fajl"], fajl_terulete(j["fajl"], cfg), o["tipus"] if o else "", objektum_nev(o) if o else "", e["nev"].get(b["kategoria"], "BESOROLATLAN"),
-                   "" if not b["kategoria"] else "csak a név alapján" if b["bizonytalan"] else "igen", b["indok"],
-                   ", ".join(e["nev"][k] for k, _ in b["tovabbi"]), "; ".join(e["nev"][k] for k, _ in b["majdnem"]),
+            sor = [j["fajl"], fajl_terulete(j["fajl"], cfg), o["tipus"] if o else "", objektum_nev(o) if o else "", " + ".join(e["nev"][k] for k, _ in b["kategoriak"]) or "BESOROLATLAN",
+                   "" if not b["kategoriak"] else "csak a név alapján" if b["bizonytalan"] else "igen", _indok(e, b),
+                   "igen" if len(b["kategoriak"]) > 1 else "", "; ".join(e["nev"][k] for k, _ in b["majdnem"]),
                    csoport.get(i, ""), j["formatum"], f"{j['meret'] / 1048576:.2f}".replace(".", ","),
                    str(j.get("oldalak") or ""), "igen" if jel.get("raci") else "", "igen" if jel.get("abra") else "",
                    j["hiba"] or "", {"eleje": "csak az eleje", "kihagy": "kimarad"}.get(e["nagyok"].get(j["fajl"], ("",))[0], ""), _kinyeresi(e, j["fajl"])]
@@ -192,11 +209,10 @@ def html_ir(e, path, forras, cfg):
 
     def jegyzetek(j, b):
         jegyzet = ["csak a név alapján"] if b["bizonytalan"] else []
-        jegyzet += [f"igaz még: {e['nev'][k]} ({m})" for k, m in b["tovabbi"]]
-        jegyzet += [f"majdnem {e['nev'][k]}; {m}" for k, m in b["majdnem"] if not b["kategoria"]]
+        jegyzet += [f"majdnem {e['nev'][k]}; {m}" for k, m in b["majdnem"] if not b["kategoriak"]]
         if j["hiba"]:
             jegyzet.append("nem olvasható: " + j["hiba"])
-        if not b["kategoria"] and _kinyeresi(e, j["fajl"]):
+        if not b["kategoriak"] and _kinyeresi(e, j["fajl"]):
             jegyzet.append(f"a kinyerésnél átmenetileg: {_kinyeresi(e, j['fajl'])}")
         if j["fajl"] in e["nagyok"]:
             jegyzet.append("NAGY: " + ("a kinyerésből kimarad" if j["hiba"] else
@@ -206,7 +222,7 @@ def html_ir(e, path, forras, cfg):
     def sor(i):
         j, b = e["jell"][i], e["bes"][i]
         mappa, _, fnev = j["fajl"].rpartition("/")
-        return (f'<tr class="d"><td>{h(fnev)}<div class="m">{h(mappa)}</div></td><td>{h(b["indok"])}'
+        return (f'<tr class="d"><td>{h(fnev)}<div class="m">{h(mappa)}</div></td><td>{h(_indok(e, b))}'
                 + "".join(f'<div class="f">{h(x)}</div>' for x in jegyzetek(j, b))
                 + f'</td><td class="n">{j.get("oldalak") or "–"}</td><td class="n">{j["meret"] / 1048576:.1f}</td></tr>')
 
@@ -222,10 +238,10 @@ def html_ir(e, path, forras, cfg):
         mappa, _, fnev = j["fajl"].rpartition("/")
         kz = kozel_nev.get(p["i"])
         p["f"] = [fnev, mappa]
-        p["m"] = [f"{e['nev'][b['kategoria']]}: {b['indok']}" if b["kategoria"] else "Besorolatlan"] + jegyzetek(j, b) \
+        p["m"] = ([f"{e['nev'][k]}: {m}" for k, m in b["kategoriak"]] or ["Besorolatlan"]) + jegyzetek(j, b) \
             + ([f"leginkább erre hasonlít: {kz[0]} ({kz[1]:.2f})"] if kz else [])
         del p["i"]
-    n, bn = len(e["jell"]), sum(len(v) for v in e["kat"].values())
+    n, bn = len(e["jell"]), sum(bool(b["kategoriak"]) for b in e["bes"])
     nincs = "<p>Nincs ilyen.</p>"
     r = [f'<!DOCTYPE html><html lang="hu"><meta charset="utf-8"><title>Dokumentumkategóriák</title><style>{_STILUS}{terkep.STILUS}{matrix.STILUS}</style>',
          f"<h1>Dokumentumkategóriák</h1><p>{n} fájl, ebből {bn} besorolva, {n - bn} besorolatlan. "
@@ -237,7 +253,7 @@ def html_ir(e, path, forras, cfg):
     ures = [e["nev"][k] for k, idx in e["kat"].items() if not idx]
     if ures:
         r.append(f'<p class="m">Nincs benne fájl: {h(", ".join(ures))}.</p>')
-    r.append('<h2>Hibridek</h2><p class="m">Több kategória is igaz rájuk. A fenti listában az elsőnél szerepelnek.</p>')
+    r.append('<h2>Hibridek</h2><p class="m">Több kategória is igaz rájuk, egyenrangúan. A fenti listában mindegyik kategóriájuknál szerepelnek.</p>')
     r += [blokk(k, idx) for k, idx in e["hibridek"].items()] or [nincs]
     r.append('<h2>Besorolatlan: hasonló fájlok csoportjai</h2><p class="m">Egyik kategória sem igaz rájuk, de egymásra '
              "hasonlítanak: ezekből lehet új kategória.</p>")
@@ -266,15 +282,15 @@ def kiir(e):
     print(f"{len(e['jell'])} fájl\n")
     for k, idx in e["kat"].items():
         print(f"  {e['nev'][k]:<42} {len(idx):>5}")
-    print(f"  {'BESOROLATLAN':<42} {sum(b['kategoria'] is None for b in e['bes']):>5}")
+    print(f"  {'BESOROLATLAN':<42} {sum(not b['kategoriak'] for b in e['bes']):>5}")
     if e["objektumok"]:
         print(f"\nEgyik objektumhoz sem tartozó fájl: {sum(o is None for o in e['obj'])}")
-    atm = Counter(_kinyeresi(e, j["fajl"]) for j, b in zip(e["jell"], e["bes"]) if not b["kategoria"])
+    atm = Counter(_kinyeresi(e, j["fajl"]) for j, b in zip(e["jell"], e["bes"]) if not b["kategoriak"])
     if atm:
         print("A besorolatlanok a kinyerésnél, átmenetileg: "
               + ", ".join(f"{t or 'nem keresünk bennük'}: {n}" for t, n in atm.most_common()))
     if e["hibridek"]:
-        print("\nHibridek (több kategória is igaz):")
+        print("\nHibridek (több kategória is igaz, a fenti számokban mindegyiknél benne vannak):")
         for k, idx in e["hibridek"].items():
             print(f"  {len(idx):>4}  {k}")
     if e["csoportok"]:
