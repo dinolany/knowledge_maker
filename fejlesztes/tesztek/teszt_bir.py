@@ -111,14 +111,14 @@ def mintak(src):
     docx(sz / "SZ-004_Leltár" / "SZ-004 Leltár.docx", "Leltár", fejlec("", hataly="2020. március 1.", kivul="2024-12-31-től"))
     # UT, az SZ mappájában a saját mappájával; IE; egy UT-fájl, amelyhez nincs mappa
     docx(sz / "SZ-001_Beszerzési szabályzat" / "UT-034_Raktári kiadás" / "UT-034 Raktári kiadás.docx", "Raktári kiadás",
-         [["Verzió", "Hatályba lépés", "Hatályon kívül helyezés"], ["1", "2025.01.01.", "-"]], "# 4. Mellékletek",
+         [["Verzió", "Hatályba lépés", "Hatályon kívül helyezés"], ["1", "2025.01.01.", "-"]], [["BIR gazda", "Név, munkakör"], ["", "Raktári Réka, raktárvezető"]], "# 4. Mellékletek",
          [["Melléklet", "Megnevezés", "Fájl / kód"], ["1-es számú melléklet", "", ""], ["2-es sz. melléklet", "Átvételi lap", "FO-0123"],
           ["SZ-001 1. számú melléklet", "", ""], ["", "Készletív", "raktari_keszlet"], ["", "Elkallódott", "QX-77"], ["", "Kétértelmű", "kozos_resz"]])
     u = sz / "SZ-001_Beszerzési szabályzat" / "UT-034_Raktári kiadás"
     for n in ("UT-034_1_szamu_melleklet.xlsx", "FO_123 lap.pdf", "raktari_keszlet_2025_v3.xlsx", "kozos_resz A.xlsx", "kozos_resz B.xlsx"):
         fajl(u / n)
     docx(src / "02_Szabályzat landscape - BIR" / "IE" / "IE-7_Beléptetés" / "IE-7 Beléptetés.docx", "Beléptetés",
-         [["Hatályon kívül helyezett szabályzat", "SZ-777, 2019.01.01."], ["Verzió", "2", "Hatálybalépés dátuma:", "", "Hatályon kívül helyezés dátuma:", "01.02.2026"]],
+         [["Hatályon kívül helyezett szabályzat", "SZ-777, 2019.01.01."], ["Verzió", "2", "Hatálybalépés dátuma:", "", "Hatályon kívül helyezés dátuma:", "01.02.2026"], ["BIR gazda", "Porta Pál, biztonsági vezető"]],
          "Porta: porta@pelda.hu, https://belepes.pelda.hu/kartya",
          "# Mellékletek", [["SZ-005-M02", "Belépőkártya"], ["UT-034", "Raktár"]])
     fajl(src / "03_Egyéb" / "SZ-005-M02 kártya.pdf")
@@ -128,7 +128,41 @@ def mintak(src):
     docx(sz / "SZ-003_Iratkezelés" / "UT-099 Árva utasítás.docx", "Árva", "# Mellékletek", [["1. számú melléklet", "Árva lap"]])
 
 
+def gazda_tablak():
+    """A „Név, munkakör” felirat minden elrendezésben kimarad: [(eset, táblázat, [(név, pozíció)])]."""
+    kp = [("Kiss Péter", "beszerzési vezető")]
+    v = ["Jóváhagyó", "Nagy Vezér"]
+    return [
+        ("felirat, alatta a cellában az adat", [["BIR gazda", "Név, munkakör\nKiss Péter, beszerzési vezető"], v], kp),
+        ("egy sorban a felirattal (PDF)", [["BIR gazda", "Név, munkakör Kiss Péter, beszerzési vezető"], v], kp),
+        ("felirat, az adat a következő sorban", [["BIR gazda", "Név, munkakör"], ["", "Kiss Péter, beszerzési vezető"], v], kp),
+        ("ugyanez két oszlopban", [["BIR gazda", "Név", "Munkakör"], ["", "Kiss Péter", "beszerzési vezető"], [*v, ""]], kp),
+        ("két gazda a felirat alatt", [["BIR gazda", "Név, munkakör"], ["", "Kiss Péter, beszerzési vezető"], ["", "Bíró Anna, jogász"], v], [*kp, ("Bíró Anna", "jogász")]),
+        ("fejléc-sor, alatta felirat, alatta az adat", [["BIR gazda", "Jóváhagyó"], ["Név, munkakör", "Név, munkakör"], ["Kiss Péter, beszerzési vezető", "Nagy Vezér, igazgató"]], kp),
+        ("címkézett sorok", [["BIR gazda", "Név: Kiss Péter\nMunkakör: beszerzési vezető"], v], kp),
+        ("címkézett cellák egymás alatt", [["BIR gazda", "Név:", "Kiss Péter"], ["", "Munkakör:", "beszerzési vezető"], [*v, ""]], kp),
+        ("két gazda egy sorban, munkakörrel", [["BIR gazda", "Kiss Péter, beszerzési vezető / Bíró Anna, jogász"], v], [*kp, ("Bíró Anna", "jogász")]),
+        ("vesszős munkakör", [["BIR gazda", "Név, munkakör\nKiss Péter, IT, biztonsági vezető"]], [("Kiss Péter", "IT, biztonsági vezető")]),
+        ("nincs felismerhető név: a teljes cella", [["BIR gazda", "Név, munkakör\nNagyné K. Éva, HR vezető"], v], [("Nagyné K. Éva, HR vezető",) * 2]),
+        ("csak felirat: nincs gazda", [["BIR gazda", "Név, munkakör"], v], []),
+        ("Bíró nem címke", [["BIR gazda", "Bíró Anna"], v], [("Bíró Anna", None)])]
+
+
+def gazda_teszt():
+    sys.path.insert(0, str(GYOKER))
+    from eszkoztar import Dokumentum
+    from kinyerok.birgazda import Birgazda
+    cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as t:
+        for i, (eset, tabla, var) in enumerate(gazda_tablak()):
+            f = Path(t) / f"SZ-{i}.docx"
+            docx(f, "Cím", tabla)
+            kapott = [(j.ertek[0]["nev"] or j.ertek[0]["megnevezes"], j.ertek[0]["pozicio"]) for j in Birgazda({}, {}).gazda(Dokumentum(f, cfg))]
+            chk("gazda: " + eset, kapott == var, kapott)
+
+
 def main():
+    gazda_teszt()
     tmp = Path(sys.argv[sys.argv.index("--megtart") + 1] if "--megtart" in sys.argv else tempfile.mkdtemp(prefix="bir_"))
     shutil.rmtree(tmp, ignore_errors=True)
     src, db, ki = tmp / "forras", tmp / "t.db", tmp / "kimenet"
@@ -158,7 +192,8 @@ def main():
         chk("gazda: két gazda egy cellában; a sor többi címkéje nem számít; a régi változaté nem keveredik bele",
             sorted(x[0] for x in gazda.get("SZ-002", [])) == ["Tóth Béla", "Varga Éva"], gazda.get("SZ-002"))
         chk("gazda: csak pozíció", [x[1] for x in gazda.get("SZ-003", [])] == ["Irattári osztályvezető"], gazda.get("SZ-003"))
-        chk("gazda: csak az SZ-nél keressük", not {"UT-034", "IE-7"} & set(gazda), gazda)
+        chk("gazda: az UT-ban és az IE-ben is", gazda.get("UT-034") == [("Raktári Réka", "raktárvezető", None, B)]
+            and gazda.get("IE-7") == [("Porta Pál", "biztonsági vezető", None, B)], gazda)
         con = sqlite3.connect(db)
         d = {f.rsplit("/", 1)[-1]: x for f, *x in con.execute("SELECT fajl, datum, datum_forras, verzio FROM forrasdokumentum")}
         con.close()
@@ -234,7 +269,7 @@ def main():
             not any(t["kod"].startswith("bir") for t in ful["folyamatok"]["tipusok"]) and all(t["kod"].startswith("bir") for t in ful["szabalyzatok"]["tipusok"])
             and all(not t["tipus"].startswith("bir") for f in ful["folyamatok"]["objektumok"] for t in f["tudaselemek"])
             and len(ful["folyamatok"]["objektumok"]) == 1 and all(e["kapcsolatok"] for e in g["elemek"]), ful["folyamatok"]["tipusok"])
-        chk("gráf: az UT-nál és az IE-nél nincs gazda típus", all(len(o["tudaselemek"]) == (5 if o["csoport"] == "SZ" else 4) for o in szab))
+        chk("gráf: az SZ-nél, az UT-nál és az IE-nél ugyanaz az öt típus", all(len(o["tudaselemek"]) == 5 for o in szab))
         chk("gráf: a hatály a szabályzatnál", t1["birhataly"]["ertek_szoveg"] == "Hatályba lépés: 2025.01.01.\nHatályon kívül helyezés: nincs megadva", t1["birhataly"])
         chk("a kimenetben nincs abszolút útvonal", str(tmp.resolve()).replace("\\", "/").lower() not in (ki / "tudasgraf.html").read_text(encoding="utf-8").lower())
         tb = (ki / "tudasbazis.html").read_text(encoding="utf-8")
