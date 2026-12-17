@@ -161,16 +161,31 @@ def szabaly_teszt(tmp):
     """Az újabb kategóriaszabályok és a kihagyott mappák."""
     src = tmp / "szt"
     pl, sec = "01_X Process Landscape/1.1_Próba/1.1_Csatolmányok/", "03_EDTHU CSLC landscape/"
+    fl, um = "Folyamatleírás", "Utasítás melléklet"
     mell, ug, url, jk = "Szabályzat melléklet", "User guide", "Kérvény / űrlap", "Jegyzőkönyv"
     vart = {
         pl + "Community call 12.docx": jk, pl + "Meeting minutes.docx": jk,
-        "X/Beszerzési szabályzat 3. számú melléklet.docx": mell, "X/Utazási utasítás 1. számú melléklete.docx": mell,
+        "X/Beszerzési szabályzat 3. számú melléklet.docx": mell, "X/Utazási utasítás 1. számú melléklete.docx": um,
         "X/SZ-012 függelék.docx": mell, "X/SZ-012_csatolmány.docx": mell, "02_BIR/SZ/SZ-9_X/2. melléklet.docx": mell,
-        "X/SZ-013 szabályzat mellékletekkel.docx": "SZ (szabályzat)", pl + "Folyamat melléklet.docx": "BESOROLATLAN",
+        "X/SZ-013 szabályzat mellékletekkel.docx": "SZ (szabályzat)", pl + "Folyamat melléklet.docx": fl,
         sec + "CIS/CIS_Windows_Benchmark v2 configuration guide.docx": "CIS (security benchmark)", sec + "Cisco leírás.docx": "BESOROLATLAN",
         pl + "CIS leírás.docx": "BESOROLATLAN", pl + "Kapcsolódó információk.docx": ug, pl + "Hasznos linkek.docx": ug,
         pl + "Lépéslista.docx": ug, pl + "Igénylés lépései.docx": ug, pl + "Próba folyamatleírás lépések.docx": f"{ug} + Folyamatleírás",
-        "X/Információbiztonság.docx": "BESOROLATLAN", pl + "Levélsablon.docx": url, pl + "One pager sablon.docx": f"One pager + {url}",
+        "X/Információbiztonság.docx": "BESOROLATLAN",
+        pl + "JOGKERO lap.docx": url, pl + "Szerver jogkérés.xlsx": url, pl + "AdminJogKérő.pdf": url,
+        pl + "Process Manual.docx": f"{ug} + {fl}", pl + "Portal manual_v2.pdf": ug, pl + "Coding Guidelines.docx": ug, pl + "Manuális rögzítés.docx": "BESOROLATLAN",
+        pl + "Számlázási folyamat.docx": fl, pl + "BESZERZES FOLYAMATA.pdf": fl, pl + "Munkafolyamat v3.docx": fl,
+        pl + "Folyamatos mentés.docx": "BESOROLATLAN", pl + "Folyamatlista.docx": "BESOROLATLAN", pl + "Leltár folyamat.xlsx": "BESOROLATLAN",
+        pl + "Leltár folyamat 2026-01-02.docx": jk, pl + "Leltár folyamat ábra.docx": f"{fl} + Önálló folyamatábra",
+        "X/UT-034 2. számú melléklet.docx": um, "X/UT-PU-035 csatolmány.pdf": um, "02_BIR/SZ/SZ-9_X/UT-036 Y/7. melléklet.xlsx": um,
+        "02_BIR/SZ/SZ-9_X/UT-036 Y/Mellékletek/jegyzék.docx": um, "X/UT-037 Rend.docx": "UT (szabályzat alatti)",
+        "X/IE-5 8. melléklet.docx": mell, "X/UT-038 szabályzat melléklet.docx": f"{mell} + {um}",
+        "02_BIR/SZ/SZ-9_X/Mellékletek/lista.docx": mell, "02_BIR/SZ/SZ-9_X/4. sz melléklet.xlsx": mell, "X/BIR 5. melléklet.docx": mell,
+        "02_BIR/SZ/SZ-9_X/Nyilatkozás_alairt.pdf": mell, "X/Rend - ALÁÍRT (2).docx": mell, "X/Aláírt példány leírása.docx": "BESOROLATLAN",
+        "X/SZ-014 Rend aláírt.pdf": f"{mell} + SZ (szabályzat)", "X/SZ-015 Rend 2026-01-02.docx": "SZ (szabályzat)",
+        pl + "Számla folyamatleírás 2026-01-02.docx": jk, pl + "Egyeztetés 20260102.docx": jk,
+        pl + "Számla folyamatleírás 2022.docx": "Folyamatleírás", pl + "A folyamat célja.docx": "Folyamatleírás",
+        pl + "Célos.docx": "Folyamatleírás", pl + "Célcímkés.docx": "Folyamatleírás", pl + "Levélsablon.docx": url, pl + "One pager sablon.docx": f"One pager + {url}",
         pl + "Template - jegyzőkönyv 20260101.xlsx": f"{jk} + {url}", pl + "Sablonkezelés folyamatleírás.docx": "Folyamatleírás",
         pl + "Szabadságkérelem.xlsx": "BESOROLATLAN",
         pl + "Üzemeltetési kézikönyv.docx": ug, pl + "VPN access.docx": ug, pl + "Számlázás részletes leírás.docx": f"{ug} + Folyamatleírás",
@@ -182,7 +197,8 @@ def szabaly_teszt(tmp):
         "02_BIR/SZ/SZ-7_X/SZ-7 Jogosultság kérése.docx": f"{url} + SZ (szabályzat)", sec + "ISS/1_X/ISS-1 Access control.docx": f"{ug} + ISS (security irányelv)",
         pl + "Részletes leírás/Számla leírás.docx": "BESOROLATLAN"}
     for rel in vart:
-        docx(src / rel, "Valami", "Szöveg.", oldal=1 if "One" in rel else 5)
+        tobbi = {"Célos": ["# 1. A folyamat célja"], "Célcímkés": ["Folyamat célja: gyorsítás"]}.get(Path(rel).stem, [])
+        docx(src / rel, "Valami", "Szöveg.", *tobbi, oldal=1 if "One" in rel else 5)
     kimarad = ["99_Archív/a.docx", "99_Archív/mély/01_Y Process Landscape/2_Z/2_Csatolmányok/b.docx", pl + "Régi/c.docx", "X/Titok/d.docx"]
     marad = [pl + "Archív/e.docx", "Titok/f.docx"]
     for rel in kimarad + marad:

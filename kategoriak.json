@@ -1,5 +1,5 @@
 {
-  "_leiras": "A dokumentumkategóriák igaz/hamis feltételei (py kategorizalas.py). Ha több kategória is igaz, a fájl mindegyikbe beletartozik (hibrid): egyik sem erősebb a másiknál. Egy kategória igaz, ha a 'kell' minden feltétele igaz, a 'jelek' közül legalább 'legalabb' (alapból 1) igaz, és a 'kizarja' egyike sem. A feltételek: eszkoztar/kategoria.py. Szavaknál egész szó számít; a * a szó elején / végén bármi (*kérelem* ~ szabadságkérelem), a # a végén szám (form# ~ form, form2). Az @név a 'listak' egy listája. nagyban_eleje: az ilyen fájlt 'nagy_mb' felett a kinyerők csak az elejét nézik (a besorolatlan nagy fájlnak is). majdnem: false: ne jelezze, ha csak egy része igaz (pl. csak a mappája stimmel). tipus: ha más a kategória és a kinyerők dokumentumtípusa (tudaselemek.json forrasok). besorolatlan_tipusa: átmeneti szabály: a kinyerők minek tekintsék a besorolatlan fájlt a helye szerint (az első illeszkedő minta); ami egyikre sem illik, abból nem nyerünk ki semmit.",
+  "_leiras": "A dokumentumkategóriák igaz/hamis feltételei (py kategorizalas.py). Ha több kategória is igaz, a fájl mindegyikbe beletartozik (hibrid): egyik sem erősebb a másiknál. Egy kategória igaz, ha a 'kell' minden feltétele igaz, a 'jelek' közül legalább 'legalabb' (alapból 1) igaz, és a 'kizarja' egyike sem. A feltételek: eszkoztar/kategoria.py. Szavaknál egész szó számít; a * a szó elején / végén bármi (*kérelem* ~ szabadságkérelem), a # a végén szám (form# ~ form, form2), a $ a név vége (aláírt$). Az @név a 'listak' egy listája. nagyban_eleje: az ilyen fájlt 'nagy_mb' felett a kinyerők csak az elejét nézik (a besorolatlan nagy fájlnak is). majdnem: false: ne jelezze, ha csak egy része igaz (pl. csak a mappája stimmel). tipus: ha más a kategória és a kinyerők dokumentumtípusa (tudaselemek.json forrasok). besorolatlan_tipusa: átmeneti szabály: a kinyerők minek tekintsék a besorolatlan fájlt a helye szerint (az első illeszkedő minta); ami egyikre sem illik, abból nem nyerünk ki semmit.",
   "besorolatlan_tipusa": {
     "bic_abra": ["*Process Landscape/*.xlsx", "*Process Landscape/*.vsdx", "*Process Landscape/*.html", "*Process Landscape/*.htm"],
     "folyamatleiras": ["*Process Landscape/*"]
@@ -7,11 +7,13 @@
   "listak": {
     "user_guide_szavak": ["user guide*", "user manual*", "userguide*", "quick guide*", "quick reference*", "how to", "howto", "*kézikönyv*", "felhasználói útmutató*", "használati útmutató*", "*segédlet*", "*oktatóanyag*", "oktató anyag*", "oktatási anyag*"],
     "admin_szavak": ["admin guide*", "administrator guide*", "installation*", "setup", "setup guide*", "configuration guide*", "telepítési*", "beállítási*", "konfigurációs*"],
-    "user_guide_nevek": ["access", "acces", "információk", "hasznos információ*", "hasznos link*", "linkek", "linkgyűjtemény*", "useful link*", "useful info*", "*lépéslista*", "*lépéslisták*", "lépések", "lépései", "részletes leírás*"],
-    "folyamatleiras_szavak": ["*folyamatleírás*", "*folyamat leírás*", "*folyamat részletes leírás*", "*folyamatának leírás*", "process description*"],
-    "urlap_nevek": ["form#", "request form*", "*feladása", "igénylő", "igénylő útmutató*", "igénylési útmutató*", "kitöltési*", "jogosultság* kér*", "jogosultságkér*", "jogosultság* igénylése", "jogosultságigénylése", "jogosultságigénylő*", "hozzáférés* kér*", "hozzáféréskér*", "hozzáférés* igénylése", "hozzáférésigénylése", "hozzáférésigénylő*", "access request*"],
+    "user_guide_nevek": ["manual", "manuals", "guideline*", "access", "acces", "információk", "hasznos információ*", "hasznos link*", "linkek", "linkgyűjtemény*", "useful link*", "useful info*", "*lépéslista*", "*lépéslisták*", "lépések", "lépései", "részletes leírás*"],
+    "folyamatleiras_szavak": ["*folyamatleírás*", "*folyamat leírás*", "*folyamat részletes leírás*", "*folyamatának leírás*", "process description*", "process manual*"],
+    "urlap_nevek": ["form#", "*jogkér*", "jog kér*", "request form*", "*feladása", "igénylő", "igénylő útmutató*", "igénylési útmutató*", "kitöltési*", "jogosultság* kér*", "jogosultságkér*", "jogosultság* igénylése", "jogosultságigénylése", "jogosultságigénylő*", "hozzáférés* kér*", "hozzáféréskér*", "hozzáférés* igénylése", "hozzáférésigénylése", "hozzáférésigénylő*", "access request*"],
     "sablon_szavak": ["minta", "mintája", "*sablon", "*sablonok", "*sablonja", "template", "templates"],
-    "melleklet_szavak": ["melléklet", "mellékletek", "melléklete", "függelék", "függelékek", "függeléke", "*csatolmány", "*csatolmányok"],
+    "folyamat_nevek": ["*folyamat", "*folyamata"],
+    "ut_mappa_vagy_nev": ["UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*", "*/UT[-_ ]*[0-9]*/*"],
+    "melleklet_szavak": ["*melléklet", "mellékletek", "melléklete", "függelék", "függelékek", "függeléke", "*csatolmány", "*csatolmányok"],
     "nem_tartalombol": ["*szabályzat*", "policy", "*folyamatleírás*", "*jegyzőkönyv*"],
     "utmutato_jelek": [
       { "jel": "szamozott_lepesek" },
@@ -27,15 +29,24 @@
     },
     {
       "kod": "jegyzokonyv", "nagyban_eleje": true, "nev": "Jegyzőkönyv",
-      "kell": [{ "nev_cim": ["meeting minutes*", "minutes", "mom", "meeting notes*", "community call*", "*jegyzőkönyv*", "*emlékeztető*"] }],
       "jelek": [
-        { "nev": ["meeting minutes*", "community call*"] },
-        { "teljes_datum": true },
-        { "legalabb": 2, "ezekbol": [
-          { "szoveg": ["résztvevők*", "jelenlévők*", "attendees", "participants"] },
-          { "szoveg": ["napirend*", "agenda"] },
-          { "szoveg": ["döntések*", "határozatok*", "decisions"] },
-          { "szoveg": ["teendők*", "feladatok*", "action items", "next steps"] }
+        { "mind": [
+          { "nev_cim": ["meeting minutes*", "minutes", "mom", "meeting notes*", "community call*", "*jegyzőkönyv*", "*emlékeztető*"] },
+          { "legalabb": 1, "ezekbol": [
+            { "nev": ["meeting minutes*", "community call*"] },
+            { "teljes_datum": true },
+            { "legalabb": 2, "ezekbol": [
+              { "szoveg": ["résztvevők*", "jelenlévők*", "attendees", "participants"] },
+              { "szoveg": ["napirend*", "agenda"] },
+              { "szoveg": ["döntések*", "határozatok*", "decisions"] },
+              { "szoveg": ["teendők*", "feladatok*", "action items", "next steps"] }
+            ] }
+          ] }
+        ] },
+        { "mind": [
+          { "datum_nevben": true },
+          { "nem": { "nev": ["*szabályzat*", "*utasítás*", "*melléklet*", "*függelék*", "*csatolmány*", "aláírt$"] } },
+          { "nem": { "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*", "IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*", "ISS[-_ ]*[0-9]*", "*[-_ ]ISS[-_][0-9]*", "CSD[-_ ]*[0-9]*", "*[-_ ]CSD[-_][0-9]*", "*BIR/*"] } }
         ] }
       ],
       "kizarja": [
@@ -47,13 +58,23 @@
       "kell": [{ "mind": [{ "ut": ["*CSLC*/*"] }, { "ut": ["CIS[-_ .0-9]*"] }] }]
     },
     {
-      "kod": "szabalyzat_melleklet", "nev": "Szabályzat melléklet", "majdnem": false, "formatumok": ["pdf", "docx", "doc"],
-      "kell": [
-        { "nev": "@melleklet_szavak" },
-        { "legalabb": 1, "ezekbol": [
-          { "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*", "IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*", "*BIR/*"] },
-          { "nev": ["*szabályzat*", "*utasítás*"] }
-        ] }
+      "kod": "szabalyzat_melleklet", "nev": "Szabályzat melléklet", "majdnem": false,
+      "jelek": [
+        { "mind": [{ "ut": ["*BIR/*melléklet*/*", "*BIR/*függelék*/*"] }, { "nem": { "ut": "@ut_mappa_vagy_nev" } }] },
+        { "mind": [{ "ut": ["*BIR/*"] }, { "nev": "@melleklet_szavak" }, { "nem": { "ut": "@ut_mappa_vagy_nev" } }] },
+        { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": ["aláírt$"] }] },
+        { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": "@melleklet_szavak" }, { "nev": ["*szabályzat*"] }] },
+        { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": "@melleklet_szavak" }, { "nem": { "ut": "@ut_mappa_vagy_nev" } },
+          { "legalabb": 1, "ezekbol": [{ "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*"] }, { "nev": ["bir"] }] }] }
+      ]
+    },
+    {
+      "kod": "utasitas_melleklet", "nev": "Utasítás melléklet", "majdnem": false,
+      "jelek": [
+        { "mind": [{ "ut": ["*BIR/*melléklet*/*", "*BIR/*függelék*/*"] }, { "ut": "@ut_mappa_vagy_nev" }] },
+        { "mind": [{ "ut": ["*BIR/*"] }, { "nev": "@melleklet_szavak" }, { "ut": "@ut_mappa_vagy_nev" }] },
+        { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": "@melleklet_szavak" },
+          { "legalabb": 1, "ezekbol": [{ "ut": "@ut_mappa_vagy_nev" }, { "nev": ["*utasítás*"] }] }] }
       ]
     },
     {
@@ -96,7 +117,7 @@
       "kell": [{ "min_mb": 5 }],
       "jelek": [
         { "nev_cim": "@user_guide_szavak" }, { "nev": "@user_guide_nevek" },
-        { "mind": [{ "nem": { "nev_cim": "@nem_tartalombol" } }, { "nem": { "nev_cim": "@admin_szavak" } }, { "legalabb": 2, "ezekbol": "@utmutato_jelek" }] }
+        { "mind": [{ "nem": { "nev_cim": "@nem_tartalombol" } }, { "nem": { "nev": "@folyamat_nevek" } }, { "nem": { "nev_cim": "@admin_szavak" } }, { "legalabb": 2, "ezekbol": "@utmutato_jelek" }] }
       ]
     },
     {
@@ -105,7 +126,7 @@
         { "nev_cim": "@user_guide_szavak" }, { "nev": "@user_guide_nevek" },
         { "ut": ["*oktató*/*", "*segédanyag*/*", "*segéd anyag*/*", "*segédlet*/*", "*útmutató*/*", "*kézikönyv*/*"] },
         { "mind": [{ "nem": { "nev_cim": "@admin_szavak" } }, { "nev_cim": ["*útmutató*", "guide"] }, { "legalabb": 1, "ezekbol": "@utmutato_jelek" }] },
-        { "mind": [{ "nem": { "nev_cim": "@nem_tartalombol" } }, { "nem": { "nev_cim": "@admin_szavak" } }, { "legalabb": 2, "ezekbol": "@utmutato_jelek" }] }
+        { "mind": [{ "nem": { "nev_cim": "@nem_tartalombol" } }, { "nem": { "nev": "@folyamat_nevek" } }, { "nem": { "nev_cim": "@admin_szavak" } }, { "legalabb": 2, "ezekbol": "@utmutato_jelek" }] }
       ],
       "kizarja_kategoria": ["nagy_segedlet"]
     },
@@ -137,7 +158,8 @@
     },
     {
       "kod": "folyamatleiras", "nev": "Folyamatleírás",
-      "kell": [{ "legalabb": 1, "ezekbol": [{ "nev_cim": "@folyamatleiras_szavak" }, { "nev": ["részletes leírás*"] }, { "ut": ["FL-*"] }] }]
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "nev_cim": "@folyamatleiras_szavak" }, { "nev": ["részletes leírás*"] }, { "mind": [{ "formatum": ["docx", "doc", "pdf", "pptx"] }, { "nev": "@folyamat_nevek" }] }, { "ut": ["FL-*"] }, { "nev_cim": ["*folyamat célja*"] }, { "cimsor": ["*folyamat célja*"] }, { "cimke": ["*folyamat célja*"] }] }],
+      "kizarja": [{ "datum_nevben": true }]
     },
     {
       "kod": "raci", "nev": "Önálló RACI",
@@ -145,7 +167,7 @@
     },
     {
       "kod": "bic_abra", "nev": "Önálló folyamatábra",
-      "jelek": [{ "jel": "csak_abra" }, { "nev": ["folyamatábra*"] }]
+      "jelek": [{ "jel": "csak_abra" }, { "nev": ["folyamatábra*", "folyamat ábra*"] }]
     }
   ],
   "klaszter": { "hasonlosag": 0.35 },

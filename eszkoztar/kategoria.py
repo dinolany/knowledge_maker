@@ -7,9 +7,11 @@ Egy feltétel eredménye: True | False | None (nem tudjuk: a fájl tartalma nem 
   {"nev_cim": [szavak]}        a fájlnévben vagy a címben
   {"szoveg": [szavak]}         a szövegben bárhol
   {"cimsor": [szavak]}         valamelyik fejezetcímben
+  {"cimke": [szavak]}          „Címke: érték” sor vagy táblázatfejléc
   {"cimsorok_mind": [címek]}   MINDEGYIK fejezetcím megvan (pontosan)
   {"ut": [minták]}             útvonalminta (dokumentum._illeszkedik): *BIR/*, FL-*
   {"teljes_datum": true}       év + hónap + nap a fájlnévben vagy a címben, valódi naptári dátum
+  {"datum_nevben": true}       ugyanez, csak a fájlnévben
   {"max_oldal": n}             legfeljebb n oldal / dia
   {"min_mb": n}                n MB-nál nagyobb
   {"jel": név}                 szerkezeti jel: lásd JEL_NEV
@@ -28,7 +30,7 @@ from eszkoztar.dokumentum import _illeszkedik
 JEL_NEV = {"szamozott_lepesek": "számozott lépések", "sok_kep": "sok kép", "kitoltendo": "kitöltendő részek",
            "raci": "RACI-tábla", "abra": "folyamatábra", "csak_raci": "RACI, más szöveg alig",
            "csak_abra": "folyamatábra, más szöveg alig"}
-KULCSOK = {"nev", "cim", "nev_cim", "szoveg", "cimsor", "cimsorok_mind", "ut", "teljes_datum", "max_oldal", "min_mb",
+KULCSOK = {"nev", "cim", "nev_cim", "szoveg", "cimsor", "cimsorok_mind", "ut", "teljes_datum", "datum_nevben", "cimke", "max_oldal", "min_mb",
            "jel", "ezekbol", "mind", "formatum", "nem"}
 _DATUMOK = [(re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)"), (1, 2, 3)),
             (re.compile(r"(?<!\d)(\d{4})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})(?!\d)"), (1, 2, 3)),
@@ -73,14 +75,15 @@ _mintak = {}
 
 def _szo_minta(szo):
     """'*kérelem*' -> regex a normalizált szövegre: egész szavak, a * a szó elején / végén bármi,
-    a # a végén szám lehet (form# ~ form, form2)."""
+    a # a végén szám lehet (form# ~ form, form2), a $ a név vége (utána legfeljebb szám, pl. másolat sorszáma)."""
     if szo not in _mintak:
         reszek = []
         for s in szo.split():
             n = norm(s).replace(" ", " +")
             if n:
                 reszek.append(("[a-z0-9]*" if s.startswith("*") else "") + n + ("[a-z0-9]*" if s.endswith("*") else "[0-9]*" if s.endswith("#") else ""))
-        _mintak[szo] = re.compile(r"(?<![a-z0-9])" + " +".join(reszek) + r"(?![a-z0-9])")
+        _mintak[szo] = re.compile(r"(?<![a-z0-9])" + " +".join(reszek)
+                                  + (r"(?: \d+)*(?= \||$)" if szo.endswith("$") else r"(?![a-z0-9])"))
     return _mintak[szo]
 
 
@@ -112,7 +115,7 @@ def teljes_datum(szoveg):
 
 
 def _idez(szo):
-    return f"„{szo.replace('*', '').replace('#', '')}”"
+    return f"„{szo.replace('*', '').replace('#', '').replace('$', '')}”"
 
 
 def _kulcs(f):
@@ -136,10 +139,12 @@ def leiras(f):
         return f"legfeljebb {v} oldal"
     if k == "min_mb":
         return f"{v} MB felett"
+    if k == "datum_nevben":
+        return "teljes dátum a névben"
     if k == "teljes_datum":
         return "teljes dátum a névben vagy a címben"
     hol = {"nev": "a névben", "cim": "a címben", "nev_cim": "a névben vagy a címben", "szoveg": "a szövegben",
-           "cimsor": "fejezetcímben", "cimsorok_mind": "minden fejezet", "ut": "útvonal"}[k]
+           "cimsor": "fejezetcímben", "cimke": "címkében", "cimsorok_mind": "minden fejezet", "ut": "útvonal"}[k]
     return f"{hol} " + ", ".join(_idez(s) for s in v[:4]) + (", …" if len(v) > 4 else "")
 
 
@@ -175,6 +180,9 @@ def ertekel(f, j):
         return bool(t), f"útvonal / név: {t}" if t else "", bool(t)
     if k == "min_mb":
         return j["meret"] > v * 1024 * 1024, f"{j['meret'] / 1024 / 1024:.1f} MB", False
+    if k == "datum_nevben":
+        d = teljes_datum(j["nev"])
+        return bool(d), f"dátum a névben ({d})" if d else "", False
     if k == "teljes_datum":
         d = teljes_datum(j["nev"])
         if d:
@@ -192,6 +200,9 @@ def ertekel(f, j):
     if k == "cimsor":
         c = next((c for c in j["cimsorok"] if _talal(norm(c), v)), None)
         return bool(c), f"fejezet: „{c}”" if c else "", False
+    if k == "cimke":
+        c = next((c for c in j["cimkek"] if _talal(c, v)), None)
+        return bool(c), f"címke: „{c}”" if c else "", False
     if k == "cimsorok_mind":
         van = {norm(c) for c in j["cimsorok"]}
         ok = all(norm(c) in van for c in v)
