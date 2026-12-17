@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ITT = Path(__file__).resolve().parent
-TESZTEK = ["teszt_eszkoztar.py", "teszt_tudasbazis.py", "teszt_frissites.py"]
+TESZTEK = ["teszt_eszkoztar.py", "teszt_tudasbazis.py", "teszt_frissites.py", "teszt_kategoriak.py"]
 
 
 def main():

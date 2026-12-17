@@ -1,0 +1,237 @@
+"""Kategorizálás igaz/hamis feltételekkel: a kategoriak.json szabályai egy fájl jellemzőire (eszkoztar/jellemzok.py).
+
+Egy feltétel eredménye: True | False | None (nem tudjuk: a fájl tartalma nem volt olvasható).
+
+  {"nev": [szavak]}            a fájlnévben (a mappa nem számít)
+  {"cim": [szavak]}            a dokumentum címében
+  {"nev_cim": [szavak]}        a fájlnévben vagy a címben
+  {"szoveg": [szavak]}         a szövegben bárhol
+  {"cimsor": [szavak]}         valamelyik fejezetcímben
+  {"cimsorok_mind": [címek]}   MINDEGYIK fejezetcím megvan (pontosan)
+  {"ut": [minták]}             útvonalminta, mint a config.json dokumentum_tipusok-ban (*BIR/*, FL-*)
+  {"teljes_datum": true}       év + hónap + nap a fájlnévben vagy a címben, valódi naptári dátum
+  {"max_oldal": n}             legfeljebb n oldal / dia
+  {"min_mb": n}                n MB-nál nagyobb
+  {"jel": név}                 szerkezeti jel: lásd JEL_NEV
+  {"legalabb": n, "ezekbol": [feltételek]}      {"mind": [feltételek]}
+"""
+import datetime
+import json
+import re
+
+from common import norm
+from eszkoztar.dokumentum import _illeszkedik
+
+JEL_NEV = {"szamozott_lepesek": "számozott lépések", "sok_kep": "sok kép", "kitoltendo": "kitöltendő részek",
+           "raci": "RACI-tábla", "abra": "folyamatábra", "csak_raci": "RACI, más szöveg alig",
+           "csak_abra": "folyamatábra, más szöveg alig"}
+KULCSOK = {"nev", "cim", "nev_cim", "szoveg", "cimsor", "cimsorok_mind", "ut", "teljes_datum", "max_oldal", "min_mb",
+           "jel", "ezekbol", "mind"}
+_DATUMOK = [(re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)"), (1, 2, 3)),
+            (re.compile(r"(?<!\d)(\d{4})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})(?!\d)"), (1, 2, 3)),
+            (re.compile(r"(?<!\d)(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{4})(?!\d)"), (3, 2, 1))]
+
+
+def betolt(path):
+    """A kategoriak.json ellenőrizve, az @listák feloldva. Hibás szabály: ValueError, a helyével."""
+    with open(path, encoding="utf-8") as f:
+        sz = json.load(f)
+    listak = sz.get("listak", {})
+
+    def feloldas(x, hol):
+        if isinstance(x, str) and x.startswith("@"):
+            if x[1:] not in listak:
+                raise ValueError(f"{hol}: nincs ilyen lista: {x}")
+            return feloldas(listak[x[1:]], hol)
+        if isinstance(x, list):
+            return [feloldas(y, hol) for y in x]
+        if isinstance(x, dict):
+            kulcs = set(x) - {"legalabb"}
+            if len(kulcs) != 1 or not kulcs <= KULCSOK:
+                raise ValueError(f"{hol}: ismeretlen feltétel: {json.dumps(x, ensure_ascii=False)} "
+                                 f"(lehet: {', '.join(sorted(KULCSOK))})")
+            if "jel" in x and x["jel"] not in JEL_NEV:
+                raise ValueError(f"{hol}: ismeretlen jel: {x['jel']} (lehet: {', '.join(JEL_NEV)})")
+            return {k: feloldas(v, hol) for k, v in x.items()}
+        return x
+    kodok = [k["kod"] for k in sz["kategoriak"]]
+    for n, k in enumerate(sz["kategoriak"]):
+        for resz in ("kell", "jelek", "kizarja"):
+            k[resz] = feloldas(k.get(resz, []), f"{k['kod']}, {resz}")
+        kk = k.get("kizarja_kategoria", [])
+        for x in [] if kk == "*" else kk:
+            if x not in kodok[:n]:
+                raise ValueError(f"{k['kod']}, kizarja_kategoria: „{x}” nincs előtte a listában")
+    return sz
+
+
+_mintak = {}
+
+
+def _szo_minta(szo):
+    """'*kérelem*' -> regex a normalizált szövegre: egész szavak, a * a szó elején / végén bármi."""
+    if szo not in _mintak:
+        reszek = []
+        for s in szo.split():
+            n = norm(s).replace(" ", " +")
+            if n:
+                reszek.append(("[a-z0-9]*" if s.startswith("*") else "") + n + ("[a-z0-9]*" if s.endswith("*") else ""))
+        _mintak[szo] = re.compile(r"(?<![a-z0-9])" + " +".join(reszek) + r"(?![a-z0-9])")
+    return _mintak[szo]
+
+
+def _talal(szoveg, szavak):
+    return next((s for s in szavak if _szo_minta(s).search(szoveg)), None)
+
+
+def nev_vagva(nev):
+    """A fájlnév a nagybetűknél is szavakra vágva: UserGuide -> User Guide."""
+    return re.sub(r"(?<=[a-záéíóöőúüű])(?=[A-ZÁÉÍÓÖŐÚÜŰ])", " ", nev)
+
+
+def szetvagva(nev):
+    """Ugyanez normalizálva: UserGuide -> user guide."""
+    return norm(nev_vagva(nev))
+
+
+def teljes_datum(szoveg):
+    """Az első valódi naptári dátum ISO alakban, vagy None. A 20269941 nem dátum."""
+    for minta, (e, h, n) in _DATUMOK:
+        for m in minta.finditer(szoveg or ""):
+            try:
+                d = datetime.date(int(m.group(e)), int(m.group(h)), int(m.group(n)))
+            except ValueError:
+                continue
+            if 1990 <= d.year <= 2099:
+                return d.isoformat()
+    return None
+
+
+def _idez(szo):
+    return f"„{szo.replace('*', '')}”"
+
+
+def _kulcs(f):
+    return next((k, v) for k, v in f.items() if k != "legalabb")
+
+
+def leiras(f):
+    """A feltétel emberi leírása (a „majdnem” jelzéshez: mi hiányzik)."""
+    k, v = _kulcs(f)
+    if k == "ezekbol":
+        return f"legalább {f.get('legalabb', 1)} ezekből: (" + "; ".join(leiras(x) for x in v) + ")"
+    if k == "mind":
+        return "(" + " és ".join(leiras(x) for x in v) + ")"
+    if k == "jel":
+        return JEL_NEV[v]
+    if k == "max_oldal":
+        return f"legfeljebb {v} oldal"
+    if k == "min_mb":
+        return f"{v} MB felett"
+    if k == "teljes_datum":
+        return "teljes dátum a névben vagy a címben"
+    hol = {"nev": "a névben", "cim": "a címben", "nev_cim": "a névben vagy a címben", "szoveg": "a szövegben",
+           "cimsor": "fejezetcímben", "cimsorok_mind": "minden fejezet", "ut": "útvonal"}[k]
+    return f"{hol} " + ", ".join(_idez(s) for s in v[:4]) + (", …" if len(v) > 4 else "")
+
+
+def ertekel(f, j):
+    """(True | False | None, indok, a névből is jön-e jel rá) egy feltételre."""
+    olv = j["olvasott"]
+    k, v = _kulcs(f)
+    if k in ("ezekbol", "mind"):
+        resz = [ertekel(x, j) for x in v]
+        kell = len(resz) if k == "mind" else f.get("legalabb", 1)
+        igaz = [r for r in resz if r[0]]
+        nevbol = any(r[2] for r in igaz)
+        if len(igaz) >= kell:
+            return True, ", ".join(r[1] for r in igaz), nevbol
+        lehet = len(igaz) + sum(r[0] is None for r in resz) >= kell
+        return (None if lehet else False), "", nevbol
+    if k in ("nev", "nev_cim"):
+        t = _talal(norm(j["nev"]) + " | " + szetvagva(j["nev"]), v)
+        if t:
+            return True, f"a névben {_idez(t)}", True
+        if k == "nev":
+            return False, "", False
+        k = "cim"
+    if k == "ut":
+        t = next((m for m in v if _illeszkedik(j["fajl"], m)), None)
+        return bool(t), f"útvonal / név: {t}" if t else "", bool(t)
+    if k == "min_mb":
+        return j["meret"] > v * 1024 * 1024, f"{j['meret'] / 1024 / 1024:.1f} MB", False
+    if k == "teljes_datum":
+        d = teljes_datum(j["nev"])
+        if d:
+            return True, f"dátum a névben ({d})", False
+        d = teljes_datum(j.get("cim"))
+        return (True, f"dátum a címben ({d})", False) if d else (False if olv else None, "", False)
+    if not olv:
+        return None, "", False
+    if k == "cim":
+        t = _talal(norm(j["cim"]), v)
+        return bool(t), f"a címben {_idez(t)}" if t else "", bool(t)
+    if k == "szoveg":
+        t = _talal(j["szoveg"], v)
+        return bool(t), f"a szövegben {_idez(t)}" if t else "", False
+    if k == "cimsor":
+        c = next((c for c in j["cimsorok"] if _talal(norm(c), v)), None)
+        return bool(c), f"fejezet: „{c}”" if c else "", False
+    if k == "cimsorok_mind":
+        van = {norm(c) for c in j["cimsorok"]}
+        ok = all(norm(c) in van for c in v)
+        return ok, "fejezetek: " + ", ".join(f"„{c}”" for c in v) if ok else "", False
+    if k == "max_oldal":
+        if j["oldalak"] is None:  # pl. Excel, HTML: nincs oldalszáma
+            return None, "", False
+        return j["oldalak"] <= v, f"{j['oldalak']} oldal", False
+    return bool(j["jelek"][v]), JEL_NEV[v], False  # jel
+
+
+def _egy(k, j, igazak):
+    """Egy kategória: (állapot, indok).
+    igen | bizonytalan: a neve szerint az, a többi feltétel nem ellenőrizhető | majdnem: a neve szerint az, de
+    valamelyik feltétel hamis | nem"""
+    if k.get("formatumok") and j["formatum"] not in k["formatumok"]:
+        return "nem", ""
+    kk = k.get("kizarja_kategoria", [])
+    if (igazak if kk == "*" else igazak & set(kk)) or any(ertekel(f, j)[0] for f in k["kizarja"]):
+        return "nem", ""
+    kell = [ertekel(f, j) for f in k["kell"]]
+    jelek = [ertekel(f, j) for f in k["jelek"]]
+    min_jel = k.get("legalabb", 1) if jelek else 0
+    jel_igaz, jel_lehet = sum(r[0] is True for r in jelek), sum(r[0] is not False for r in jelek)
+    nevbol = any(r[2] for r in kell + jelek)
+    indok = "; ".join(r[1] for r in kell + jelek if r[0])
+    if all(r[0] for r in kell) and jel_igaz >= min_jel:
+        return "igen", indok
+    if not nevbol:
+        return "nem", ""
+    if not any(r[0] is False for r in kell) and jel_lehet >= min_jel:
+        return "bizonytalan", (indok or "a neve szerint") + "; a többi feltétel nem ellenőrizhető"
+    hiany = [leiras(f) for f, r in zip(k["kell"], kell) if r[0] is False]
+    if jel_lehet < min_jel:
+        hiany.append(" vagy ".join(leiras(f) for f in k["jelek"]))
+    return "majdnem", "hiányzik: " + "; ".join(hiany)
+
+
+def besorol(j, szabalyok):
+    """{"kategoria": kód | None, "indok", "bizonytalan": bool, "tovabbi": [(kód, indok)], "majdnem": [(kód, indok)]}.
+    Az első biztosan igaz kategória nyer; ha nincs ilyen, az első, amely csak a név alapján igaz."""
+    igazak, biztos, gyenge, majdnem = set(), [], [], []
+    for k in szabalyok["kategoriak"]:
+        allapot, indok = _egy(k, j, igazak)
+        if allapot == "igen":
+            igazak.add(k["kod"])
+            biztos.append((k["kod"], indok))
+            if k.get("kizarolagos"):
+                biztos, gyenge = [(k["kod"], indok)], []
+                break
+        elif allapot == "bizonytalan":
+            igazak.add(k["kod"])
+            gyenge.append((k["kod"], indok))
+        elif allapot == "majdnem":
+            majdnem.append((k["kod"], indok))
+    mind = biztos + gyenge
+    return {"kategoria": mind[0][0] if mind else None, "indok": mind[0][1] if mind else "",
+            "bizonytalan": bool(mind) and not biztos, "tovabbi": mind[1:], "majdnem": majdnem}

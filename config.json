@@ -59,7 +59,7 @@
   },
   "folyamatlista": { "gyoker": "*Process Landscape", "csatolmany_mappa": "*_Csatolmány*" },
   "idokorlat_mp": 120,
-  "forras_mappa": "forras",
+  "forras_mappa": "forras.zip",
   "formatumok": {
     "docx": true,
     "pptx": true,

@@ -11,13 +11,14 @@ Python 3.10+. A DOCX és a PPTX olvasása csak a standard könyvtárat használj
 A tudásbázist lépésenként, típusról típusra építjük. **Alfa: három típus van, mind egy folyamatról: folyamatfelelős, folyamatlépések, folyamatszereplők.** Mindhárom tárgya ugyanaz (szabályzat + folyamat), így egy folyamat tudáselemei összekapcsolhatók.
 
 ```
-py extract.py                         # a forras/ mappa (config.json forras_mappa) -> tudáselemek (inkrementális) -> kimenet/
+py extract.py                         # a forras.zip (config.json forras_mappa) -> tudáselemek (inkrementális) -> kimenet/
 py extract.py <mappa>                 # ugyanez egy megadott mappával
 py tudas.py                           # tudáselemek lefedettsége + hibalista (konzolon)
 py tudas.py --matrix dokumentaltsag.csv  # dokumentáltsági mátrix: folyamatonként a kinyerők forrásdokumentumai (Excelben nyitható)
 py kimenet.py                         # a kimenet kézi újragenerálása (az extract.py magától megcsinálja)
 py graf.py                            # csak a tudásgráf: kimenet/tudasgraf.html
 py extract.py --tipusok               # a forrásmappa fájljai és a felismert dokumentumtípusuk
+py kategorizalas.py                   # a forrásállomány szétválogatása kategóriákba + klaszterezés (a DB-hez nem nyúl)
 py extract.py --szerkezet <fájl>      # mit lát a program egy dokumentumban (kinyerő írásához)
 ```
 
@@ -25,8 +26,9 @@ py extract.py --szerkezet <fájl>      # mit lát a program egy dokumentumban (k
 
 | Mappa | Mi van benne | Élesbe kerül? |
 |---|---|---|
-| a program mappája | `extract.py`, `tudas.py`, `common.py`, `graf.py`, `kimenet.py`, `eszkoztar/`, `kinyerok/`, `config.json`, `tudaselemek.json`, `tessdata/` | igen |
-| `forras/` | a feldolgozandó dokumentumok; helye a `config.json` `forras_mappa` értéke (relatív vagy abszolút útvonal, pl. egy szinkronizált SharePoint-mappa) | üresen |
+| a program mappája | `extract.py`, `tudas.py`, `common.py`, `graf.py`, `kimenet.py`, `kategorizalas.py`, `eszkoztar/`, `kinyerok/`, `config.json`, `tudaselemek.json`, `egyezesek.json`, `kategoriak.json`, `tessdata/` | igen |
+| `forras.zip` | a feldolgozandó dokumentumok: a SharePointról letöltött ZIP, ezen a néven a program mappájában; más hely vagy mappa: `config.json` `forras_mappa` | nem (te teszed oda) |
+| `forras.kibontva/` | a program munkamappája, a `forras.zip`-ből magától készül és frissül | nem (helyben készül) |
 | `szabalyzat.db`, `kimenet/` | a futás eredménye | nem (helyben készül) |
 | `fejlesztes/` | minta-dokumentumok előállítói, tesztek, csomagoló | nem |
 
@@ -38,7 +40,7 @@ py fejlesztes/tesztek/futtat.py       # az összes teszt (ideiglenes DB-vel; a f
 py fejlesztes/csomagol.py             # éles csomag: tesztek, majd fejlesztes/csomag/szabalyzat-agent_<dátum>.zip
 ```
 
-A csomag csak a program futásához kellő fájlokat tartalmazza, és egy üres `forras/` mappát. Élesben: kicsomagolás, `py -m pip install -r requirements.txt` (csak PDF-hez és OCR-hez kell), a Tesseract telepítése (csak OCR-hez), a `config.json` `forras_mappa` és `formatumok` beállítása, majd `py extract.py`.
+A csomag csak a program futásához kellő fájlokat tartalmazza. Élesben: kicsomagolás, a letöltött ZIP `forras.zip` néven a program mappájába, `py -m pip install -r requirements.txt` (csak PDF-hez és OCR-hez kell), a Tesseract telepítése (csak OCR-hez), a `config.json` `forras_mappa` és `formatumok` beállítása, majd `py extract.py`.
 
 ## Mi a tudáselem?
 
@@ -465,6 +467,22 @@ A forrásmappába mindenki mindent betesz, ezért ugyanaz a dokumentum gyakran t
 - `metadata_labels`: a fejléc „Címke: érték” sorainak címkéi (azonosító, hatálybalépés, gazda, illetve a folyamatleírásnál folyamat, folyamatgazda, utolsó módosítás).
 - `matrix_columns`: a felelősségi mátrix fejléceinek változatai (a `doc.tablazat_sorok()` eszközhöz; a kinyerők most nem használják).
 - `heading_styles`: a Word címsorstílusai (magyar Wordben `Cmsor1` stb.). Ebből tudja a program, hol ér véget a fejléc.
+
+## Dokumentumkategóriák (`kategorizalas.py`)
+
+Önálló futás: a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A kinyerés egyelőre **nem** ezt használja, hanem a `config.json` `dokumentum_tipusok` beállításait.
+
+```
+py kategorizalas.py                   # a config.json forras_mappa (mappa vagy .zip)
+py kategorizalas.py <mappa vagy zip>
+py kategorizalas.py --ujra            # minden fájl újraolvasása
+```
+
+- **Kimenet:** `kimenet/kategoriak.html` (térkép a halmazokkal, hibridekkel, kilógókkal, [eszkoztar/terkep.py](eszkoztar/terkep.py); alatta a listák, szűrővel) és `kimenet/kategoriak.csv` (Excelhez, fájlonként egy sor).
+- **Feltételek:** [kategoriak.json](kategoriak.json), igaz/hamis szabályok: `kell` (mind igaz), `jelek` (legalább egy igaz), `kizarja` (egyik sem igaz), `kizarja_kategoria` (ha az már igaz, ez nem). A lehetséges feltételek: [eszkoztar/kategoria.py](eszkoztar/kategoria.py). A sorrend számít: az első igaz kategória nyer. Átírása után a futás gyors, mert a beolvasott jellemzők gyorsítótárban vannak (`kimenet/kategoriak_gyorsitotar.json`).
+- **Hibrid:** több kategória is igaz a fájlra. **Majdnem:** a neve szerint az, de egy feltétel hiányzik. **Csak a név alapján:** a tartalma nem olvasható (pl. régi `.doc`).
+- **Klaszterezés** ([eszkoztar/klaszter.py](eszkoztar/klaszter.py)): a besorolatlan fájlokat a fajtájuk szerint csoportosítja (név, fejezetcímek, címkék, szerkezet; a folyamat neve nélkül). Ami semmire sem hasonlít: **kilógó**. A csoportok finomsága: `klaszter.hasonlosag` (nagyobb érték: kisebb, egyformább csoportok).
+- **Nagy fájl:** PDF-nél csak az első 10 oldalt olvassa, 5 MB felett az első 5-öt (`olvasas`).
 
 ## Kimenet
 

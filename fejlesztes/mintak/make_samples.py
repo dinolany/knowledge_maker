@@ -1,6 +1,6 @@
 """Kitalált minta-szabályzatok (DOCX) generálása a teszteléshez — céges adat nélkül.
 
-  py fejlesztes/mintak/make_samples.py              -> a config.json forras_mappa mappájába (alapból: forras/)
+  py fejlesztes/mintak/make_samples.py              -> a forras/ mappába (a config.json forras_mappa szerint, .zip nélkül)
   py fejlesztes/mintak/make_samples.py --cel MAPPA  -> a megadott mappába
 
 Fejlesztői eszköz, élesbe nem kerül (fejlesztes/csomagol.py kihagyja).
@@ -20,7 +20,8 @@ GYOKER = Path(__file__).resolve().parents[2]  # a program mappája
 
 def alap_cel():
     cfg = json.loads((GYOKER / "config.json").read_text(encoding="utf-8"))
-    return (GYOKER / cfg.get("forras_mappa", "forras")).resolve()
+    m = (GYOKER / (cfg.get("forras_mappa") or "forras")).resolve()
+    return m.with_suffix("") if m.suffix.lower() == ".zip" else m  # forras.zip -> forras/ mappa
 
 CT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>"""

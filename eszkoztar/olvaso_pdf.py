@@ -208,9 +208,11 @@ def olvas(path, cfg):
     import pdfplumber
     pcfg = cfg.get("pdf", {})
     fej_sav, lab_sav = pcfg.get("elofej_sav", 0.07), pcfg.get("elolab_sav", 0.07)
-    elemek, ocr_oldalak, kihagyott = [], [], []
+    elemek, ocr_oldalak, kihagyott, kepek = [], [], [], 0
     with pdfplumber.open(path) as pdf:
-        for n, page in enumerate(pdf.pages, start=1):
+        oldalszam = len(pdf.pages)  # a teljes, akkor is, ha csak az első oldalakat olvassuk (max_oldal: kategorizalas.py)
+        for n, page in enumerate(pdf.pages[:pcfg.get("max_oldal")], start=1):
+            kepek += sum(k["width"] >= 80 and k["height"] >= 40 for k in page.images)  # a logó, ikon nem számít
             if not page.chars:  # szkennelt oldal: OCR, ha a "kep" formátum be van kapcsolva és működik
                 if hasznalhato(cfg, "kep"):
                     from eszkoztar.olvaso_kep import ocr_kep
@@ -258,4 +260,5 @@ def olvas(path, cfg):
     figy = [f"szkennelt oldal(ak) OCR nélkül kimaradt(ak): {', '.join(map(str, kihagyott))}. oldal "
             f"(az OCR ki van kapcsolva vagy nem elérhető: config.json formatumok.kep)"] if kihagyott else []
     return elemek, {"oldal_ismert": True, "oldal_nev": "oldal", "modositva": modositva, "ocr_oldalak": ocr_oldalak,
+                    "oldalszam": oldalszam, "kepek": kepek,
                     "figyelmeztetesek": figy}

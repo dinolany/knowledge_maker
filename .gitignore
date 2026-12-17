@@ -5,6 +5,8 @@ kimenet/
 
 # a feldolgozandó dokumentumok (élesben valódi, céges dokumentumok): a mappa sem kerül fel, mindenki a sajátját használja
 forras/
+forras.zip
+*.kibontva/
 
 # generált fejlesztői fájlok
 fejlesztes/csomag/

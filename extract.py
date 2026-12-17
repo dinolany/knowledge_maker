@@ -321,13 +321,13 @@ class Munkas:
     """Háttérfolyamat a fájlok feldolgozásához, időkorláttal: ha egy fájl nem készül el időben, a folyamatot
     leállítjuk (a fájl kimarad, hibaként jelezve), és a következő fájlhoz újat indítunk."""
 
-    def __init__(self, cfg, reg):
-        self.cfg, self.reg, self.p, self.conn = cfg, reg, None, None
+    def __init__(self, cfg, reg, fo=None):  # fo: a háttérfolyamat függvénye (alapból _munkas_fo)
+        self.cfg, self.reg, self.p, self.conn, self.fo = cfg, reg, None, None, fo or _munkas_fo
 
     def _indit(self):
         import multiprocessing as mp
         self.conn, gyerek = mp.Pipe()
-        self.p = mp.Process(target=_munkas_fo, args=(gyerek, self.cfg, self.reg), daemon=True)
+        self.p = mp.Process(target=self.fo, args=(gyerek, self.cfg, self.reg), daemon=True)
         self.p.start()
 
     def feldolgoz(self, path, fname, mp_korlat):
@@ -451,6 +451,8 @@ def forras_mappa(cfg):
 def fajl_azonosito(path, cfg):
     """Egy fájl azonosítója: az útvonala a config.json forras_mappa mappáján belül; ha azon kívül van: a neve."""
     m = forras_mappa(cfg)
+    if m and forraszip.zip_e(m):  # ZIP-nél a kibontott munkamappán belüli útvonal
+        m = forraszip.munkamappa(m)
     return relativ_ut(path, m) if m else Path(path).name
 
 

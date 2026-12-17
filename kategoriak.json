@@ -1,0 +1,102 @@
+{
+  "_leiras": "A dokumentumkategóriák igaz/hamis feltételei (py kategorizalas.py). A sorrend számít: az első igaz kategória nyer, ha több is igaz, a fájl hibrid. Egy kategória igaz, ha a 'kell' minden feltétele igaz, a 'jelek' közül legalább 'legalabb' (alapból 1) igaz, és a 'kizarja' egyike sem. A feltételek: eszkoztar/kategoria.py. Szavaknál egész szó számít; a * a szó elején / végén bármi (*kérelem* ~ szabadságkérelem). Az @név a 'listak' egy listája.",
+  "listak": {
+    "user_guide_szavak": ["user guide*", "user manual*", "userguide*", "quick guide*", "quick reference*", "how to", "howto", "felhasználói kézikönyv*", "felhasználói útmutató*", "használati útmutató*", "*segédlet*", "*oktatóanyag*", "oktató anyag*", "oktatási anyag*"],
+    "utmutato_jelek": [
+      { "jel": "szamozott_lepesek" },
+      { "jel": "sok_kep" },
+      { "cimsor": ["bejelentkezés*", "első lépések*", "kezdő lépések*", "login", "log in", "sign in", "getting started"] },
+      { "cimsor": ["gyik*", "gyakori kérdések*", "faq*", "frequently asked*"] }
+    ]
+  },
+  "kategoriak": [
+    {
+      "kod": "bic_word", "nev": "BIC Word export", "formatumok": ["docx"], "kizarolagos": true,
+      "kell": [{ "cimsorok_mind": ["Process graphic", "Description of used resources"] }]
+    },
+    {
+      "kod": "jegyzokonyv", "nev": "Jegyzőkönyv",
+      "kell": [{ "nev_cim": ["meeting minutes*", "minutes", "mom", "meeting notes*", "*jegyzőkönyv*", "*emlékeztető*"] }],
+      "jelek": [
+        { "teljes_datum": true },
+        { "legalabb": 2, "ezekbol": [
+          { "szoveg": ["résztvevők*", "jelenlévők*", "attendees", "participants"] },
+          { "szoveg": ["napirend*", "agenda"] },
+          { "szoveg": ["döntések*", "határozatok*", "decisions"] },
+          { "szoveg": ["teendők*", "feladatok*", "action items", "next steps"] }
+        ] }
+      ],
+      "kizarja": [
+        { "nev": ["sablon*", "template*"] },
+        { "nev_cim": ["átadás átvételi*", "teszt jegyzőkönyv*", "tesztjegyzőkönyv*", "tesztelési jegyzőkönyv*", "selejtezési*"] }
+      ]
+    },
+    {
+      "kod": "one_pager", "nev": "One pager",
+      "kell": [{ "max_oldal": 1 }],
+      "jelek": [
+        { "nev": ["one pager*", "onepager*", "1 pager*", "egyoldalas*"] },
+        { "legalabb": 2, "ezekbol": [
+          { "szoveg": ["kontakt*", "kapcsolattartó*", "contact*"] },
+          { "szoveg": ["összefoglaló*", "summary"] }
+        ] }
+      ]
+    },
+    {
+      "kod": "urlap", "nev": "Kérvény / űrlap", "formatumok": ["doc", "docx"],
+      "kell": [{ "nev": ["*kérvény*", "*kérelem*", "*űrlap*", "*formanyomtatvány*", "*igénylőlap*", "*adatlap*", "*nyilatkozat*", "form", "request form*"] }],
+      "jelek": [
+        { "max_oldal": 2 },
+        { "jel": "kitoltendo" },
+        { "szoveg": ["aláírás*", "signature", "kérelmező*", "igénylő neve*"] }
+      ],
+      "kizarja": [{ "nev": ["*útmutató*", "guide*", "*folyamatleírás*", "*szabályzat*", "*kezelés*", "*jegyzőkönyv*"] }]
+    },
+    {
+      "kod": "admin_utmutato", "nev": "Admin / beállítási útmutató",
+      "kell": [{ "nev_cim": ["admin guide*", "administrator guide*", "installation*", "setup", "setup guide*", "configuration guide*", "telepítési*", "beállítási*", "konfigurációs*"] }],
+      "kizarja": [{ "cim": ["*szabályzat*", "policy", "*folyamatleírás*"] }],
+      "kizarja_kategoria": ["jegyzokonyv"]
+    },
+    {
+      "kod": "nagy_segedlet", "nev": "Nagy felhasználói segédlet (5 MB felett)", "formatumok": ["pdf", "docx"],
+      "kell": [{ "min_mb": 5 }],
+      "jelek": [
+        { "nev_cim": "@user_guide_szavak" },
+        { "legalabb": 2, "ezekbol": "@utmutato_jelek" }
+      ],
+      "kizarja": [{ "cim": ["*szabályzat*", "policy", "*folyamatleírás*"] }],
+      "kizarja_kategoria": ["jegyzokonyv", "admin_utmutato"]
+    },
+    {
+      "kod": "user_guide", "nev": "User guide",
+      "jelek": [
+        { "nev_cim": "@user_guide_szavak" },
+        { "mind": [{ "nev_cim": ["*útmutató*", "guide"] }, { "legalabb": 1, "ezekbol": "@utmutato_jelek" }] },
+        { "legalabb": 2, "ezekbol": "@utmutato_jelek" }
+      ],
+      "kizarja": [{ "cim": ["*szabályzat*", "policy", "*folyamatleírás*"] }],
+      "kizarja_kategoria": ["jegyzokonyv", "admin_utmutato", "nagy_segedlet"]
+    },
+    {
+      "kod": "szabalyzat", "nev": "Szabályzat",
+      "kell": [{ "ut": ["*BIR/*", "SZ-*[0-9]*", "IE-*[0-9]*", "UT-*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "*[-_ ]IE[-_][0-9]*", "*[-_ ]UT[-_][0-9]*"] }]
+    },
+    {
+      "kod": "folyamatleiras", "nev": "Folyamatleírás",
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "nev_cim": ["*folyamatleírás*"] }, { "ut": ["FL-*"] }] }]
+    },
+    {
+      "kod": "raci_fajl", "nev": "Önálló RACI",
+      "kell": [{ "jel": "csak_raci" }],
+      "kizarja_kategoria": "*"
+    },
+    {
+      "kod": "abra_fajl", "nev": "Önálló folyamatábra",
+      "kell": [{ "jel": "csak_abra" }],
+      "kizarja_kategoria": "*"
+    }
+  ],
+  "klaszter": { "hasonlosag": 0.35 },
+  "olvasas": { "pdf_oldal": 10, "pdf_oldal_nagy": 5, "nagy_mb": 5, "idokorlat_mp": 60 }
+}

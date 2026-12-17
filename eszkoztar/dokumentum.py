@@ -196,6 +196,7 @@ class Dokumentum:
             from eszkoztar.beagyazott import beagyazasok
             be, self.beagyazasok = beagyazasok(self.path, cfg)
             elemek = list(elemek) + be
+        self.meta = meta
         self.figyelmeztetesek = meta.get("figyelmeztetesek", [])  # pl. kimaradt szkennelt oldal
         self.oldal_ismert = meta.get("oldal_ismert", False)
         self.oldal_nev = meta.get("oldal_nev", "oldal")

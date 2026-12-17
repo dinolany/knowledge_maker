@@ -4,11 +4,10 @@
   py fejlesztes/csomagol.py --cel MAPPA   -> a zip a megadott mappába
 
 Ami bekerül (lista alapján, nem kizárással: új fájl csak akkor kerül be, ha ide felveszed):
-  a program:      extract.py, tudas.py, common.py, graf.py, kimenet.py, eszkoztar/, kinyerok/
-  beállítás:      config.json, tudaselemek.json, requirements.txt, README.md
+  a program:      extract.py, tudas.py, common.py, graf.py, kimenet.py, kategorizalas.py, eszkoztar/, kinyerok/
+  beállítás:      config.json, tudaselemek.json, egyezesek.json, kategoriak.json, requirements.txt, README.md
   OCR nyelvi adat: tessdata/*.traineddata
-  üres forras/ mappa (a config.json forras_mappa alapértéke)
-Ami NEM: fejlesztes/ (minták, tesztek, ez a szkript), forras/ tartalma, szabalyzat.db, *.report.json, kimenet/,
+Ami NEM: fejlesztes/ (minták, tesztek, ez a szkript), forras/, forras.zip, szabalyzat.db, *.report.json, kimenet/,
 __pycache__.
 
 A csomagolás előtt lefuttatja a teszteket; ha bármelyik hibás, nem készül csomag (--tesztek-nelkul: kihagyja).
@@ -23,10 +22,9 @@ from pathlib import Path
 GYOKER = Path(__file__).resolve().parents[1]
 NEV = "szabalyzat-agent"
 
-FAJLOK = ["extract.py", "tudas.py", "common.py", "graf.py", "kimenet.py",
-          "config.json", "tudaselemek.json", "requirements.txt", "README.md"]
+FAJLOK = ["extract.py", "tudas.py", "common.py", "graf.py", "kimenet.py", "kategorizalas.py",
+          "config.json", "tudaselemek.json", "egyezesek.json", "kategoriak.json", "requirements.txt", "README.md"]
 MAPPAK = {"eszkoztar": "*.py", "kinyerok": "*.py", "tessdata": "*.traineddata"}
-URES_MAPPAK = ["forras"]
 
 
 def tartalom():
@@ -67,8 +65,6 @@ def main():
     with zipfile.ZipFile(zip_ut, "w", zipfile.ZIP_DEFLATED) as z:
         for p, nev in fajlok:
             z.write(p, nev)
-        for m in URES_MAPPAK:
-            z.writestr(f"{NEV}/{m}/", "")
     print(f"\n{zip_ut}  ({len(fajlok)} fájl, {zip_ut.stat().st_size // 1024} KB)")
     for _, nev in fajlok:
         print("  ", nev)
