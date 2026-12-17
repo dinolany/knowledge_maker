@@ -78,7 +78,7 @@ HERE = Path(__file__).parent
 
 # Növeld, ha a séma változik (a régi adatbázis ilyenkor újraépül),
 # illetve ha a kinyerő logika változik (ilyenkor minden fájl újrafeldolgozódik).
-SCHEMA_VERSION = "12"
+SCHEMA_VERSION = "13"
 EXTRACTOR_VERSION = "6"
 EXTRACT_CFG_KEYS = ("heading_styles", "numbered_heading_fallback", "metadata_labels", "matrix_columns",
                     "ocr", "pdf", "formatumok", "vsdx")
@@ -96,6 +96,9 @@ CREATE TABLE tudaselem_jelolt (
 CREATE INDEX ix_jelolt_dok ON tudaselem_jelolt(dokumentum_id);
 CREATE TABLE folyamat (
   id INTEGER PRIMARY KEY, azonosito TEXT, nev TEXT, terulet TEXT, mappa TEXT UNIQUE);
+CREATE TABLE szabalyzat (
+  id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tipus TEXT, azonosito TEXT, nev TEXT, mappa TEXT UNIQUE, gyoker TEXT);
+CREATE TABLE forrasfajl (fajl TEXT PRIMARY KEY);
 CREATE TABLE tudaselem (
   id INTEGER PRIMARY KEY, kulcs TEXT UNIQUE, tipus TEXT, targy TEXT, targy_megnevezes TEXT,
   ertek TEXT, ertek_szoveg TEXT, forras TEXT, forras_fajl TEXT, forras_hely TEXT, forras_datum TEXT,
@@ -229,7 +232,7 @@ def validate_doc(doc):
     if not {"sz", "ut", "ie"} & set(doc.tipusok):
         return []
     return [f"hiányzó fejléc mező: {label}" for val, label in
-            ((doc.azonosito, "azonosító"), (doc.datum, "hatályba lépés"), (doc.gazda, "gazda")) if not val]
+            ((doc.azonosito, "azonosító"),) if not val]  # a gazda és a hatály: kinyerok/birgazda.py, birhataly.py
 
 
 # ---------- adatbázis ----------
@@ -567,6 +570,7 @@ def sync_folder(con, src_dir, cfg, reg=None, full=False, nagyok=None, tipusok=No
     set_meta(con, "utolso_szinkron", now_iso())
     set_meta(con, "csak_eleje", json.dumps(sorted(eleje), ensure_ascii=False))
     mentes_folyamatlista(con, folyamatok(src_dir, cfg))
+    mentes_szabalyzatok(con, src_dir, cfg)
     tudas.resolve(con, reg)
     return changes
 
@@ -576,6 +580,27 @@ def mentes_folyamatlista(con, lista):
     con.execute("DELETE FROM folyamat")
     con.executemany("INSERT INTO folyamat (azonosito, nev, terulet, mappa) VALUES (?,?,?,?)",
                     [(f["azonosito"], f["nev"], f["terulet"], f["mappa"]) for f in lista])
+
+
+def mentes_szabalyzatok(con, src_dir, cfg):
+    """A másik horgony: a szabályzatok (SZ, UT, IE) a mappaszerkezetből; és a forrás összes fájlja (csak az útvonaluk),
+    hogy a szabályzat mellékletéhez a fájlja akkor is megtalálható legyen, ha azt egyik kinyerő sem nyitja meg."""
+    from eszkoztar.objektumlista import SZABALYZAT_TIPUSOK, objektumok
+    from kategorizalas import fajlok
+    con.execute("DELETE FROM szabalyzat")
+    volt = set()
+    for o in objektumok(src_dir, cfg):
+        if o["tipus"] not in SZABALYZAT_TIPUSOK:
+            continue
+        kulcs = o["azonosito"] or o["nev"]
+        if kulcs.lower() in volt:  # ugyanaz a kód két mappában: a második a mappájával együtt egyedi
+            kulcs = f"{kulcs} ({o['mappa']})"
+        volt.add(kulcs.lower())
+        con.execute("INSERT INTO szabalyzat (kulcs, tipus, azonosito, nev, mappa, gyoker) VALUES (?,?,?,?,?,?)",
+                    (kulcs, o["tipus"], o["azonosito"], o["nev"], o["mappa"], o["gyoker"]))
+    con.execute("DELETE FROM forrasfajl")
+    con.executemany("INSERT INTO forrasfajl (fajl) VALUES (?)", [(rel,) for rel, _ in fajlok(src_dir, cfg)])
+    set_meta(con, "forras_mappa", str(Path(src_dir).resolve()))  # a gráf ebből képez relatív linket a fájlokra
 
 
 def build_report(con):

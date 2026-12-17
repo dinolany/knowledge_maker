@@ -149,6 +149,15 @@ class Kinyero:
         """Gyűjtő típusnál egy elem (egy tudáselem) megbízhatósága; szorzo: a legjobb forrásáé (FORRASOK). Felülírható."""
         return szorzo
 
+    EGY_DOKUMENTUM = False  # gyűjtő típus: csak a legjobb (a FORRASOK szerint első, azon belül a legfrissebb) dokumentum
+                            # elemei számítanak; a többi dokumentumot összeveti vele (HIBAK: elter, kis_elteres, tobb_jelolt)
+
+    def kiegeszit(self, elem, kornyezet):
+        """Gyűjtő típusnál egy elem kiegészítése a feloldáskor, amikor már minden ismert. kornyezet: {"horgony": a folyamat /
+        szabályzat, "dokumentum": a forrás fájlja, "fajlok": a forrás összes fájlja, "szabalyzatok": a szabályzatok listája}.
+        Felülírható, pl. a melléklet fájljának megkeresése."""
+        return elem
+
     ELOFORDULAS_MEZOK = ()  # gyűjtő típus: ezek a mezők előfordulásonként is megmaradnak (pl. az eredeti címke)
 
     def egyesit(self, jeloltek):

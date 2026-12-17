@@ -63,7 +63,7 @@ def _dokumentumtipusok():
             pl + "Leírás.docx": "folyamatleiras", pl + "Hosszú útmutató.docx": "felhasznaloi_kezikonyv",
             pl + "Emlékeztető.docx": "jegyzokonyv", pl + "SZ-12 Beszerzés.docx": "sz", pl + "Szabályzatkezelés folyamatleírás.docx": "sz+folyamatleiras",
             pl + "Számla RACI.docx": "raci", pl + "Folyamatábra.docx": "bic_abra",
-            "02_BIR/SZ/SZ-12/Leírás.docx": "besorolatlan", "02_BIR/UT/UT-3_X/UT-3 X.docx": "ut", "03_CSLC/ISS/3_X/ISS X.docx": "iss"}
+            "02_BIR/SZ/SZ-12/Leírás.docx": "sz", "02_BIR/UT/UT-3_X/UT-3 X.docx": "ut", "03_CSLC/ISS/3_X/ISS X.docx": "iss"}
         for rel in esetek:
             write_docx(tmp / "hely" / rel, "Valami", [], [("p", "Szöveg.")])
         kapott = {rel: Dokumentum(tmp / "hely" / rel, CFG, relativ=rel).tipus for rel in esetek}

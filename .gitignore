@@ -1,5 +1,5 @@
 # a futás eredménye (helyben készül)
-szabalyzat.db
+szabalyzat.db*
 *.report.json
 kimenet/
 

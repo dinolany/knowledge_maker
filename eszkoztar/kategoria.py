@@ -10,6 +10,7 @@ Egy feltétel eredménye: True | False | None (nem tudjuk: a fájl tartalma nem 
   {"cimke": [szavak]}          „Címke: érték” sor vagy táblázatfejléc
   {"cimsorok_mind": [címek]}   MINDEGYIK fejezetcím megvan (pontosan)
   {"ut": [minták]}             útvonalminta (dokumentum._illeszkedik): *BIR/*, FL-*
+  {"objektum": "SZ"}           a BIR-ben melyik szabályzat mappájában van (SZ | UT | IE): bir_objektum()
   {"teljes_datum": true}       év + hónap + nap a fájlnévben vagy a címben, valódi naptári dátum
   {"datum_nevben": true}       ugyanez, csak a fájlnévben
   {"max_oldal": n}             legfeljebb n oldal / dia
@@ -31,7 +32,7 @@ JEL_NEV = {"szamozott_lepesek": "számozott lépések", "sok_kep": "sok kép", "
            "raci": "RACI-tábla", "abra": "folyamatábra", "csak_raci": "RACI, más szöveg alig",
            "csak_abra": "folyamatábra, más szöveg alig"}
 KULCSOK = {"nev", "cim", "nev_cim", "szoveg", "cimsor", "cimsorok_mind", "ut", "teljes_datum", "datum_nevben", "cimke", "max_oldal", "min_mb",
-           "jel", "ezekbol", "mind", "formatum", "nem"}
+           "jel", "ezekbol", "mind", "formatum", "nem", "objektum"}
 _DATUMOK = [(re.compile(r"(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)"), (1, 2, 3)),
             (re.compile(r"(?<!\d)(\d{4})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})(?!\d)"), (1, 2, 3)),
             (re.compile(r"(?<!\d)(\d{1,2})[.\-_/ ]{1,2}(\d{1,2})[.\-_/ ]{1,2}(\d{4})(?!\d)"), (3, 2, 1))]
@@ -122,6 +123,20 @@ def _kulcs(f):
     return next((k, v) for k, v in f.items() if k != "legalabb")
 
 
+_BIR_MAPPA = re.compile(r"(SZ|UT|IE)(?:[-_ ].*)?\d", re.I)  # mint a config.json objektumlista mappái: SZ-012_Beszerzés, SZ012 Beszerzés
+_BIR_KOD = re.compile(r"(?<![^\W_])(SZ|UT|IE)[-_ ]?(?:[A-Z]{1,6}[-_ ]?)?\d", re.I)
+
+
+def bir_objektum(fajl):
+    """SZ | UT | IE: a BIR-ben melyik fajta szabályzat mappájában van a fájl (a hozzá legközelebbi), vagy None. Ha a nevében
+    más szabályzat kódja áll (UT-034 … az SZ-012 mappájában), az a fajta számít."""
+    *mappak, nev = fajl.split("/")
+    gy = next((i for i, m in enumerate(mappak) if norm(m).endswith("bir")), len(mappak))
+    mappa = next((m.group(1).upper() for x in reversed(mappak[gy + 1:]) if (m := _BIR_MAPPA.match(x.strip()))), None)
+    kodok = [m.group(1).upper() for m in _BIR_KOD.finditer(nev.rpartition(".")[0])] if mappa else []
+    return kodok[0] if kodok and mappa not in kodok else mappa
+
+
 def leiras(f):
     """A feltétel emberi leírása (a „majdnem” jelzéshez: mi hiányzik)."""
     k, v = _kulcs(f)
@@ -135,6 +150,8 @@ def leiras(f):
         return "nem igaz, hogy " + leiras(v)
     if k == "formatum":
         return " / ".join(v)
+    if k == "objektum":
+        return f"{v} mappájában"
     if k == "max_oldal":
         return f"legfeljebb {v} oldal"
     if k == "min_mb":
@@ -178,6 +195,9 @@ def ertekel(f, j):
     if k == "ut":
         t = next((m for m in v if _illeszkedik(j["fajl"], m)), None)
         return bool(t), f"útvonal / név: {t}" if t else "", bool(t)
+    if k == "objektum":
+        ok = bir_objektum(j["fajl"]) == v
+        return ok, f"{v} mappájában van, és nem melléklet" if ok else "", False
     if k == "min_mb":
         return j["meret"] > v * 1024 * 1024, f"{j['meret'] / 1024 / 1024:.1f} MB", False
     if k == "datum_nevben":

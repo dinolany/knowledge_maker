@@ -12,8 +12,9 @@
     "urlap_nevek": ["form#", "*jogkér*", "jog kér*", "request form*", "*feladása", "igénylő", "igénylő útmutató*", "igénylési útmutató*", "kitöltési*", "jogosultság* kér*", "jogosultságkér*", "jogosultság* igénylése", "jogosultságigénylése", "jogosultságigénylő*", "hozzáférés* kér*", "hozzáféréskér*", "hozzáférés* igénylése", "hozzáférésigénylése", "hozzáférésigénylő*", "access request*"],
     "sablon_szavak": ["minta", "mintája", "*sablon", "*sablonok", "*sablonja", "template", "templates"],
     "folyamat_nevek": ["*folyamat", "*folyamata"],
-    "ut_mappa_vagy_nev": ["UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*", "*/UT[-_ ]*[0-9]*/*"],
-    "melleklet_szavak": ["*melléklet", "mellékletek", "melléklete", "függelék", "függelékek", "függeléke", "*csatolmány", "*csatolmányok"],
+    "ut_mappa_vagy_nev": ["UT[-_ ]*[0-9]*", "UT[0-9]*", "*[-_ ]UT[-_][0-9]*", "*/UT[-_ ]*[0-9]*/*", "*/UT[0-9]*/*"],
+    "melleklet_mappa": ["*/*melléklet*/*", "*/*függelék*/*"],
+    "melleklet_szavak": ["*melléklet#", "mell#", "mellékletek", "melléklete", "függelék#", "függelékek", "függeléke", "*csatolmány", "*csatolmányok"],
     "nem_tartalombol": ["*szabályzat*", "policy", "*folyamatleírás*", "*jegyzőkönyv*"],
     "utmutato_jelek": [
       { "jel": "szamozott_lepesek" },
@@ -46,7 +47,7 @@
         { "mind": [
           { "datum_nevben": true },
           { "nem": { "nev": ["*szabályzat*", "*utasítás*", "*melléklet*", "*függelék*", "*csatolmány*", "aláírt$"] } },
-          { "nem": { "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*", "IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*", "ISS[-_ ]*[0-9]*", "*[-_ ]ISS[-_][0-9]*", "CSD[-_ ]*[0-9]*", "*[-_ ]CSD[-_][0-9]*", "*BIR/*"] } }
+          { "nem": { "ut": ["SZ[-_ ]*[0-9]*", "SZ[0-9]*", "*[-_ ]SZ[-_][0-9]*", "UT[-_ ]*[0-9]*", "UT[0-9]*", "*[-_ ]UT[-_][0-9]*", "IE[-_ ]*[0-9]*", "IE[0-9]*", "*[-_ ]IE[-_][0-9]*", "ISS[-_ ]*[0-9]*", "*[-_ ]ISS[-_][0-9]*", "CSD[-_ ]*[0-9]*", "*[-_ ]CSD[-_][0-9]*", "*BIR/*"] } }
         ] }
       ],
       "kizarja": [
@@ -65,7 +66,7 @@
         { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": ["aláírt$"] }] },
         { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": "@melleklet_szavak" }, { "nev": ["*szabályzat*"] }] },
         { "mind": [{ "formatum": ["pdf", "docx", "doc"] }, { "nev": "@melleklet_szavak" }, { "nem": { "ut": "@ut_mappa_vagy_nev" } },
-          { "legalabb": 1, "ezekbol": [{ "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*"] }, { "nev": ["bir"] }] }] }
+          { "legalabb": 1, "ezekbol": [{ "ut": ["SZ[-_ ]*[0-9]*", "SZ[0-9]*", "*[-_ ]SZ[-_][0-9]*", "IE[-_ ]*[0-9]*", "IE[0-9]*", "*[-_ ]IE[-_][0-9]*"] }, { "nev": ["bir"] }] }] }
       ]
     },
     {
@@ -132,12 +133,12 @@
     },
     {
       "kod": "ut", "nev": "UT (szabályzat alatti)",
-      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*"] }] }],
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["UT[-_ ]*[0-9]*", "UT[0-9]*", "*[-_ ]UT[-_][0-9]*"] }, { "mind": [{ "objektum": "UT" }, { "nem": { "ut": "@melleklet_mappa" } }, { "nem": { "nev": ["aláírt$"] } }] }] }],
       "kizarja": [{ "nev": "@melleklet_szavak" }]
     },
     {
       "kod": "ie", "nev": "IE (UT alatti)",
-      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*"] }] }],
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["IE[-_ ]*[0-9]*", "IE[0-9]*", "*[-_ ]IE[-_][0-9]*"] }, { "mind": [{ "objektum": "IE" }, { "nem": { "ut": "@melleklet_mappa" } }, { "nem": { "nev": ["aláírt$"] } }] }] }],
       "kizarja": [{ "nev": "@melleklet_szavak" }]
     },
     {
@@ -152,7 +153,7 @@
     },
     {
       "kod": "sz", "nev": "SZ (szabályzat)",
-      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*"] }, { "nev_cim": ["*szabályzat*"] }] }],
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["SZ[-_ ]*[0-9]*", "SZ[0-9]*", "*[-_ ]SZ[-_][0-9]*"] }, { "nev_cim": ["*szabályzat*"] }, { "mind": [{ "objektum": "SZ" }, { "nem": { "ut": "@melleklet_mappa" } }, { "nem": { "nev": ["aláírt$"] } }] }] }],
       "kizarja_kategoria": ["ut", "ie", "iss", "csd"],
       "kizarja": [{ "nev": "@melleklet_szavak" }]
     },

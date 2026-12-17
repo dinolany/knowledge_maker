@@ -24,3 +24,17 @@ FOLYAMAT = {
     },
     "megnevezes": "„{folyamat}” folyamat ({folyamat_azonosito})",
 }
+
+# A SZABÁLYZAT (BIR: SZ, UT, IE) a másik horgony: ugyanúgy a mappaszerkezetből jön (eszkoztar/objektumlista.py).
+# Hogy egy típus melyikre keres (SZ / UT / IE), azt a forrásai mondják meg (tudaselemek.json forrasok, "horgony").
+# A kinyerő a tárgyat üresen hagyja: a dokumentum nevében lévő kód, ha nincs, a mappája dönti el, melyik szabályzaté.
+SZABALYZAT = {
+    "leiras": "Egy szabályzat (SZ), utasítás (UT) vagy IE a BIR mappából.",
+    "horgony": "szabalyzat",
+    "mezok": {
+        "szabalyzat": {"leiras": "a szabályzat neve (a mappanévből)"},
+        "szabalyzat_azonosito": {"leiras": "a szabályzat kódja, pl. SZ-012"},
+        "szabalyzat_tipus": {"leiras": "SZ | UT | IE"},
+    },
+    "megnevezes": "„{szabalyzat}” szabályzat ({szabalyzat_azonosito})",
+}

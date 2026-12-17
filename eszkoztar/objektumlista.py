@@ -72,14 +72,46 @@ def objektumok(forras_mappa, cfg):
                 if not any(_ag(r, sz["ag"]) for r in m.parts[gy + 1:-1]):
                     continue
             talalt.add(m)
+            gyoker = "/".join(m.parts[:gy + 1])
             azon, nev = _nev(m.name, sz["tipus"])
             out.append({"tipus": sz["tipus"], "azonosito": azon, "nev": nev, "mappa": str(m), "szulo": None,
-                        "terulet": sz["terulet"], "csoport": sz["tipus"]})
+                        "terulet": sz["terulet"], "csoport": sz["tipus"], "gyoker": gyoker})
     ismert = {o["mappa"]: o for o in out}
     for o in out:
         o["szulo"] = next((str(s) for s in PurePosixPath(o["mappa"]).parents
                            if str(s) in ismert and ismert[str(s)]["tipus"] != o["tipus"]), None)
     return out
+
+
+SZABALYZAT_TIPUSOK = ("SZ", "UT", "IE")
+KOD = re.compile(r"(?<![^\W_])(SZ|UT|IE)([-_ ]?[A-Z]{1,6})??[-_ ]?(\d+(?:[.-]\d+)*)(?![^\W_])", re.I)
+
+
+def szabalyzat_kodok(szoveg):
+    """A szövegben említett szabályzatkódok összevethető alakban: 'SZ-PU-001 és UT_34' -> ['sz pu 1', 'ut 34']."""
+    return [kod_kulcs(m.group(0)) for m in KOD.finditer(szoveg or "")]
+
+
+def kod_kulcs(kod):
+    """'SZ-012', 'SZ_12', 'sz 12' -> 'sz 12' (elválasztó, kis- és nagybetű, vezető nulla nem számít)."""
+    return " ".join(str(int(x)) if x.isdigit() else x for x in re.findall(r"[a-z]+|\d+", norm(kod)))
+
+
+def fajl_szabalyzata(fajl, lista):
+    """Melyik szabályzaté (SZ, UT, IE) a dokumentum; a névben lévő kód erősebb, mint a mappa: az SZ mappájában lévő
+    'UT-034 ….docx' nem az SZ dokumentuma. Visszatérés: az objektum vagy None."""
+    kodok = szabalyzat_kodok(PurePosixPath(fajl).stem)
+    mappa = fajl_objektuma(fajl, lista)
+    if not kodok:
+        return mappa
+    for o in ([mappa] if mappa else []) + lista:  # ugyanaz a kód két mappában: a sajátja
+        if o["azonosito"] and kod_kulcs(o["azonosito"]) == kodok[0]:
+            return o
+    if mappa and mappa["azonosito"]:  # 'SZ-012-2024.docx' az SZ-012 mappában: a kód folytatása (év, változat)
+        m = kod_kulcs(mappa["azonosito"])
+        if kodok[0].startswith(m + " ") or m.startswith(kodok[0] + " "):
+            return mappa
+    return None
 
 
 def fajl_objektuma(fajl, lista):

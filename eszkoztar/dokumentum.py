@@ -138,22 +138,44 @@ class Dokumentum:
                 elif cim is None:
                     cim = e.szoveg
         self.cim = cim or self.path.stem
+        from eszkoztar.hataly import hatalyok
         from eszkoztar.kategoria import SZABALYZATOK, dokumentumtipus
         if tipus is None:
             from eszkoztar.jellemzok import alap, tartalmi
             tipus = dokumentumtipus({**alap(self.path, self.fajl), **tartalmi(self, self.path)})
         self.tipus, self.tipus_indok = tipus
         self.tipusok = self.tipus.split("+")  # hibrid dokumentumnál több is
+        if set(self.tipusok) & {"sz", "ut", "ie"}:  # a szabályzatok fejléce gyakran táblázat a dokumentum elején
+            self._fejlec_tablabol()
         self.azonosito = self.fejlec("azonosito")
         self.verzio = self.fejlec("verzio")
         self.gazda = self.fejlec("gazda")
         if not set(self.tipusok) <= SZABALYZATOK:  # folyamatdokumentum: a módosítás dátuma (fejléc, vagy a fájl metaadata)
             self.datum, self.datum_forras = self.fejlec("modositva"), "fejléc"
-            if not self.datum:
-                self.datum, self.datum_forras = self.modositva, "fájl metaadat"
         else:
-            self.datum, self.datum_forras = self.fejlec("hatalyba_lepes"), "fejléc"
+            self.datum, self.datum_forras = (hatalyok(self) or {}).get("hatalyba_lepes"), "fejléc"
+        if not self.datum:
+            self.datum, self.datum_forras = self.modositva, "fájl metaadat"
         self.datum = datum_normal(self.datum) or self.datum  # egységes ÉÉÉÉ.HH.NN. alak, ha felismerhető
+
+    def _fejlec_tablabol(self):
+        """A szabályzat elején lévő táblázat(ok) 'címke | érték' sorai a fejléc sorai közé (az első fejezetig). Ha egy sor
+        csupa címke, az értékek alatta vannak."""
+        from eszkoztar.hataly import mezo
+        cimkek = {norm(c) for cs in self.cfg["metadata_labels"].values() for c in cs} | {"bir gazda"}
+
+        def ismert(c):
+            return norm(c) in cimkek or mezo(c) is not None
+        for e in self.elemek():
+            if e.cimsor and (e.szint or 0) > 0:
+                break
+            sorok = (e.sorok or []) if e.tipus == "tablazat" else []
+            for i, sor in enumerate(sorok):
+                teli = [c.strip() for c in sor if c.strip()]
+                if len(teli) > 1 and all(map(ismert, teli)):
+                    self.fejlec_sorok += [(a, b) for a, b in zip(sor, sorok[i + 1] if i + 1 < len(sorok) else []) if a.strip() and b.strip()]
+                    continue
+                self.fejlec_sorok += [(a, b) for a, b in zip(teli, teli[1:]) if ismert(a) and not ismert(b)]
 
     # ---------- belépési pontok (Kijeloles) ----------
     def elemek(self, terulet="torzs"):

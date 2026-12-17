@@ -27,6 +27,11 @@
     "folyamatkontakt": "Y",
     "folyamathivatkozas": "Y",
     "folyamatraci": "Y",
-    "folyamatabra": "Y"
+    "folyamatabra": "Y",
+    "birgazda": "Y",
+    "birhataly": "Y",
+    "birmelleklet": "Y",
+    "birkontakt": "Y",
+    "birhivatkozas": "Y"
   }
 }

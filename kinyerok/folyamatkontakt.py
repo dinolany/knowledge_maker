@@ -238,6 +238,8 @@ HIBAK = {  # egy kontakt = egy tudáselem; a kontaktoknál nincs hibakeresés
 # 6. KÁRTYA — egy kontakt = egy kártya, folyamatokon át
 #   AZONOSSÁG   ugyanaz az e-mail-cím -> ugyanaz a kontakt (más nem von össze: a telefonszám önmagában nem, mert
 #               egy központi szám több kontaktnál is lehet; e-mail nélkül a kontakt a saját folyamatánál marad)
+#               BIR gazda (NEV_AZONOSIT): nincs e-mail-címe, ezért a PONTOSAN egyező név = ugyanaz a kontakt; a nevével
+#               az e-mail-címes kontakt kártyájába is bekerül, ha pontosan egy ilyen nevű van
 #   FŐ SOR      a megnevezés, egységesen: személynél a név, különben az egységes pozíció
 #   POZÍCIÓ     az előfordulások szerepkör-megnevezéseiből: a megnevezések csoportjai a BIZTOS egyezési szabályok
 #               szerint (kinyerok/_egyezes.py: kötőjel, szórend, rövidítés, szótár); az a csoport, amelyik a legtöbb
@@ -271,16 +273,31 @@ KARTYA_HIBAK = {
 }
 
 
+NEV_AZONOSIT = {"birgazda"}  # típusok, ahol e-mail-cím nélkül a PONTOSAN egyező név azonosít
+
+
+def _pontos_nev(nev):
+    """Csak a szóköz és a kis/nagybetű nem számít; az ékezet, a „Dr.” és a középső név igen."""
+    return " ".join(nev.split()).casefold()
+
+
 def _kartyak(elemek):
     """elemek: [{"tudaselem": kulcs, "folyamat": folyamat kulcs, "folyamat_nev": megnevezés, "ertek": kontakt,
     "megbizhatosag": m}] -> (kártyák, talált hibák). Egy kártya: {"kulcs", "megnevezes", "adatok": {fajta, nev,
     pozicio, pozicio_valtozatok, email, telefonok, megbizhatosag, folyamatok: [{folyamat, folyamat_nev, tudaselem,
-    szerepkor, megbizhatosag}]}}."""
+    szerepkor, pozicio, megbizhatosag}]}}. Más típus elemei is jöhetnek (kinyerok/birgazda.py): náluk a "folyamat" a szabályzat."""
     from kinyerok import _egyezes as eg
+    cimek = {}  # pontos név -> az e-mail-címei
+    for e in elemek:
+        if e["ertek"].get("nev") and e["ertek"].get("email"):
+            cimek.setdefault(_pontos_nev(e["ertek"]["nev"]), set()).add(e["ertek"]["email"].lower())
     csop = {}
     for e in elemek:
         k = e["ertek"]
         kulcs = f"email:{k['email'].lower()}" if k.get("email") else f"folyamat:{e['folyamat']}|{_kulcs(k)}"
+        if not k.get("email") and k.get("nev") and e["tudaselem"].split("|")[0] in NEV_AZONOSIT:
+            nev = _pontos_nev(k["nev"])
+            kulcs = f"email:{min(cimek[nev])}" if len(cimek.get(nev, ())) == 1 else f"nev:{nev}"
         csop.setdefault(kulcs, []).append(e)
     kartyak, hibak = [], []
     for kulcs, es in csop.items():
@@ -288,6 +305,8 @@ def _kartyak(elemek):
                        "szerepkor": e["ertek"].get("szerepkor") or (e["ertek"].get("megnevezes")
                                                                     if not e["ertek"].get("nev") else None),
                        "megbizhatosag": e["megbizhatosag"]} for e in es]
+        for f, e in zip(folyamatok, es):  # a BIR gazdánál a pozíció külön mező (a szerepkör ott mindig „BIR gazda”)
+            f["pozicio"] = e["ertek"]["pozicio"] if "pozicio" in e["ertek"] else f["szerepkor"]
         # név: a legtöbb folyamatban szereplő (egyenlőnél a megbízhatóbb)
         nevek = {}
         for e in es:
@@ -297,9 +316,9 @@ def _kartyak(elemek):
                 n["m"] = max(n["m"], e["megbizhatosag"] or 0)
         nev = max(nevek.values(), key=lambda n: (len(n["f"]), n["m"]))["alak"] if nevek else None
         # pozíció: a megnevezések csoportjai; a legtöbb folyamatban szereplő csoport legteljesebb alakja
-        pozicio, valtozatok, csoportok = eg.egyseges([(f["szerepkor"], f["folyamat"], f["megbizhatosag"])
+        pozicio, valtozatok, csoportok = eg.egyseges([(f["pozicio"], f["folyamat"], f["megbizhatosag"])
                                                       for f in folyamatok])
-        email = es[0]["ertek"].get("email")
+        email = next((e["ertek"]["email"] for e in es if e["ertek"].get("email")), None)
         telefonok = list(dict.fromkeys(e["ertek"]["telefon"] for e in es if e["ertek"].get("telefon")))
         fajta = "személy" if nev else ("csoport" if pozicio else None)
         megnevezes = nev or pozicio or email or "?"
@@ -310,7 +329,7 @@ def _kartyak(elemek):
         elso = folyamatok[0]
 
         def hol(m):
-            return ", ".join(dict.fromkeys(f["folyamat_nev"] for f in folyamatok if f["szerepkor"] == m))
+            return ", ".join(dict.fromkeys(f["folyamat_nev"] for f in folyamatok if f["pozicio"] == m))
         if len(nevek) > 1:
             hibak.append({"eset": "kontakt_nev_elter", "kulcs": f"{kulcs}|nev", "tudaselem": elso["tudaselem"],
                           "targy_megnevezes": megnevezes, "email": email, "nev": nev,
@@ -330,7 +349,7 @@ def _kartyak(elemek):
             ok = None
             if a["nev"] and b["nev"] and eg.egyezik(a["nev"], b["nev"]):
                 ok = "ugyanaz a név"
-            elif a["pozicio"] and any(eg.egyezik(a["pozicio"], f["szerepkor"]) for f in b["folyamatok"] if f["szerepkor"]):
+            elif a["pozicio"] and any(eg.egyezik(a["pozicio"], f["pozicio"]) for f in b["folyamatok"] if f["pozicio"]):
                 ok = "egyező megnevezés"
             elif set(_tel(t) for t in a["telefonok"]) & set(_tel(t) for t in b["telefonok"]):
                 ok = "ugyanaz a telefonszám"

@@ -30,6 +30,7 @@ from pathlib import Path
 
 from common import norm  # noqa: F401
 from eszkoztar.folyamatlista import folyamat_kulcs, mappa_folyamata, nev_kulcs
+from eszkoztar.objektumlista import fajl_szabalyzata
 
 HERE = Path(__file__).parent
 REGISTRY_PATH = HERE / "tudaselemek.json"
@@ -189,11 +190,30 @@ def jelolt_folyamata(r, folyamatlista, by_nev, egy_folyamatrol):
     return talalt[0] if talalt else None
 
 
+def horgony(t):
+    """Mihez tartoznak a típus tudáselemei: "folyamat" (Process Landscape) | "szabalyzat" (BIR); kinyerok/_targyak.py."""
+    return t["targy"].get("horgony", "folyamat")
+
+
+def legfrissebb_valtozat(fajlok, fejlec_datum):
+    """A szabályzat dokumentumai közül a legkésőbb hatályba lépő (ugyanaz Wordben és PDF-ben: mindkettő). Üres, ha egyikben
+    sincs hatályba lépési dátum: akkor a jelöltek sorrendje (a fájl dátuma) dönt."""
+    d = {f: _date_key(fejlec_datum.get(f)) for f in fajlok}
+    return {f for f, k in d.items() if k and k == max(d.values())}
+
+
+def szabalyzatlista(con):
+    """A szabályzatok (SZ, UT, IE): a BIR-es tudáselemek horgonyai."""
+    return [dict(zip(("kulcs", "tipus", "azonosito", "nev", "mappa", "gyoker"), r)) for r in
+            con.execute("SELECT kulcs, tipus, azonosito, nev, mappa, gyoker FROM szabalyzat ORDER BY mappa")]
+
+
 def resolve(con, reg=None):
     """A jelöltekből újraszámolja a tudaselem táblát és a hibalistát. A hívó tranzakcióján belül fut.
 
     A horgony a FOLYAMATLISTA (a 'folyamat' tábla, a Process Landscape mappaszerkezetéből; eszkoztar/folyamatlista.py).
-    Típusonként, minden folyamatra:
+    A szabályzatos típusoknál (kinyerok/_targyak.py SZABALYZAT) ugyanígy a 'szabalyzat' tábla (SZ, UT, IE mappák).
+    Típusonként, minden folyamatra (szabályzatra):
       1. a jelöltek a folyamatukhoz kerülnek (jelolt_folyamata); ami sehova sem kerül: nem_parositott
       2. a folyamat jelöltjei (amelyeknek van értékük):
            nincs egy sem   -> nincs tudáselem; hibalista: hianyzik
@@ -210,8 +230,11 @@ def resolve(con, reg=None):
     kinyerok = load_kinyerok(reg)
     folyamatlista = [dict(zip(("azonosito", "nev", "terulet", "mappa"), r))
                      for r in con.execute("SELECT azonosito, nev, terulet, mappa FROM folyamat ORDER BY mappa")]
+    szabalyzatok = szabalyzatlista(con)
+    kornyezet = {"fajlok": [r[0] for r in con.execute("SELECT fajl FROM forrasfajl ORDER BY fajl")], "szabalyzatok": szabalyzatok}
     by_nev = defaultdict(list)
     for f in folyamatlista:
+        f["kulcs"] = folyamat_kulcs(f)
         by_nev[nev_kulcs(f["nev"])].append(f)
     cur = con.execute("SELECT j.*, d.fajl FROM tudaselem_jelolt j "
                       "JOIN forrasdokumentum d ON d.id = j.dokumentum_id ORDER BY j.id")
@@ -221,7 +244,7 @@ def resolve(con, reg=None):
     # (eszkoztar/duplikatum.py); a többi jelöltjei nem számítanak
     from eszkoztar.duplikatum import duplikatumok
     dup = duplikatumok([{"fajl": f, "ujj": json.loads(u) if u else None, "rang": r or 5, "datum": d,
-                         "mappaban": mappa_folyamata(f, folyamatlista) is not None,
+                         "mappaban": mappa_folyamata(f, folyamatlista + szabalyzatok) is not None,
                          "datum_fejlecbol": df == "fejléc", "verzio": v}
                         for f, u, r, d, df, v in con.execute("SELECT fajl, ujjlenyomat, olvashatosag, datum, datum_forras, "
                                                              "verzio FROM forrasdokumentum")])
@@ -240,16 +263,18 @@ def resolve(con, reg=None):
     csak_eleje = set(json.loads(r[0])) if r else set()
     for fajl, dtipus in con.execute("SELECT fajl, dokumentum_tipus FROM forrasdokumentum WHERE duplikatum IS NULL"):
         f = mappa_folyamata(fajl, folyamatlista)
+        f = f or fajl_szabalyzata(fajl, szabalyzatok)
         if f and fajl not in csak_eleje:
             for t in (dtipus or "").split("+"):  # a hibrid mindegyik típusának dokumentuma
-                dokumentumok[folyamat_kulcs(f)][t].add(fajl)
+                dokumentumok[f["kulcs"]][t].add(fajl)
     hianyok = defaultdict(lambda: defaultdict(lambda: {"nem_kereshetok": [], "gyengebb": []}))
     elvart = set(forras_dokumentumtipusok(reg))  # a mátrix oszlopai (a nem gyűjtő típusok forrásai)
+    fejlec_datum = dict(con.execute("SELECT fajl, datum FROM forrasdokumentum WHERE datum_forras = 'fejléc' AND datum IS NOT NULL"))
     hibak = {}
     tudaselemek = {}  # kulcs -> a feloldott tudáselem (az ellenőrzésekhez)
 
     for tipus_kod, t in reg["tipusok"].items():
-        order = t["forrasok"]
+        order, szabalyzatos = t["forrasok"], horgony(t) == "szabalyzat"
         birtokos = t.get("birtokos", t["megnevezes"].lower())
         esetek = t.get("hibak", {})
         kinyero = kinyerok[tipus_kod]
@@ -276,29 +301,45 @@ def resolve(con, reg=None):
             nevek[r["dokumentum_id"]].add(r["parositas"])
         helyek = defaultdict(list)
         for r in trows:
-            f = jelolt_folyamata(r, folyamatlista, by_nev, len(nevek[r["dokumentum_id"]]) == 1)
+            if szabalyzatos:
+                f = fajl_szabalyzata(r["fajl"], szabalyzatok)
+                if f is None and not any(r["fajl"].startswith(sz["gyoker"] + "/") for sz in szabalyzatok):
+                    continue  # szabályzat (másolat) a BIR mappán kívül, pl. egy folyamat csatolmányai közt: nem hiba
+            else:
+                f = jelolt_folyamata(r, folyamatlista, by_nev, len(nevek[r["dokumentum_id"]]) == 1)
             if f is None:
                 hiba("nem_parositott", f"nem_parositott|{tipus_kod}|{r['fajl']}|{r['parositas']}", None, r["targy"],
                      r["targy_megnevezes"], r["fajl"], [r])
                 continue
-            kulcs = f"{tipus_kod}|{folyamat_kulcs(f)}"
+            kulcs = f"{tipus_kod}|{f['kulcs']}"
             helyek[kulcs].append(r)
             if r["fajl"] not in csak_eleje:
-                dokumentumok[folyamat_kulcs(f)][fdef[r["forras"]]["dokumentum_tipus"]].add(r["fajl"])
+                dokumentumok[f["kulcs"]][fdef[r["forras"]]["dokumentum_tipus"]].add(r["fajl"])
             con.execute("UPDATE tudaselem_jelolt SET tudaselem_kulcs=? WHERE id=?", (kulcs, r["id"]))
 
-        # 2. folyamatonként: nincs / egy / több jelölt
-        for f in folyamatlista:
-            kulcs = f"{tipus_kod}|{folyamat_kulcs(f)}"
-            targy = {"folyamat": f["nev"], "folyamat_azonosito": f["azonosito"], "terulet": f["terulet"]}
+        # 2. folyamatonként / szabályzatonként: nincs / egy / több jelölt
+        for f in szabalyzatok if szabalyzatos else folyamatlista:
+            kulcs = f"{tipus_kod}|{f['kulcs']}"
+            targy = {"folyamat": f["nev"], "folyamat_azonosito": f["azonosito"], "terulet": f.get("terulet")}
+            if szabalyzatos:  # az SZ-nél az "sz" forrás az elsődleges, az UT-nál az "ut", ...
+                sajat = [x for x in t["forrasok"] if fdef[x].get("horgony") == f["tipus"]]
+                if not sajat:  # ennél a fajtánál nem keressük (pl. melléklet csak az SZ-nél)
+                    continue
+                order = sajat + [x for x in t["forrasok"] if x not in sajat]
+                targy = {"szabalyzat": f["nev"], "szabalyzat_azonosito": f["azonosito"] if f["azonosito"] != f["nev"] else None,
+                         "szabalyzat_tipus": f["tipus"]}
             targy = {k: v for k, v in targy.items() if v}
             megnev = targy_megnevezes(t, targy)
             cs = sorted((c for c in helyek[kulcs] if c["ertek"]),
                         key=lambda c: (order.index(c["forras"]), -(c["megbizhatosag"] or 0), -_date_key(c["datum"])))
-            dok = dokumentumok[folyamat_kulcs(f)]
+            dok = dokumentumok[f["kulcs"]]
+            if szabalyzatos:  # csak a hatályos (a legkésőbb hatályba lépő) változat számít; ha abban nincs, a régié nem pótolja
+                friss = legfrissebb_valtozat({d for x in sajat for d in dok.get(fdef[x]["dokumentum_tipus"], ())}, fejlec_datum)
+                if friss:
+                    cs = sorted(cs, key=lambda c: c["fajl"] not in friss) if any(c["fajl"] in friss for c in cs) else []
             megvan = [x for x in order if dok.get(fdef[x]["dokumentum_tipus"])]
-            kotelezo = [x for x in order if fdef[x].get("kotelezo", True)]
-            hiany = hianyok[folyamat_kulcs(f)]
+            kotelezo = [x for x in (sajat if szabalyzatos else order) if fdef[x].get("kotelezo", True)]
+            hiany = hianyok[f["kulcs"]]
             if not cs and not set(megvan) & set(kotelezo):  # nincs miben keresni: dokumentációs hiány, nem a tudáselem hibája
                 for x in ([] if t.get("opcionalis") else kotelezo):  # opcionális típus (pl. RACI): nem hiány
                     if fdef[x]["dokumentum_tipus"] in elvart:
@@ -311,7 +352,9 @@ def resolve(con, reg=None):
                                                     for d in dok[fdef[x]["dokumentum_tipus"]]})))
                 continue
             if t.get("gyujto"):  # gyűjtő típus: elemenként egy tudáselem, választás és összevetés nélkül
-                _gyujto_tudaselem(con, reg, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs)
+                if kinyero.EGY_DOKUMENTUM:
+                    cs = egy_dokumentum(kinyero, cs, hiba, kulcs, targy, megnev, fdef)
+                _gyujto_tudaselem(con, reg, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs, {**kornyezet, "horgony": f})
                 continue
             for x in order[:order.index(cs[0]["forras"])]:  # jobb forrás lenne, de a dokumentuma hiányzik
                 if x in kotelezo and not dok.get(fdef[x]["dokumentum_tipus"]):
@@ -346,20 +389,7 @@ def resolve(con, reg=None):
                      forras=_kis(fb["megnevezes"]), datum_megnevezes=fb["datum_megnevezes"],
                      datum=best["datum"], ertek=best["ertek_szoveg"])
             if ossz:
-                eltero = [(c, d) for c, d in zip(cs[1:], ossz["elteresek"]) if d]
-                kozos = dict(ertek=best["ertek_szoveg"], forras=_kis(fb["megnevezes"]), forras_fajl=best["fajl"],
-                             darab=len(cs))
-                if ossz["eset"] == "tobb_jelolt":
-                    hiba("tobb_jelolt", f"tobb_jelolt|{kulcs}", kulcs, targy, megnev, cs[1]["fajl"], cs,
-                         sulyossag=ossz["sulyossag"],
-                         tovabbi="; ".join(f"{_kis(fdef[c['forras']]['megnevezes'])} ({c['fajl']})" for c in cs[1:]),
-                         **kozos)
-                else:
-                    elteresek = " | ".join(
-                        f"{_kis(fdef[c['forras']]['megnevezes'])} ({c['fajl']}, {c['datum'] or '?'}): "
-                        + "; ".join(f"[{x['sulyossag']}] {x['leiras']}" for x in d) for c, d in eltero)
-                    hiba(ossz["eset"], f"elter|{kulcs}", kulcs, targy, megnev, eltero[0][0]["fajl"],
-                         [best] + [c for c, _ in eltero], sulyossag=ossz["sulyossag"], elteresek=elteresek, **kozos)
+                osszevetes_hibaja(ossz, cs, hiba, kulcs, targy, megnev, fdef)
 
     _ellenorzesek(reg, kinyerok, tudaselemek, hibak)
     _kartyak(con, reg, kinyerok, tudaselemek, hibak)
@@ -367,18 +397,51 @@ def resolve(con, reg=None):
     _dokumentaltsag(con, reg, folyamatlista, dokumentumok, hianyok)
 
 
+def osszevetes_hibaja(ossz, cs, hiba, kulcs, targy, megnev, fdef):
+    """A sablon kinyerő osszevet() eredménye a hibalistára. cs: a jelöltek, az első a választott."""
+    best = cs[0]
+    eltero = [(c, d) for c, d in zip(cs[1:], ossz["elteresek"]) if d]
+    kozos = dict(ertek=best["ertek_szoveg"], forras=_kis(fdef[best["forras"]]["megnevezes"]), forras_fajl=best["fajl"],
+                 darab=len(cs))
+    if ossz["eset"] == "tobb_jelolt":
+        hiba("tobb_jelolt", f"tobb_jelolt|{kulcs}", kulcs, targy, megnev, cs[1]["fajl"], cs, sulyossag=ossz["sulyossag"],
+             tovabbi="; ".join(f"{_kis(fdef[c['forras']]['megnevezes'])} ({c['fajl']})" for c in cs[1:]), **kozos)
+        return
+    elteresek = " | ".join(f"{_kis(fdef[c['forras']]['megnevezes'])} ({c['fajl']}, {c['datum'] or '?'}): "
+                           + "; ".join(f"[{x['sulyossag']}] {x['leiras']}" for x in d) for c, d in eltero)
+    hiba(ossz["eset"], f"elter|{kulcs}", kulcs, targy, megnev, eltero[0][0]["fajl"], [best] + [c for c, _ in eltero],
+         sulyossag=ossz["sulyossag"], elteresek=elteresek, **kozos)
+
+
+def egy_dokumentum(kinyero, cs, hiba, kulcs, targy, megnev, fdef):
+    """Gyűjtő típus, EGY_DOKUMENTUM: a jelöltek közül csak a legjobb dokumentuméi maradnak (cs rendezett: az első az); a
+    többi dokumentumot (pl. régi változat a mappában) dokumentumonként összeveti vele, az eltérés a hibalistára kerül."""
+    dok = {}
+    for c in cs:
+        dok.setdefault(c["fajl"], []).append(c)
+    egyben = [{**x[0], "ertek": [e for c in x for e in c["ertek"]], "ertek_szoveg": "; ".join(c["ertek_szoveg"] for c in x)}
+              for x in dok.values()]
+    if len(egyben) > 1:
+        osszevetes_hibaja(kinyero.osszevet(egyben[0]["ertek"], [x["ertek"] for x in egyben[1:]]), egyben, hiba, kulcs,
+                          targy, megnev, fdef)
+    return dok[cs[0]["fajl"]]
+
+
 def _kartyak(con, reg, kinyerok, tudaselemek, hibak):
     """Folyamatokon átívelő entitáskártyák (pl. kontaktkártya): a gyűjtő típus kinyerőjének kartyak() metódusa a
     folyamatonkénti elemekből kártyákat fésül (melyik ugyanaz, egységes megnevezés, folyamatonként a szerep), és
-    a KARTYA_HIBAK eseteit adja a hibalistára. Az eredmény az entitas_kartya táblába kerül."""
+    a KARTYA_HIBAK eseteit adja a hibalistára. Az eredmény az entitas_kartya táblába kerül.
+    Ha egy típus más típus kártyájába gyűjt (DEFINICIO "kartya", pl. BIR gazda -> folyamatkontakt), az elemei annak a
+    kártyáiba kerülnek: ugyanaz a személy egy kártya, akár folyamat kontaktja, akár szabályzat gazdája."""
     con.execute("DELETE FROM entitas_kartya")
+    gazdaja = {k: t["kartya"] if t.get("kartya") in reg["tipusok"] else k for k, t in reg["tipusok"].items()}
     for tipus_kod, t in reg["tipusok"].items():
         kinyero = kinyerok[tipus_kod]
-        if not t.get("gyujto") or not hasattr(kinyero, "kartyak"):
+        if not t.get("gyujto") or not hasattr(kinyero, "kartyak") or gazdaja[tipus_kod] != tipus_kod:
             continue
         elemek = [{"tudaselem": e["kulcs"], "folyamat": e["kulcs"].split("|", 2)[1], "folyamat_nev": e["megnevezes"],
                    "ertek": e["ertek"], "megbizhatosag": e["megbizhatosag"]}
-                  for e in tudaselemek.values() if e["tipus"] == tipus_kod]
+                  for e in tudaselemek.values() if gazdaja[e["tipus"]] == tipus_kod]
         kartyak, talalt = kinyero.kartyak(elemek)
         for k in kartyak:
             con.execute("INSERT INTO entitas_kartya (kulcs, tipus, megnevezes, adatok) VALUES (?,?,?,?)",
@@ -390,7 +453,7 @@ def _kartyak(con, reg, kinyerok, tudaselemek, hibak):
                 te = tudaselemek.get(fo["tudaselem"])
                 if te:
                     te["ertek"] = {**te["ertek"], "kartya_nev": k["megnevezes"]}
-                    te["ertek_szoveg"] = kinyero.elem_szoveg(te["ertek"])
+                    te["ertek_szoveg"] = kinyerok[te["tipus"]].elem_szoveg(te["ertek"])
                     con.execute("UPDATE tudaselem SET ertek=?, ertek_szoveg=? WHERE kulcs=?",
                                 (json.dumps(te["ertek"], ensure_ascii=False), te["ertek_szoveg"], te["kulcs"]))
         esetek = t.get("kartya_hibak", {})
@@ -402,7 +465,7 @@ def _kartyak(con, reg, kinyerok, tudaselemek, hibak):
                 "dokumentum": None, "szoveg": _fmt(d["szoveg"], **h), "jeloltek": "[]", "sulyossag": d["sulyossag"]}
 
 
-def _gyujto_tudaselem(con, reg, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs):
+def _gyujto_tudaselem(con, reg, tudaselemek, kinyero, kulcs, tipus_kod, targy, megnev, cs, kornyezet):
     """Gyűjtő típus (kinyerok/_sablon.py GYUJTO): EGY ELEM = EGY TUDÁSELEM (pl. egy kontakt, egy hivatkozás).
     Az elemek a folyamat összes jelöltjéből jönnek (egyesit(): ugyanaz az elem egyszer, a dokumentumaival);
     kulcs: "<típus>|<folyamat>|<elem_kulcs>". Forrás: az első dokumentum, amelyben az elem szerepel."""
@@ -412,6 +475,7 @@ def _gyujto_tudaselem(con, reg, tudaselemek, kinyero, kulcs, tipus_kod, targy, m
             continue
         sajat = [c for c in cs if c["fajl"] in elem["dokumentumok"]] or cs
         best = sajat[0]
+        elem = kinyero.kiegeszit(elem, {**kornyezet, "dokumentum": best["fajl"]})
         szoveg = kinyero.elem_szoveg(elem)
         tudaselemek[ek] = {
             "kulcs": ek, "tipus": tipus_kod, "targy": targy, "megnevezes": megnev, "ertek": elem,
@@ -448,7 +512,7 @@ def forras_dokumentumtipusok(reg):
     hiánya sem teszi őket nem kereshetővé."""
     out = {}
     for t in reg["tipusok"].values():
-        if t.get("gyujto"):
+        if t.get("gyujto") or horgony(t) != "folyamat":
             continue
         for x in t["forrasok"]:
             if not t["forras_beallitas"][x].get("kotelezo", True):  # nem kötelező forrás: nem oszlop
@@ -562,12 +626,15 @@ def overview(con, reg=None):
     reg = reg or load_registry()
     out = {"tipusok": {}, "hibak": []}
     n_folyamat = con.execute("SELECT count(*) FROM folyamat").fetchone()[0]
+    szabalyzatok = szabalyzatlista(con)
     for tipus_kod, t in reg["tipusok"].items():
         rows = con.execute("SELECT allapot, count(*) FROM tudaselem WHERE tipus=? GROUP BY allapot",
                            (tipus_kod,)).fetchall()
         by = defaultdict(int, dict(rows))
         esetek = dict(con.execute("SELECT eset, count(*) FROM tudaselem_hiba WHERE tipus=? GROUP BY eset", (tipus_kod,)))
-        out["tipusok"][tipus_kod] = {"megnevezes": t["megnevezes"], "folyamatok": n_folyamat,
+        out["tipusok"][tipus_kod] = {"megnevezes": t["megnevezes"], "horgony": horgony(t),
+                                     "folyamatok": n_folyamat if horgony(t) == "folyamat" else sum(
+                                         sz["tipus"] in {reg["forrasok"][x].get("horgony") for x in t["forrasok"]} for sz in szabalyzatok),
                                      "osszes": sum(by.values()), "megbizhato": by["megbizhato"], "potolt": by["potolt"],
                                      "hianyzik": esetek.get("hianyzik", 0),
                                      "nincs_dokumentum": 0, "hibak": esetek}
@@ -652,9 +719,13 @@ def main():
     if a.json:
         print(json.dumps(ov, ensure_ascii=False, indent=2))
         return
-    n = next(iter(ov["tipusok"].values()), {}).get("folyamatok", 0)
+    n = con.execute("SELECT count(*) FROM folyamat").fetchone()[0]
     print(f"Lefedettség ({n} folyamat a Process Landscape-ben):")
     for t in ov["tipusok"].values():
+        if t["horgony"] == "szabalyzat":
+            print(f"  {t['megnevezes']:<18} {t['osszes']:>3} tudáselem, {t['folyamatok']} szabályzatnál kerestük | a "
+                  f"dokumentumban nincs meg: {t['hianyzik']}")
+            continue
         print(f"  {t['megnevezes']:<18} {t['osszes']:>3} tudáselem ({t['osszes'] / (n or 1):.0%}) | elsődleges "
               f"forrásból: {t['megbizhato']} | más forrásból: {t['potolt']} | nincs dokumentum hozzá: "
               f"{t['nincs_dokumentum']} | a dokumentumban nincs meg: {t['hianyzik']}")

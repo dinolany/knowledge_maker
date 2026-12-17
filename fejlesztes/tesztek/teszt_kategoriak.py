@@ -157,8 +157,9 @@ def extract_teszt(tmp):
         r.returncode == 0 and "2 SZ" in r.stdout and all((tmp / "ki4" / f).exists() for f in
                                                          ("tudasgraf.html", "kategoriak.html", "kategoriak.csv")), r.stdout[-600:] + r.stderr[-600:])
     gr = json.loads((tmp / "ki4" / "tudasgraf.html").read_text(encoding="utf-8").split("const DATA = ", 1)[1].split(";\n", 1)[0])
-    chk("gráf: három fül: folyamatok, szabályzatok, security", len(gr["folyamatok"]) == 1
-        and [(t["cim"], len(t["objektumok"])) for t in gr["fulek"]] == [("Szabályzatok", 4), ("Security", 2)], gr.get("fulek"))
+    chk("gráf: három fül: folyamatok, szabályzatok, security, ugyanolyan szerkezettel",
+        [(t["cim"], len(t["objektumok"])) for t in gr["fulek"]] == [("Folyamatok", 1), ("Szabályzatok", 4), ("Security", 2)]
+        and len({tuple(sorted(o)) for t in gr["fulek"] for o in t["objektumok"]}) == 1, gr.get("fulek"))
     with sqlite3.connect(tmp / "x.db") as con:
         folyamatok = [x[0] for x in con.execute("SELECT nev FROM folyamat")]
     con.close()
@@ -205,6 +206,12 @@ def szabaly_teszt(tmp):
         pl + "Platform.docx": "BESOROLATLAN", pl + "Formátumok.docx": "BESOROLATLAN", pl + "Feladatok.docx": "BESOROLATLAN",
         pl + "Jogosultság kérése folyamat leírás.docx": f"{url} + Folyamatleírás", pl + "Számla folyamat leírása segédlet.docx": f"{ug} + Folyamatleírás",
         "02_BIR/SZ/SZ-7_X/SZ-7 Jogosultság kérése.docx": f"{url} + SZ (szabályzat)", sec + "ISS/1_X/ISS-1 Access control.docx": f"{ug} + ISS (security irányelv)",
+        "02_BIR/SZ/SZ123- Iratkezelés/SZ123- Iratkezelés.docx": "SZ (szabályzat)", "02_BIR/SZ/SZ123- Iratkezelés/SZ123- Iratkezelés 1. melléklet.docx": mell,
+        "02_BIR/SZ/SZ123- Iratkezelés/SZ123- Iratkezelés melléklet2.xlsx": mell, "02_BIR/SZ/SZ123- Iratkezelés/Iratrend.docx": "SZ (szabályzat)",
+        "02_BIR/SZ/SZ123- Iratkezelés/SZ123- Iratkezelés 3. mell.pdf": mell,
+        "02_BIR/SZ/SZ123- Iratkezelés/UT45- Selejt/Selejtezési rend.docx": "UT (szabályzat alatti)", "02_BIR/SZ/SZ123- Iratkezelés/UT45- Selejt/UT45- Selejt 1. melléklet.docx": um,
+        "02_BIR/SZ/SZ123- Iratkezelés/UT45- Selejt/IE6- Gép/Géprend.docx": "IE (UT alatti)", "02_BIR/SZ/SZ123- Iratkezelés/UT46- Külön.docx": "UT (szabályzat alatti)",
+        "02_BIR/SZ/mappán kívül.docx": "BESOROLATLAN",
         pl + "Részletes leírás/Számla leírás.docx": "BESOROLATLAN"}
     for rel in vart:
         tobbi = {"Célos": ["# 1. A folyamat célja"], "Célcímkés": ["Folyamat célja: gyorsítás"]}.get(Path(rel).stem, [])
@@ -252,7 +259,7 @@ def hibrid_teszt(tmp):
         dk == {"Kézikönyv, folyamatleírás, űrlap sablon.docx": (["Kérvény / űrlap", "User guide", "Folyamatleírás"], True),
                "Nagy folyamatleírás kézikönyv.docx": (["Nagy felhasználói segédlet", "Folyamatleírás"], True),
                "lista.html": ([], True), "Igénylő.docx": (["Kérvény / űrlap"], False)}
-        and len(gr["folyamatok"][0]["dokumentumok"]) == 4, dk)
+        and len(gr["fulek"][0]["objektumok"][0]["dokumentumok"]) == 4, dk)
     chk("hibrid: a mátrixban minden oszlopánál, az összesítőben minden kategóriánál",
         [mx[0]["oszlopok"][x] for x in f[2]] == ["Kérvény / űrlap", "User guide", "Folyamatleírás"]
         and "4 fájl, ebből 3 besorolva" in (ki / "kategoriak.html").read_text(encoding="utf-8"), (mx[0]["oszlopok"], f))
@@ -276,14 +283,16 @@ def sor_teszt(tmp):
         con.close()
         return r, fajlok
     r, fajlok = extract()
-    chk("sor: csak az a fájl nyílik meg a kinyeréshez, amelyikben van mit keresni", fajlok == {"Próba folyamatleírás.docx"}
-        and "[1/1]" in r.stderr and "egyik kinyerő sem keres bennük: 3 fájl (Jegyzőkönyv: 2, SZ (szabályzat): 1)" in r.stdout,
+    chk("sor: csak az a fájl nyílik meg a kinyeréshez, amelyikben van mit keresni", fajlok == {"Próba folyamatleírás.docx", "SZ-1 X.docx"}
+        and "[2/2]" in r.stderr and "egyik kinyerő sem keres bennük: 2 fájl (Jegyzőkönyv: 2)" in r.stdout,
         (fajlok, r.stdout[-900:], r.stderr[-600:]))
     r, fajlok = extract(kategorizalas="N")
-    chk("sor: kikapcsolt kategorizálásnál a korábbi típusok szerint", fajlok == {"Próba folyamatleírás.docx"}
-        and r.stderr.count(".docx ...") == 1, r.stderr)
+    chk("sor: kikapcsolt kategorizálásnál a korábbi típusok szerint", fajlok == {"Próba folyamatleírás.docx", "SZ-1 X.docx"}
+        and r.stderr.count(".docx ...") == 2, r.stderr)
     r, fajlok = extract(kinyerok={k: "N" for k in ("folyamatfelelos", "folyamatlepesek", "folyamatszereplok", "folyamatkontakt",
-                                                   "folyamathivatkozas", "folyamatraci", "folyamatabra")})
+                                                   "folyamathivatkozas", "folyamatraci", "folyamatabra",
+                                                   "birgazda", "birhataly", "birmelleklet", "birkontakt",
+                                                   "birhivatkozas")})
     chk("sor: ha minden kinyerő ki van kapcsolva, semmit sem nyit meg", r.returncode == 0 and not fajlok
         and ".docx ..." not in r.stderr, (fajlok, r.stderr[-600:]))
 
@@ -346,7 +355,7 @@ def vezerlo_teszt(tmp):
     chk("vezérlő: törlés kinyerés nélkül", r.returncode == 0 and not db.exists(), r.stderr[-500:])
     gr = json.loads((ki / "tudasgraf.html").read_text(encoding="utf-8").split("const DATA = ", 1)[1].split(";\n", 1)[0])
     chk("törölt adatbázis: a gráf és a tudasbazis.html is üres lesz, nem a régi marad; adatbázisfájl nem jön létre",
-        not gr["folyamatok"] and not gr["van_db"] and "Kiss Anna" not in (tb := (ki / "tudasbazis.html").read_text(encoding="utf-8")) and "Nincs adatbázis" in tb
+        not gr["fulek"][0]["objektumok"] and not gr["van_db"] and "Kiss Anna" not in (tb := (ki / "tudasbazis.html").read_text(encoding="utf-8")) and "Nincs adatbázis" in tb
         and "Készült: " in (ki / "kategoriak.html").read_text(encoding="utf-8")
         and "Kiss Anna" not in (ki / "dataverse" / "tudaselem.csv").read_text(encoding="utf-8-sig"), r.stdout[-600:])
     for rossz in ({"kinyeres": "talán"}, {"kinyers": "Y"}, {"kinyerok": {"nincs": "Y"}}, {"kihagyott_mappak": "Archív"}):

@@ -583,9 +583,9 @@ def _tesztek():
         == ("6.2.2.3", "6_Operate & Ensure / 6.2_Assure / 6.2.2_Business Continuity"), "")
 
     # egy jelölt / több jelölt / nincs jelölt
-    chk("alapelv", "a szabályzatok (BIR) felelősségi mátrixa egyelőre nem forrás: a szabályzatból nincs jelölt",
+    chk("alapelv", "a szabályzatok (BIR) felelősségi mátrixa egyelőre nem forrás: a szabályzatból nincs folyamatos jelölt",
         con.execute("SELECT count(*) FROM tudaselem_jelolt j JOIN forrasdokumentum d ON d.id = j.dokumentum_id "
-                    "WHERE d.dokumentum_tipus='sz'").fetchone()[0] == 0, "")
+                    "WHERE d.dokumentum_tipus='sz' AND j.tipus NOT LIKE 'bir%'").fetchone()[0] == 0, "")
     e = elem(con, "folyamatfelelos", "Szerződéskötés")
     chk("tudaselem", "egy jelölt (folyamatleírás) -> tudáselem a forrás szorzójával (70%) + dátum, üres hibalista",
         "Szabó Eszter" in e["ertek_szoveg"] and e["megbizhatosag"] == 0.7 and e["forras_datum"] == "2025.09.10."
@@ -657,7 +657,8 @@ def _tesztek():
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     chk("alapelv", "nincs tudáselemen kívüli tartalom-tábla (a kártya a tudáselemekből áll össze)",
         tables == {"meta", "folyamat", "forrasdokumentum", "tudaselem_jelolt", "tudaselem", "tudaselem_hiba", "valtozas",
-                   "dokumentaltsag", "entitas_kartya"},
+                   "dokumentaltsag", "entitas_kartya",
+                   "szabalyzat", "forrasfajl"},  # a másik horgony, és a fájlok listája (csak útvonal)
         tables)
 
     # keretrendszer: kinyerők betöltése és a Dokumentum kereső metódusai
@@ -805,9 +806,9 @@ def _tesztek():
         all(getattr(type(x), m) is getattr(_sablon.Kinyero, m) for x in k.values() for m in _sablon.Kinyero.ROGZITETT)
         and all(d["sulyossag"] == _sablon.ALAP_HIBAK[e]["sulyossag"] for t in reg["tipusok"].values()
                 for e, d in t["hibak"].items() if e in _sablon.ALAP_HIBAK)
-        and all(set(_sablon.ALAP_HIBAK) - {"hianyzik"} <= set(t["hibak"]) for t in reg["tipusok"].values()
-                if not t.get("gyujto"))
-        and all(t["hibak"] == {} for t in reg["tipusok"].values() if t.get("gyujto")),
+        and all(set(_sablon.ALAP_HIBAK) - {"hianyzik"} <= set(t["hibak"]) for k2, t in reg["tipusok"].items()
+                if not t.get("gyujto") and k2 != "birhataly")
+        and all(t["hibak"] == {} for k2, t in reg["tipusok"].items() if t.get("gyujto") and not k2.startswith("bir")),
         {kod: {e: d["sulyossag"] for e, d in t["hibak"].items()} for kod, t in reg["tipusok"].items()})
     chk("sablon", "osszevet(): nincs eltérés -> tobb_jelolt (info); csak kicsi -> kis_elteres; van nagy -> elter",
         [(r["eset"], r["sulyossag"]) for r in (

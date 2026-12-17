@@ -19,9 +19,9 @@
   },
   "folyamatlista": { "gyoker": "*Process Landscape", "csatolmany_mappa": "*_Csatolmány*" },
   "objektumlista": [
-    { "tipus": "SZ", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^SZ[-_ ].*\\d" },
-    { "tipus": "UT", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^UT[-_ ].*\\d" },
-    { "tipus": "IE", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^IE[-_ ].*\\d" },
+    { "tipus": "SZ", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^SZ([-_ ].*)?\\d" },
+    { "tipus": "UT", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^UT([-_ ].*)?\\d" },
+    { "tipus": "IE", "terulet": "Szabályzat landscape", "gyoker": "*BIR", "mappa": "^IE([-_ ].*)?\\d" },
     { "tipus": "ISS", "terulet": "Security landscape", "gyoker": "*CSLC*", "ag": "ISS", "mappa": "^(ISS)?[-_ ]*\\d" },
     { "tipus": "CSD", "terulet": "Security landscape", "gyoker": "*CSLC*", "ag": "CSD", "mappa": "^(CSD)?[-_ ]*\\d" }
   ],

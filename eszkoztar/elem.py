@@ -98,6 +98,7 @@ class Elem:
     cel_id: str | None = None
     origo: tuple | None = None   # táblázatnál (Excel): a bal felső cella (sor, oszlop), 0-tól
     munkalap: str | None = None
+    cella_sorok: dict | None = None  # táblázatnál (DOCX): {(sor, oszlop): a cella bekezdései külön sorban}, ahol több van
     # a Dokumentum tölti ki
     forras: "Elem | None" = field(default=None, repr=False)
     cel: "Elem | None" = field(default=None, repr=False)

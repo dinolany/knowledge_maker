@@ -68,6 +68,22 @@ def _cell_text(tc):
     return " ".join(t for t in (_text(p) for p in tc.iter(W + "p")) if t)
 
 
+def _cella_sorok(tc):
+    """A cella szövege soronként: bekezdésenként és kézi sortörésenként (w:br) külön sor."""
+    out = []
+    for p in tc.iter(W + "p"):
+        sor = ""
+        for n in p.iter():
+            if n.tag == W + "t":
+                sor += n.text or ""
+            elif n.tag == W + "tab":
+                sor += " "
+            elif n.tag == W + "br":
+                sor += "\n"
+        out += [re.sub(r"\s+", " ", x).strip() for x in sor.split("\n")]
+    return [x for x in out if x]
+
+
 def _racs_sor(tr):
     """Egy táblázatsor cellái a táblázat RÁCSÁN: [(rácsoszlop, cella-elem)]. Az egyesített cella (w:gridSpan) annyi
     rácsoszlopot foglal, amennyit átfog (a szöveg az elsőben, a többi üres), a sor eleji kihagyás (w:gridBefore)
@@ -190,7 +206,9 @@ def _elemek(parent, cfg, stilusok, terulet, renderelt, oldal_kezdet=1, linkcel=N
             if rows:
                 out.append(Elem("tablazat", "\n".join(" | ".join(r) for r in rows), oldal=oldal, terulet=terulet,
                                 sorok=rows, racs=lefed if any(f != list(range(len(f))) for f in lefed) else None,
-                                linkek=linkek or None))
+                                linkek=linkek or None,
+                                cella_sorok={(ri, ci): "\n".join(cs) for ri, r in enumerate(cellak) for ci, tc in r
+                                             if len(cs := _cella_sorok(tc)) > 1} or None))
         else:
             szoveg = _text(el)
             if szoveg:

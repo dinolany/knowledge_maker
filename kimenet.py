@@ -170,6 +170,8 @@ def emberi_html(elemek, hibak, reg, dok=None, van_db=True):
     targyak = defaultdict(list)
     for s in sorted(elemek, key=lambda s: s["targy_megnevezes"] or ""):
         targyak[s["targy_megnevezes"]].append(s)
+    szab = {tk for tk, t in reg["tipusok"].items() if tudas.horgony(t) == "szabalyzat"}
+    n_szab = len({s["targy_megnevezes"] for s in elemek if s["kulcs"].split("|", 1)[0] in szab})
     hibas_targy = sum(1 for ss in targyak.values() if any(s["hibak_szama"] for s in ss))
     esetek = defaultdict(int)
     for h in hibak:
@@ -193,7 +195,7 @@ td, th {{ border:1px solid #e2e8f0; padding:5px 8px; text-align:left; vertical-a
 .suly.kicsi {{ background:#fef9c3; color:#854d0e; }} .suly.info {{ background:#e2e8f0; color:#475569; }}
 .hiba b {{ color:#dc2626; }} a {{ color:#2563eb; text-decoration:none; }} ul.toc {{ columns:2; }}
 </style></head><body>
-<h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek) - len(hianyzok)} tudáselem, {len(targyak)} folyamat,
+<h1>Tudásbázis</h1><div class="meta">Készült: {datetime.now():%Y.%m.%d. %H:%M} · {len(elemek) - len(hianyzok)} tudáselem, {len(targyak) - n_szab} folyamat{f", {n_szab} szabályzat" if n_szab else ""},
 {len(hibak)} hiba ({hibas_targy} tárgyon). A tartalom a dokumentumokból automatikusan kinyert adat, forrással együtt.</div>
 {'' if van_db else '<p><b>Nincs adatbázis</b>, ezért üres. A teljes futás (py extract.py) készíti el.</p>'}
 <h2>Áttekintés</h2><table><tr><th>Tudáselem</th><th>van</th><th>elsődleges forrásból</th><th>más forrásból</th><th>a dokumentumban nincs meg</th><th>nincs forrásdokumentum</th></tr>"""]
