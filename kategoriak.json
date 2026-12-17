@@ -79,8 +79,30 @@
       "kizarja_kategoria": ["jegyzokonyv", "admin_utmutato", "nagy_segedlet"]
     },
     {
-      "kod": "szabalyzat", "nev": "Szabályzat",
-      "kell": [{ "ut": ["*BIR/*", "SZ-*[0-9]*", "IE-*[0-9]*", "UT-*[0-9]*", "*[-_ ]SZ[-_][0-9]*", "*[-_ ]IE[-_][0-9]*", "*[-_ ]UT[-_][0-9]*"] }]
+      "kod": "ut", "nev": "UT (szabályzat alatti)",
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["UT[-_ ]*[0-9]*", "*[-_ ]UT[-_][0-9]*"] }] }],
+      "kizarja": [{ "nev": ["*melléklet*", "*függelék*"] }]
+    },
+    {
+      "kod": "ie", "nev": "IE (UT alatti)",
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["IE[-_ ]*[0-9]*", "*[-_ ]IE[-_][0-9]*"] }] }],
+      "kizarja": [{ "nev": ["*melléklet*", "*függelék*"] }]
+    },
+    {
+      "kod": "iss", "nev": "ISS (security irányelv)",
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["ISS[-_ ]*[0-9]*", "*[-_ ]ISS[-_][0-9]*"] }, { "nev_cim": ["iss"] }] }],
+      "kizarja": [{ "nev": ["*melléklet*", "*függelék*"] }]
+    },
+    {
+      "kod": "csd", "nev": "CSD (security irányelv)",
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["CSD[-_ ]*[0-9]*", "*[-_ ]CSD[-_][0-9]*"] }, { "nev_cim": ["csd"] }] }],
+      "kizarja": [{ "nev": ["*melléklet*", "*függelék*"] }]
+    },
+    {
+      "kod": "sz", "nev": "SZ (szabályzat)",
+      "kell": [{ "legalabb": 1, "ezekbol": [{ "ut": ["SZ[-_ ]*[0-9]*", "*[-_ ]SZ[-_][0-9]*"] }, { "nev_cim": ["*szabályzat*"] }] }],
+      "kizarja_kategoria": ["ut", "ie", "iss", "csd"],
+      "kizarja": [{ "nev": ["*melléklet*", "*függelék*"] }]
     },
     {
       "kod": "folyamatleiras", "nev": "Folyamatleírás",

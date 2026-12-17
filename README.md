@@ -470,7 +470,7 @@ A forrásmappába mindenki mindent betesz, ezért ugyanaz a dokumentum gyakran t
 
 ## Dokumentumkategóriák (`kategorizalas.py`)
 
-Önálló futás: a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A kinyerés egyelőre **nem** ezt használja, hanem a `config.json` `dokumentum_tipusok` beállításait.
+Az `extract.py` teljes futása a végén ezt is elvégzi (`--kategoriak-nelkul`: kihagyja), de önállóan is futtatható: a forrás **minden** fájlját kategóriába sorolja, és kiírja, miért. Nem nyer ki tudáselemet, az adatbázishoz és a forrásfájlokhoz nem nyúl. A kinyerés egyelőre **nem** ezt használja, hanem a `config.json` `dokumentum_tipusok` beállításait.
 
 ```
 py kategorizalas.py                   # a config.json forras_mappa (mappa vagy .zip)
@@ -480,6 +480,7 @@ py kategorizalas.py --ujra            # minden fájl újraolvasása
 
 - **Kimenet:** `kimenet/kategoriak.html` (térkép a halmazokkal, hibridekkel, kilógókkal, [eszkoztar/terkep.py](eszkoztar/terkep.py); alatta a listák, szűrővel) és `kimenet/kategoriak.csv` (Excelhez, fájlonként egy sor).
 - **Feltételek:** [kategoriak.json](kategoriak.json), igaz/hamis szabályok: `kell` (mind igaz), `jelek` (legalább egy igaz), `kizarja` (egyik sem igaz), `kizarja_kategoria` (ha az már igaz, ez nem). A lehetséges feltételek: [eszkoztar/kategoria.py](eszkoztar/kategoria.py). A sorrend számít: az első igaz kategória nyer. Átírása után a futás gyors, mert a beolvasott jellemzők gyorsítótárban vannak (`kimenet/kategoriak_gyorsitotar.json`).
+- **Objektumok** ([eszkoztar/objektumlista.py](eszkoztar/objektumlista.py), `config.json` `objektumlista`): a mappaszerkezetből a folyamatok mellett a velük egyenrangú szabályzatok (`*BIR` alatt az `SZ-…`, `UT-…`, `IE-…` mappák; SZ > UT > IE) és security irányelvek (`*CSLC*` alatt az `ISS`, illetve `CSD` mappa számozott mappái). Minden fájl a legközelebbi befoglaló objektumé. Az oldalon **mátrixban** böngészhetők ([eszkoztar/matrix.py](eszkoztar/matrix.py)): a terület (Folyamat landscape / BIR / Security landscape) választható, sorokban az objektumok, oszlopokban a dokumentumkategóriák, a számra kattintva a fájlok. Az objektumok egyelőre csak itt látszanak, az adatbázisba nem kerülnek. A szabályzatok egymás közti kapcsolata a szövegükben van, azt még nem nyerjük ki.
 - **Hibrid:** több kategória is igaz a fájlra. **Majdnem:** a neve szerint az, de egy feltétel hiányzik. **Csak a név alapján:** a tartalma nem olvasható (pl. régi `.doc`).
 - **Klaszterezés** ([eszkoztar/klaszter.py](eszkoztar/klaszter.py)): a besorolatlan fájlokat a fajtájuk szerint csoportosítja (név, fejezetcímek, címkék, szerkezet; a folyamat neve nélkül). Ami semmire sem hasonlít: **kilógó**. A csoportok finomsága: `klaszter.hasonlosag` (nagyobb érték: kisebb, egyformább csoportok).
 - **Nagy fájl:** PDF-nél csak az első 10 oldalt olvassa, 5 MB felett az első 5-öt (`olvasas`).

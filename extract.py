@@ -680,6 +680,7 @@ def main():
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--kimenet", default=str(HERE / "kimenet"),
                     help='kimeneti mappa: emberi HTML + gráf + Dataverse CSV/JSON (--kimenet "" = ne készüljön)')
+    ap.add_argument("--kategoriak-nelkul", action="store_true", help="a végén ne fusson a dokumentumok kategorizálása")
     ap.add_argument("--json", action="store_true", help="gépi kimenet (pl. Power Automate-nek)")
     ap.add_argument("--formatumok", action="store_true",
                     help="melyik formátum be van-e kapcsolva és olvasható-e ezen a gépen (config.json formatumok)")
@@ -824,6 +825,13 @@ def main():
         for fname, details in hibas.items():
             print(f"  {fname}\n     {details}")
     print("\nTudáselemek áttekintése: py tudas.py")
+    if a.src and a.kimenet and not a.kategoriak_nelkul:
+        print("\n===== Objektumok és dokumentumkategóriák =====")
+        try:  # csak listáz; ha hibázik, a tudásbázis ettől még kész
+            import kategorizalas
+            kategorizalas.futas(a.src, cfg, kategorizalas.betolt(HERE / "kategoriak.json"), a.kimenet)
+        except Exception as e:
+            print(f"A kategorizálás nem sikerült ({type(e).__name__}: {e}); a tudásbázis elkészült. Külön: py kategorizalas.py")
 
 
 if __name__ == "__main__":

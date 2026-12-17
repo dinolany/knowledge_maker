@@ -7,6 +7,7 @@ import json
 import math
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,62 @@ def forras(m):
     (m / "D" / "serult.docx").write_bytes(b"nem zip")
 
 
+def objektum_teszt(tmp):
+    """Szabályzatok és security irányelvek a mappaszerkezetből."""
+    o = tmp / "obj"
+    bir, cslc = o / "02_BIR", o / "03_EDTHU CSLC landscape"
+    fajl = {
+        bir / "SZ" / "SZ-012_Beszerzés" / "SZ-012 Beszerzés.docx": ("SZ", "SZ-012 Beszerzés", "SZ (szabályzat)"),
+        bir / "SZ" / "SZ-012_Beszerzés" / "Mellékletek" / "SZ-012 1. melléklet.docx": ("SZ", "SZ-012 Beszerzés", "BESOROLATLAN"),
+        bir / "SZ" / "SZ-PU-001" / "Utazási szabályzat.docx": ("SZ", "SZ-PU-001", "SZ (szabályzat)"),
+        bir / "SZ" / "SZ-PU-001" / "UT-034 Elszámolás" / "UT-034 Elszámolás.docx": ("UT", "UT-034 Elszámolás", "UT (szabályzat alatti)"),
+        bir / "IE" / "IE-7 Rend" / "IE-7 Rend.docx": ("IE", "IE-7 Rend", "IE (UT alatti)"),
+        bir / "SZ" / "gazdátlan.docx": ("", "", "BESOROLATLAN"),
+        cslc / "01_ISS" / "3.2_Access control" / "ISS Access.docx": ("ISS", "3.2 Access control", "ISS (security irányelv)"),
+        cslc / "01_ISS" / "3.2_Access control" / "01_Régi" / "x.docx": ("ISS", "3.2 Access control", "BESOROLATLAN"),
+        cslc / "CSD" / "04 Backup" / "CSD-04.docx": ("CSD", "04 Backup", "CSD (security irányelv)"),
+        o / "01_X Process Landscape" / "1.1_Próba" / "1.1_Csatolmányok" / "y.docx": ("FOLYAMAT", "1.1 Próba", "BESOROLATLAN"),
+    }
+    for p in fajl:
+        docx(p, "Valami", "Szöveg.")
+    r, s = futtat(o, tmp / "ki3")
+    kapott = {p.name: tuple(s.get(p.name, {}).get(k) for k in ("objektum típusa", "objektum", "kategória")) for p in fajl}
+    chk("objektumok: SZ, UT, IE, ISS, CSD és folyamat a mappákból, a fájl a legközelebbihez tartozik; a kategóriák is jók",
+        kapott == {p.name: v for p, v in fajl.items()}, (kapott, r.stderr[-300:]))
+    chk("objektumok: az összesítésben, és a befoglaló szabályzat látszik az UT-nál",
+        all(x in r.stdout for x in ("SZ: 2", "UT: 1", "IE: 1", "ISS: 1", "CSD: 1", "FOLYAMAT: 1", "tartozó fájl: 1"))
+        and '"ebben":"SZ-PU-001"' in (tmp / "ki3" / "kategoriak.html").read_text(encoding="utf-8"), r.stdout)
+    docx(o / "Egyéb" / "z.docx", "Valami")
+    futtat(o, tmp / "ki3")
+    mx = json.loads((tmp / "ki3" / "kategoriak.html").read_text(encoding="utf-8").split("var MATRIX=", 1)[1].split(";\n", 1)[0])
+    chk("mátrix: választható területek, az objektumok számával",
+        [(m["nev"], m["db"]) for m in mx] == [("Folyamat landscape", 1), ("BIR", 4), ("Security landscape", 2), ("Egyéb mappák", 0)],
+        [(m["nev"], m["db"]) for m in mx])
+    chk("mátrix: minden fájl pontosan egyszer, a BIR-ben az objektumon kívüli is",
+        sorted(f[0] for m in mx for s in m["sorok"] for f in s["f"]) == sorted([p.name for p in fajl] + ["z.docx"])
+        and [f[0] for f in mx[1]["sorok"][-1]["f"]] == ["gazdátlan.docx"]
+        and all(f[2] < len(m["oszlopok"]) for m in mx for s in m["sorok"] for f in s["f"]), mx)
+
+
+def extract_teszt(tmp):
+    """Az extract.py egy futásban: tudásbázis, majd objektumok és kategóriák; a kinyerők csak a folyamatokon."""
+    def extract(ki, *tobbi):
+        return subprocess.run([sys.executable, str(GYOKER / "extract.py"), str(tmp / "obj"), "--db", str(tmp / "x.db"),
+                               "--kimenet", str(ki), *tobbi], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = extract(tmp / "ki4")
+    chk("extract.py: a tudásbázis után a kategorizálás is elkészül",
+        r.returncode == 0 and "SZ: 2" in r.stdout and all((tmp / "ki4" / f).exists() for f in
+                                                         ("tudasgraf.html", "kategoriak.html", "kategoriak.csv")), r.stdout[-600:] + r.stderr[-600:])
+    with sqlite3.connect(tmp / "x.db") as con:
+        folyamatok = [x[0] for x in con.execute("SELECT nev FROM folyamat")]
+    con.close()
+    chk("extract.py: az adatbázis folyamatlistájában csak a folyamatok", folyamatok == ["Próba"], folyamatok)
+    r = extract(tmp / "ki5", "--json")
+    chk("extract.py --json: a gépi kimenet tiszta JSON marad", json.loads(r.stdout)["adatbazis"], r.stdout[-200:])
+    r = extract(tmp / "ki6", "--kategoriak-nelkul")
+    chk("extract.py --kategoriak-nelkul: kimarad", not (tmp / "ki6" / "kategoriak.html").exists())
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     tmp = Path(tempfile.mkdtemp(prefix="kategoriak_"))
@@ -118,7 +175,7 @@ def main():
         chk("minden fájl a listán, a zárolási fájl nem", len(s) == len(VART) + 5 and "~$zarolt.docx" not in s, sorted(s))
         chk("sérült fájl: a listán, a hibájával", s["serult.docx"]["olvasási hiba"], s["serult.docx"])
         chk("hibrid: a másik igaz kategória is látszik",
-            s["SZ-IT-009 felhasználói segédlet.docx"]["más kategória is igaz"] == "Szabályzat")
+            s["SZ-IT-009 felhasználói segédlet.docx"]["más kategória is igaz"] == "SZ (szabályzat)")
         chk("majdnem: megmondja, melyik kategória", s["Emlékeztető a jelszócseréről.docx"]["majdnem"] == "Jegyzőkönyv"
             and s["Hosszú one pager.docx"]["majdnem"] == "One pager", s["Hosszú one pager.docx"])
         cs = {s[f"{t} kockázatértékelés.docx"]["csoport (besorolatlan)"] for t in ("Leltár", "Beszerzés", "Képzés", "Utazás")}
@@ -156,6 +213,9 @@ def main():
         r, s3 = futtat(tmp / "l.zip", tmp / "ki2")
         chk("ZIP forrásból ugyanaz", {n: x["kategória"] for n, x in s3.items()} == {n: x["kategória"] for n, x in s2.items()},
             r.stderr[-400:])
+
+        objektum_teszt(tmp)
+        extract_teszt(tmp)
 
         chk("teljes dátum: formák", all(teljes_datum(x) == "2026-01-02" for x in
             ("x 20260102", "2026-01-02", "2026.01.02.", "2026_01_02 x", "02.01.2026", "2026. 01. 02.")))
